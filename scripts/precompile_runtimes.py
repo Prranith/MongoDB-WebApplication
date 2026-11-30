@@ -28,6 +28,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import lzma
 import os
 import shutil
 import subprocess
@@ -64,7 +65,12 @@ def ensure_wasmtime() -> None:
 
 
 JDK_FEATURE = os.getenv("CODELEAF_JDK_VERSION", "25")  # current LTS
-JDK_MODULES = "java.base,java.compiler,jdk.compiler,java.logging,java.xml,java.sql"
+# javac plus what exam programs use; java.xml/java.sql/java.desktop are left out
+# to stay inside the function size limit (programs importing them fall back).
+JDK_MODULES = os.getenv("CODELEAF_JDK_MODULES", "java.base,java.compiler,jdk.compiler,java.logging")
+# The function bundle limit on this project is 250 MB (measured). Runtimes get
+# this share; the rest is code and Python packages (~60 MB).
+RUNTIME_BUDGET_MB = float(os.getenv("CODELEAF_RUNTIME_BUDGET_MB", "170"))
 
 
 def build_jdk() -> None:
@@ -112,8 +118,12 @@ def build_jdk() -> None:
         jdk = next(p for p in Path(scratch).iterdir() if p.is_dir() and (p / "bin" / "jlink").is_file())
         shutil.rmtree(target, ignore_errors=True)
         base = [str(jdk / "bin" / "jlink"), "--add-modules", JDK_MODULES, "--strip-debug",
-                "--no-header-files", "--no-man-pages", "--compress=zip-6", "--output", str(target)]
-        if subprocess.run(base + ["--generate-cds-archive"]).returncode != 0:
+                "--no-header-files", "--no-man-pages", "--compress=zip-9", "--output", str(target)]
+        # A CDS archive speeds JVM start by ~0.3 s but adds ~25 MB; the warm
+        # servers make start-up rare, so it is opt-in.
+        if os.getenv("CODELEAF_JDK_CDS") == "1" and subprocess.run(base + ["--generate-cds-archive"]).returncode == 0:
+            pass
+        else:
             shutil.rmtree(target, ignore_errors=True)
             subprocess.run(base, check=True)
     # jlink links license files between modules; bundlers may drop symlinks.
@@ -145,6 +155,8 @@ def main(selected: list[str]) -> int:
             print(f"[jdk] skipped: {type(exc).__name__}: {exc}")
         selected = [name for name in selected if name != "jdk"]
         if not selected and sys.argv[1:] == ["jdk"]:
+            enforce_budget()
+            report_sizes()
             return 0
     try:
         ensure_wasmtime()
@@ -177,27 +189,68 @@ def main(selected: list[str]) -> int:
                 "clang": (clang_gz, lambda: gzip.decompress(clang_gz.read_bytes())),
                 "lld": (lld_gz, lambda: gzip.decompress(lld_gz.read_bytes())),
             }
-            for name in selected or list(jobs):
-                source, read = jobs[name]
+            # xz: clang's artifact is ~140 MB raw, ~36 MB packed (gzip: ~50 MB),
+            # which keeps the function under the size limit. The runtime unpacks
+            # it into /tmp once per instance (~2 s, in the background warm-up).
+            from concurrent.futures import ThreadPoolExecutor
+
+            def pack(name: str, blob: bytes, target: Path) -> str:
                 t = time.monotonic()
-                module = wasmtime.Module(engine, read())
-                # Gzipped: clang's artifact is ~140 MB raw but ~50 MB packed,
-                # which keeps the function under Vercel's size limit. The
-                # runtime unpacks it into /tmp once per instance.
-                target = out_dir / f"{wasi.cache_key(name, source)}.cwasm.gz"
-                with gzip.open(target, "wb", compresslevel=6) as packed:
-                    packed.write(module.serialize())
-                print(f"[precompile] {name}: {target.name} ({target.stat().st_size // (1 << 20)} MB, {time.monotonic() - t:.1f}s)")
+                target.write_bytes(lzma.compress(blob, preset=6))
+                return f"[precompile] {name}: {target.name} ({target.stat().st_size / (1 << 20):.1f} MB, xz {time.monotonic() - t:.0f}s)"
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                futures = []
+                for name in selected or list(jobs):
+                    source, read = jobs[name]
+                    t = time.monotonic()
+                    blob = wasmtime.Module(engine, read()).serialize()
+                    print(f"[precompile] {name}: compiled {len(blob) >> 20} MB in {time.monotonic() - t:.1f}s")
+                    target = out_dir / f"{wasi.cache_key(name, source)}.cwasm.xz"
+                    futures.append(pool.submit(pack, name, blob, target))
+                for future in futures:
+                    print(future.result())
     except Exception as exc:  # never fail the deployment over an optimization
         print(f"[precompile] skipped: {type(exc).__name__}: {exc}")
         return 0
     print(f"[precompile] done in {time.monotonic() - started:.1f}s")
+    enforce_budget()
     report_sizes()
     return 0
 
 
+def _size_mb(path: Path) -> float:
+    if path.is_file():
+        return path.stat().st_size / (1 << 20)
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file()) / (1 << 20)
+
+
+def bundled_runtime_mb() -> float:
+    runtime = ROOT / "runtimes"
+    return sum(_size_mb(child) for child in runtime.iterdir() if child.name not in {"teavm"})
+
+
+def enforce_budget() -> None:
+    """Drop optional artifacts, least valuable first, if over the size budget."""
+    runtime = ROOT / "runtimes"
+    optional = [
+        ("JDK class-data-sharing archives", list((runtime / "jdk").rglob("*.jsa"))),
+        ("precompiled wasm-ld", list((runtime / "precompiled").glob("lld-*"))),
+        ("precompiled clang", list((runtime / "precompiled").glob("clang-*"))),
+    ]
+    for label, paths in optional:
+        if bundled_runtime_mb() <= RUNTIME_BUDGET_MB:
+            return
+        for path in paths:
+            path.unlink(missing_ok=True)
+        if paths:
+            print(f"[size] over the {RUNTIME_BUDGET_MB:.0f} MB budget: removed {label}")
+    if bundled_runtime_mb() > RUNTIME_BUDGET_MB:
+        print(f"[size] WARNING: runtimes still {bundled_runtime_mb():.0f} MB (budget {RUNTIME_BUDGET_MB:.0f} MB)")
+
+
 def report_sizes() -> None:
-    """Print what the runtimes add to the function bundle (limit: 500 MB)."""
+    """Print what the runtimes add to the function bundle."""
     runtime = ROOT / "runtimes"
     total = 0
     for child in sorted(runtime.iterdir()):

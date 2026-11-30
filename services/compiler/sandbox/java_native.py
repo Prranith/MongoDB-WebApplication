@@ -354,7 +354,7 @@ def run(code: str, stdins: list[str], file_name: str) -> SandboxOutcome:
                 elif kind == "COMPILE_ERROR":
                     text = _format_diagnostics(diagnostics, files)
                     if _missing_module(text):
-                        return SandboxOutcome(fallback_reason="the program uses a Java module that is not bundled (for example java.awt)")
+                        return SandboxOutcome(fallback_reason="the program uses a Java module that is not bundled (for example java.awt or java.sql)")
                     healthy = server.alive()
                     _drain_until_done(server)
                     return SandboxOutcome(results=[make_result("", text, 1) for _ in stdins])
@@ -413,5 +413,6 @@ def _drain_until_done(server: _Server) -> None:
 def _missing_module(diagnostics: str) -> bool:
     return any(
         f"package {name}" in diagnostics and "does not exist" in diagnostics
-        for name in ("java.awt", "javax.swing", "java.applet", "javax.imageio", "java.rmi", "java.net.http", "javax.script")
+        for name in ("java.awt", "javax.swing", "java.applet", "javax.imageio", "java.rmi", "java.net.http", "javax.script",
+                     "java.sql", "javax.sql", "javax.xml", "org.w3c.dom", "org.xml.sax", "java.beans", "javax.sound")
     )
