@@ -181,14 +181,30 @@ def main(selected: list[str]) -> int:
                 source, read = jobs[name]
                 t = time.monotonic()
                 module = wasmtime.Module(engine, read())
-                target = out_dir / f"{wasi.cache_key(name, source)}.cwasm"
-                target.write_bytes(module.serialize())
+                # Gzipped: clang's artifact is ~140 MB raw but ~50 MB packed,
+                # which keeps the function under Vercel's size limit. The
+                # runtime unpacks it into /tmp once per instance.
+                target = out_dir / f"{wasi.cache_key(name, source)}.cwasm.gz"
+                with gzip.open(target, "wb", compresslevel=6) as packed:
+                    packed.write(module.serialize())
                 print(f"[precompile] {name}: {target.name} ({target.stat().st_size // (1 << 20)} MB, {time.monotonic() - t:.1f}s)")
     except Exception as exc:  # never fail the deployment over an optimization
         print(f"[precompile] skipped: {type(exc).__name__}: {exc}")
         return 0
     print(f"[precompile] done in {time.monotonic() - started:.1f}s")
+    report_sizes()
     return 0
+
+
+def report_sizes() -> None:
+    """Print what the runtimes add to the function bundle (limit: 500 MB)."""
+    runtime = ROOT / "runtimes"
+    total = 0
+    for child in sorted(runtime.iterdir()):
+        size = sum(p.stat().st_size for p in child.rglob("*") if p.is_file()) if child.is_dir() else child.stat().st_size
+        total += size
+        print(f"[size] runtimes/{child.name}: {size / (1 << 20):.0f} MB")
+    print(f"[size] runtimes total: {total / (1 << 20):.0f} MB")
 
 
 if __name__ == "__main__":

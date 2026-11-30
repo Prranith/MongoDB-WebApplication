@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import atexit
 import errno
+import gzip
 import hashlib
 import os
 import platform
@@ -145,9 +146,27 @@ def is_loaded(name: str) -> bool:
 def has_precompiled(name: str, source: Path) -> bool:
     """True when a build-time artifact exists for this module (cheap to load)."""
     try:
-        return (RUNTIME_DIR / "precompiled" / f"{cache_key(name, source)}.cwasm").is_file()
+        stem = RUNTIME_DIR / "precompiled" / cache_key(name, source)
+        return stem.with_name(stem.name + ".cwasm").is_file() or stem.with_name(stem.name + ".cwasm.gz").is_file()
     except Exception:
         return False
+
+
+def _unpack_precompiled(key: str) -> Optional[Path]:
+    """Build artifacts ship gzipped (clang is ~140 MB raw, ~50 MB gzipped) to
+    stay inside the function size limit; unpack once into /tmp for mmap."""
+    packed = RUNTIME_DIR / "precompiled" / f"{key}.cwasm.gz"
+    if not packed.is_file():
+        return None
+    target = CACHE_ROOT / "modules" / f"{key}.cwasm"
+    if target.is_file():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    with gzip.open(packed, "rb") as source, partial.open("wb") as sink:
+        shutil.copyfileobj(source, sink, 1 << 20)
+    os.replace(partial, target)
+    return target
 
 
 _module_jobs: dict[str, threading.Thread] = {}
@@ -194,6 +213,10 @@ def _compile_job(name: str, source: Path, read_bytes: Callable[[], bytes]) -> No
         wasmtime = _wasmtime()
         eng = engine()
         key = cache_key(name, source)
+        try:
+            _unpack_precompiled(key)
+        except OSError:
+            pass  # fall back to compiling
         candidates = [RUNTIME_DIR / "precompiled" / f"{key}.cwasm", CACHE_ROOT / "modules" / f"{key}.cwasm"]
         module = None
         for candidate in candidates:
