@@ -231,10 +231,18 @@ def main(selected: list[str]) -> int:
             # it into /tmp once per instance (~2 s, in the background warm-up).
             from concurrent.futures import ThreadPoolExecutor
 
+            # Clang and wasm-ld use gzip: production showed xz unpacking them
+            # took ~40 s on a cold instance, gzip unpacks ~6x faster for 22 MB
+            # more. The small CPython module keeps xz.
+            fast = {"clang", "lld"}
+
             def pack(name: str, blob: bytes, target: Path) -> str:
                 t = time.monotonic()
-                target.write_bytes(lzma.compress(blob, preset=6))
-                return f"[precompile] {name}: {target.name} ({target.stat().st_size / (1 << 20):.1f} MB, xz {time.monotonic() - t:.0f}s)"
+                if name in fast:
+                    target.write_bytes(gzip.compress(blob, compresslevel=6))
+                else:
+                    target.write_bytes(lzma.compress(blob, preset=6))
+                return f"[precompile] {name}: {target.name} ({target.stat().st_size / (1 << 20):.1f} MB, {time.monotonic() - t:.0f}s)"
 
             with ThreadPoolExecutor(max_workers=3) as pool:
                 futures = []
@@ -243,7 +251,7 @@ def main(selected: list[str]) -> int:
                     t = time.monotonic()
                     blob = wasmtime.Module(engine, read()).serialize()
                     print(f"[precompile] {name}: compiled {len(blob) >> 20} MB in {time.monotonic() - t:.1f}s")
-                    target = out_dir / f"{wasi.cache_key(name, source)}.cwasm.xz"
+                    target = out_dir / f"{wasi.cache_key(name, source)}.cwasm.{'gz' if name in fast else 'xz'}"
                     futures.append(pool.submit(pack, name, blob, target))
                 for future in futures:
                     print(future.result())

@@ -448,7 +448,7 @@ public final class CodeLeafJavaServer {
      */
     static final class Verifier {
         private static final String[] DENIED_OWNERS = {
-            "java/net/", "java/nio/channels/", "java/nio/file/", "java/lang/reflect/", "java/lang/foreign/",
+            "java/net/", "javax/net/", "java/nio/channels/", "java/nio/file/", "java/lang/reflect/", "java/lang/foreign/",
             "java/lang/instrument/", "java/lang/invoke/MethodHandle", "java/lang/invoke/VarHandle",
             "java/lang/invoke/MethodType", "java/lang/ProcessBuilder", "java/lang/ProcessHandle", "java/lang/Process",
             "java/lang/ClassLoader", "java/lang/ModuleLayer", "java/lang/Module", "java/util/ServiceLoader",
