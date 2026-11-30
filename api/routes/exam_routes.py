@@ -909,31 +909,15 @@ def api_exam_run_code(room_id: str):
 
 @exam_bp.route("/api/exam/room/<room_id>/question/<question_id>/grading-inputs", methods=["POST"])
 def api_exam_grading_inputs(room_id: str, question_id: str):
-    """Issue coding stdin fixtures for a student's local submission run.
+    """Retired: coding submissions are now graded entirely on the server.
 
-    This endpoint never returns expected outputs, editorial code, or the
-    answer key. It is intentionally separate from the room bootstrap so
-    hidden inputs are disclosed only when the student submits a coding answer.
+    This endpoint used to hand hidden test-case inputs to the browser for
+    on-device grading. It is kept only so stale clients get a clear answer.
     """
-    try:
-        body = request.get_json(force=True, silent=True) or {}
-        student_id = str(body.get("studentId") or "")
-        if not student_id:
-            return _json_response({"status": "error", "error": "studentId is required"}, status=400)
-        _assert_student_account(room_id, student_id)
-        if RoomService.get_room_status(room_id).get("roomStatus") != "live":
-            return _json_response({"status": "error", "error": "Exam is not live"}, status=403)
-        cases = RoomService.get_coding_grading_inputs(room_id, question_id)
-        return _json_response({"status": "ok", "cases": cases})
-    except KeyError as e:
-        return _json_response({"status": "error", "error": str(e)}, status=404)
-    except ValueError as e:
-        return _json_response({"status": "error", "error": str(e)}, status=400)
-    except PermissionError as e:
-        return _json_response({"status": "error", "error": str(e)}, status=403)
-    except Exception as e:
-        log.error("grading_inputs_failed", room_id=room_id, question_id=question_id, error=str(e), correlation_id=g.get("correlation_id"))
-        return _json_response({"status": "error", "error": "Unable to prepare local grading inputs"}, status=500)
+    return _json_response({
+        "status": "error",
+        "error": "On-device grading has been retired; submissions are graded on the server.",
+    }, status=410)
 
 
 @exam_bp.route("/api/exam/room/<room_id>/question/<question_id>/custom-verify", methods=["POST"])

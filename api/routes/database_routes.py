@@ -201,7 +201,7 @@ def api_snippets():
 
 @database_bp.route("/api/sandbox/run", methods=["POST"])
 def api_sandbox_run():
-    """Execute playground code using the API sandbox or configured providers."""
+    """Execute playground code: built-in Vercel runtime, then Piston, then Paiza."""
     from services.compiler.compiler_service import CompilerService
     run_piston_code = CompilerService.run_piston_code
     body = request.get_json(force=True, silent=True) or {}
@@ -244,5 +244,7 @@ def api_sandbox_run():
         "stdout": res.get("stdout", ""),
         "stderr": res.get("stderr", ""),
         "code": code_val,
-        "output": res.get("output", "")
+        "output": res.get("output", ""),
+        # codeleaf-vercel (built-in runtime), piston, paiza or quickjs
+        "engine": res.get("engine", "quickjs" if language in {"javascript", "js"} else ""),
     })

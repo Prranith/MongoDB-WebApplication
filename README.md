@@ -23,12 +23,55 @@
 
 ### Code execution
 
-Compiled playground and exam requests call Piston directly, with Paiza as the
-fallback provider. Exam requests execute synchronously in the Vercel API; exam
-queries, grading, test generation, and code runs do not use CloudAMQP or an
-execution worker. For compiled languages, the API calls the external provider
-and returns stdout, stderr, and exit code. Workspace runs try the browser
-runtime first, then call these external providers if that runtime cannot load.
+All code runs on the server. Nothing executes in the browser, and exam
+grading never accepts results computed by the browser.
+
+Every Python, C, C++ and Java request follows one chain
+(`CompilerService.execute_batch`):
+
+1. **Built-in runtime inside the Vercel function** (`services/compiler/sandbox`)
+   - Python: CPython 3.14 (WASI build) under wasmtime
+   - C / C++: Clang 22 + wasm-ld (WebAssembly) under wasmtime; the compiled
+     program also runs under wasmtime
+   - Java: javac + TeaVM (Wasm GC) inside SpiderMonkey, in a child process
+2. **Piston**, only when the built-in runtime cannot run the program
+3. **Paiza**, when Piston is unavailable
+
+A program is sent to Piston/Paiza only for things the built-in runtime
+lacks: third-party Python packages (`numpy`, `pandas`, …), missing C/C++
+headers, C++ exceptions and threads, Java APIs absent from TeaVM's class
+library (for example `Throwable.getMessage()`), and Java runtime checks
+(null dereference, array bounds, division by zero) that TeaVM turns into
+WebAssembly traps. Syntax errors, exceptions, wrong output and time limits are
+reported directly and are never retried elsewhere.
+
+Each batch is compiled once and run for every input. Programs get no
+network, see no host files or environment variables, and are limited in
+time, memory and output. Java runs in a child process that is killed when a
+test case exceeds its time limit. The runtime files are in `runtimes/`; see
+`runtimes/README.md` for sources and licenses.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CODELEAF_SANDBOX` | `1` | `0` sends everything to Piston/Paiza |
+| `CODELEAF_REMOTE_FALLBACK` | `1` | `0` disables Piston/Paiza |
+| `CODELEAF_SANDBOX_PREWARM` | `python` | runtimes to prepare at startup: `python`, `c`, `all`, `none` |
+| `CODE_EXECUTION_TIMEOUT_SECONDS` | `10` | wall time per test case |
+| `CODE_COMPILE_TIMEOUT_SECONDS` | `30` | compile/link budget |
+| `CODE_BATCH_BUDGET_SECONDS` | `50` | total Java time per request |
+| `CODE_EXECUTION_OUTPUT_LIMIT_BYTES` | `1048576` | stdout+stderr cap per run |
+| `PISTON_API_URL` / `PISTON_API_KEY` | public emkc URL / none | self-hosted or whitelisted Piston |
+
+The public emkc.org Piston API has been whitelist-only since 15 Feb 2026, so
+without `PISTON_API_URL` (or a whitelisted key) the fallback goes straight to
+Paiza. A provider that returns an error is skipped for 60 seconds.
+
+The first C/C++ run on a fresh instance compiles Clang for wasmtime and
+takes noticeably longer; the result is cached in `/tmp` for that instance.
+Set `CODELEAF_SANDBOX_PREWARM=all` to do this in the background at startup.
+
+For local development without npm, install PythonMonkey with
+`pip install --no-deps pythonmonkey==1.5.1 aiohttp`.
 
 Workspace `.js` files execute in an isolated QuickJS context inside the Vercel
 Python API; they do not call Piston or Paiza. The context exposes `console`,

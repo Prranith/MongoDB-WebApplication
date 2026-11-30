@@ -414,35 +414,18 @@ class SubmissionService:
             if template_type == "solve_function" and driver_code:
                 code = CompilerService.merge_driver_code(language, code, driver_code)
 
-            # A normal exam submission is graded against the frozen outputs
-            # without invoking Paiza/Piston. The browser may provide its
-            # on-device execution transcript; the server validates its shape
-            # and compares only against the server-held expected outputs.
-            client_results = body.get("clientResults")
-            local_results_valid = (
-                isinstance(client_results, list)
-                and len(client_results) == len(test_cases)
-                and all(isinstance(result, dict) for result in client_results)
-            )
-
+            # Grading always executes on the server (built-in runtime first,
+            # then Piston/Paiza). Browser-supplied transcripts are ignored:
+            # accepting them would let a student submit fabricated output.
             passed_count = 0
             total_count = len(test_cases)
-            execution_origin = "local" if local_results_valid else "server"
+            execution_origin = "server"
+            case_results = CompilerService.execute_batch(
+                language, code, [tc.get("input", "") for tc in test_cases]
+            ) if test_cases else []
             for case_index, tc in enumerate(test_cases):
-                tc_input = tc.get("input", "")
                 tc_expected = tc.get("expectedOutput", "")
-
-                if local_results_valid:
-                    supplied = client_results[case_index]
-                    run_res = {
-                        "stdout": str(supplied.get("stdout", "") or ""),
-                        "stderr": str(supplied.get("stderr", "") or ""),
-                        "code": supplied.get("code", 1),
-                    }
-                else:
-                    # Execute directly in the API process when a browser
-                    # transcript is unavailable or incomplete.
-                    run_res = CompilerService.run_piston_code(language, code, tc_input)
+                run_res = case_results[case_index]
                 actual_out = run_res.get("stdout", "")
                 if run_res.get("stderr"):
                     actual_out += "\n" + run_res.get("stderr")
@@ -723,38 +706,30 @@ class SubmissionService:
                 except Exception:
                     pass
 
-        if isinstance(stdins, list):
-            from concurrent.futures import ThreadPoolExecutor
-            
-            def run_single(inp):
-                res = CompilerService.run_piston_code(language, code, inp)
-                try:
-                    code_val = int(res.get("code", 0))
-                except (ValueError, TypeError):
-                    code_val = 0
-                return {
-                    "stdout": res.get("stdout", ""),
-                    "stderr": res.get("stderr", ""),
-                    "code": code_val,
-                    "output": res.get("output", "")
-                }
-                
-            with ThreadPoolExecutor(max_workers=min(len(stdins), 6)) as executor:
-                results = list(executor.map(run_single, stdins))
-            return results
-        else:
-            stdin = stdins or ""
-            res = CompilerService.run_piston_code(language, code, stdin)
-            try:
-                code_val = int(res.get("code", 0))
-            except (ValueError, TypeError):
-                code_val = 0
-            return [{
-                "stdout": res.get("stdout", ""),
-                "stderr": res.get("stderr", ""),
-                "code": code_val,
-                "output": res.get("output", "")
-            }]
+        inputs = list(stdins) if isinstance(stdins, list) else [stdins or ""]
+        if not inputs:
+            return []
+        # One compilation serves every sample input.
+        return [
+            SubmissionService._normalize_run(res)
+            for res in CompilerService.execute_batch(language, code, inputs)
+        ]
+
+    @staticmethod
+    def _normalize_run(res: dict) -> dict:
+        try:
+            code_val = int(res.get("code", 0))
+        except (ValueError, TypeError):
+            code_val = 1
+        normalized = {
+            "stdout": res.get("stdout", ""),
+            "stderr": res.get("stderr", ""),
+            "code": code_val,
+            "output": res.get("output", ""),
+        }
+        if res.get("engine"):
+            normalized["engine"] = res["engine"]
+        return normalized
 
     @staticmethod
     def verify_custom_input(room_id: str, question_id: str, language: str, code: str, stdin: str) -> dict:
@@ -818,23 +793,10 @@ class SubmissionService:
         if template_type == "solve_function" and driver_code:
             code = CompilerService.merge_driver_code(language, code, driver_code)
 
-        from concurrent.futures import ThreadPoolExecutor
-
-        def gen_single(inp):
-            res = CompilerService.run_piston_code(language, code, inp)
-            try:
-                code_val = int(res.get("code", 0))
-            except (ValueError, TypeError):
-                code_val = 0
-            return {
-                "stdout": res.get("stdout", ""),
-                "stderr": res.get("stderr", ""),
-                "code": code_val,
-                "output": res.get("output", "")
-            }
-
-        with ThreadPoolExecutor(max_workers=min(len(inputs), 6)) as executor:
-            task_results = list(executor.map(gen_single, inputs))
+        task_results = [
+            SubmissionService._normalize_run(res)
+            for res in CompilerService.execute_batch(language, code, list(inputs or []))
+        ]
 
         outputs = []
         for tr in task_results:
