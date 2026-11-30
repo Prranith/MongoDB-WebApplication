@@ -41,6 +41,17 @@ _idle: list = []
 _running = 0
 _setup_lock = threading.Lock()
 _setup: dict = {}
+# Set when this host refuses seccomp filters; servers then run with the
+# bytecode verifier as the isolation layer (it is enforced in every mode).
+_seccomp_failure: str | None = None
+
+
+def isolation_mode() -> str:
+    if sys.platform != "linux":
+        return "bytecode verifier (seccomp: not Linux)"
+    if _seccomp_failure:
+        return f"bytecode verifier (seccomp unavailable: {_seccomp_failure})"
+    return "seccomp + bytecode verifier"
 
 
 # ── JDK discovery and preparation ───────────────────────────────────────
@@ -143,7 +154,7 @@ class _Server:
         if setup.get("archive"):
             command.append(f"-XX:SharedArchiveFile={setup['archive']}")
         command += ["-cp", str(setup["classes"]), "CodeLeafJavaServer"]
-        self.sandboxed = sys.platform == "linux"
+        self.sandboxed = sys.platform == "linux" and not _seccomp_failure
         if self.sandboxed:
             command = [sys.executable, "-I", "-S", str(SECCOMP_LAUNCHER)] + command
         self.workdir = Path(os.path.join(str(CACHE_ROOT), "java-work", f"s{os.getpid()}-{time.monotonic_ns()}"))
@@ -243,7 +254,15 @@ def _acquire(startup_budget: float) -> _Server:
                 raise SandboxUnavailable("all Java servers are busy")
     try:
         server = _Server(setup)
-        server.wait_ready(startup_budget)
+        try:
+            server.wait_ready(startup_budget)
+        except SandboxUnavailable as exc:
+            if not server.sandboxed or "seccomp" not in str(exc):
+                raise
+            global _seccomp_failure
+            _seccomp_failure = str(exc).split(": ", 1)[-1][:200] or "refused by the host"
+            server = _Server(setup)
+            server.wait_ready(startup_budget)
         return server
     except Exception:
         with _pool_ready:
@@ -285,8 +304,8 @@ def _unb64(text: str) -> str:
     return base64.b64decode(text.encode("ascii")).decode("utf-8", "replace")
 
 
-def _request(files: dict, stdins: list, timeout: float, limit: int) -> str:
-    lines = ["REQ"]
+def _request(files: dict, stdins: list, timeout: float, limit: int, trusted: bool = False) -> str:
+    lines = ["REQ"] + (["TRUSTED"] if trusted else [])
     lines += [f"FILE {name} {_b64(source)}" for name, source in files.items()]
     lines += [f"TIMEOUT {int(timeout * 1000)}", f"LIMIT {limit}"]
     lines += [f"STDIN {_b64(value)}" for value in stdins]
@@ -312,7 +331,7 @@ def _format_diagnostics(diagnostics: list, files: dict) -> str:
     return "\n".join(out) or "Java compilation failed."
 
 
-def run(code: str, stdins: list[str], file_name: str) -> SandboxOutcome:
+def run(code: str, stdins: list[str], file_name: str, _trusted: bool = False) -> SandboxOutcome:
     """Compile once and run every input on a warm JVM."""
     timeout = run_timeout()
     limit = output_limit()
@@ -334,7 +353,7 @@ def run(code: str, stdins: list[str], file_name: str) -> SandboxOutcome:
         healthy = False
         try:
             server.requests += 1
-            server.send(_request(files, [stdins[i] for i in pending], timeout, limit))
+            server.send(_request(files, [stdins[i] for i in pending], timeout, limit, _trusted))
             diagnostics = []
             batch = list(pending)
             position = 0
@@ -372,6 +391,10 @@ def run(code: str, stdins: list[str], file_name: str) -> SandboxOutcome:
                     healthy = server.alive()
                     _drain_until_done(server)
                     return SandboxOutcome(results=[make_result("", text, 1) for _ in stdins])
+                elif kind == "RESTRICTED":
+                    healthy = server.alive()
+                    _drain_until_done(server)
+                    return SandboxOutcome(fallback_reason=f"the program uses an API that is not allowed in the built-in sandbox ({_unb64(rest)})")
                 elif kind == "COMPILED":
                     report(40, "Compiled", f"main class {rest}", "load")
                 elif kind == "CASE":

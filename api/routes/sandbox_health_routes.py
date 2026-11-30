@@ -66,6 +66,7 @@ def _environment() -> dict:
         "buildReport": _build_report(),
         "seccomp": _seccomp_check(),
         "loadedModules": sorted(name for name in ("python", "clang", "lld") if wasi.is_loaded(name)),
+        "moduleInfo": wasi.module_info,
         "jdk": _jdk_release(),
         "vercelRegion": os.getenv("VERCEL_REGION", ""),
     }
@@ -127,13 +128,15 @@ def _security_probe() -> dict:
     if not java_native.available():
         return {"ok": False, "reason": "no bundled JDK"}
     try:
-        result = java_native.run(_SECURITY_PROBE, [""], "Main.java").results[0]
+        # The probe deliberately touches restricted APIs to test the OS-level
+        # sandbox, so it skips the bytecode verifier (constant program only).
+        result = java_native.run(_SECURITY_PROBE, [""], "Main.java", _trusted=True).results[0]
     except Exception as exc:
         return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"[:300]}
     text = str(result.get("stdout", "")).strip()
     linux = sys.platform == "linux"
     ok = text.startswith("env=0") and "parentEnv=blocked" in text and "network=denied" in text and "spawn=denied" in text
-    return {"ok": ok if linux else None, "result": text, "sandboxed": linux}
+    return {"ok": ok if linux else None, "result": text, "isolation": java_native.isolation_mode()}
 
 
 def _probe(language: str, wait: bool) -> dict:

@@ -173,6 +173,8 @@ def _unpack_precompiled(key: str) -> Optional[Path]:
 
 
 _module_jobs: dict[str, threading.Thread] = {}
+# How each runtime module was obtained on this instance (shown by /api/sandbox/health).
+module_info: dict[str, dict] = {}
 _module_errors: dict[str, str] = {}
 
 
@@ -212,26 +214,36 @@ def load_module(name: str, source: Path, read_bytes: Callable[[], bytes], wait: 
 
 
 def _compile_job(name: str, source: Path, read_bytes: Callable[[], bytes]) -> None:
+    info = module_info.setdefault(name, {})
+    started = time.monotonic()
     try:
         wasmtime = _wasmtime()
         eng = engine()
         key = cache_key(name, source)
+        info["key"] = key
         try:
-            _unpack_precompiled(key)
-        except OSError:
-            pass  # fall back to compiling
+            unpacked = _unpack_precompiled(key)
+            info["unpack"] = f"{time.monotonic() - started:.1f}s" if unpacked else "no precompiled artifact for this key"
+        except OSError as exc:
+            info["unpack"] = f"failed: {exc}"
         candidates = [RUNTIME_DIR / "precompiled" / f"{key}.cwasm", CACHE_ROOT / "modules" / f"{key}.cwasm"]
         module = None
         for candidate in candidates:
             if candidate.is_file():
                 try:
+                    t = time.monotonic()
                     module = wasmtime.Module.deserialize_file(eng, str(candidate))
+                    info["source"] = f"deserialized {candidate.name} in {time.monotonic() - t:.2f}s"
                     break
-                except Exception:
+                except Exception as exc:
+                    info.setdefault("deserializeErrors", []).append(str(exc).splitlines()[0][:300])
                     if candidate.parent == CACHE_ROOT / "modules":
                         candidate.unlink(missing_ok=True)
         if module is None:
+            info["source"] = "compiling from WebAssembly (slow)"
+            t = time.monotonic()
             module = wasmtime.Module(eng, read_bytes())
+            info["source"] = f"compiled from WebAssembly in {time.monotonic() - t:.1f}s"
             target = CACHE_ROOT / "modules" / f"{key}.cwasm"
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -241,8 +253,10 @@ def _compile_job(name: str, source: Path, read_bytes: Callable[[], bytes]) -> No
             except OSError:
                 pass  # The cache is an optimization; a read-only /tmp is fine.
         _state.modules[name] = module
+        info["readyAfter"] = f"{time.monotonic() - started:.1f}s"
     except Exception as exc:
         _module_errors[name] = f"could not prepare the {name} runtime: {exc}"
+        info["error"] = str(exc)[:300]
 
 
 def compile_module(wasm: bytes):

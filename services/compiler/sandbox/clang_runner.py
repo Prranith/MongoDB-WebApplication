@@ -140,7 +140,10 @@ def run(language: str, code: str, stdins: list[str]) -> SandboxOutcome:
 
     warm = is_loaded("clang") and is_loaded("lld")
     report(8, "Preparing Clang 22 toolchain", "ready" if warm else "first run on this server instance: compiling clang and wasm-ld", "prepare")
-    clang, lld, sysroot = _tools(wait=env_float("CODELEAF_CLANG_WARMUP_WAIT_SECONDS", 8.0))
+    from .wasi import has_precompiled
+
+    default_wait = 25.0 if has_precompiled("clang", CLANG_ASSET) else 8.0
+    clang, lld, sysroot = _tools(wait=env_float("CODELEAF_CLANG_WARMUP_WAIT_SECONDS", default_wait))
     work = new_workdir(f"{language}-")
     try:
         wasm, diagnostics, reason = _compile(language, code, work, clang, lld, sysroot)

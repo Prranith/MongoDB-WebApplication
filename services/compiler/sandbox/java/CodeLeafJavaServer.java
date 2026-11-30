@@ -141,6 +141,13 @@ public final class CodeLeafJavaServer {
             PROTOCOL.println("COMPILE_ERROR");
             return false;
         }
+        if (!request.trusted) {
+            String violation = Verifier.check(compiled.classes);
+            if (violation != null) {
+                PROTOCOL.println("RESTRICTED " + b64(violation));
+                return false;
+            }
+        }
         PROTOCOL.println("COMPILED " + compiled.mainClass);
         boolean recycle = false;
         for (int i = 0; i < request.stdins.size(); i++) {
@@ -428,6 +435,151 @@ public final class CodeLeafJavaServer {
         PROTOCOL.flush();
     }
 
+    // ── Bytecode verification ──────────────────────────────────────────
+
+    /**
+     * Rejects programs whose compiled classes reference APIs that reach
+     * outside the program: network, files, processes, reflection, class
+     * loading, native code and deserialization. Only member references
+     * (field/method/interface-method) and superclasses are checked, so the
+     * JDK's own bootstrap plumbing for lambdas, records, string
+     * concatenation and pattern switches is unaffected. Rejected programs
+     * are run by the external fallback instead.
+     */
+    static final class Verifier {
+        private static final String[] DENIED_OWNERS = {
+            "java/net/", "java/nio/channels/", "java/nio/file/", "java/lang/reflect/", "java/lang/foreign/",
+            "java/lang/instrument/", "java/lang/invoke/MethodHandle", "java/lang/invoke/VarHandle",
+            "java/lang/invoke/MethodType", "java/lang/ProcessBuilder", "java/lang/ProcessHandle", "java/lang/Process",
+            "java/lang/ClassLoader", "java/lang/ModuleLayer", "java/lang/Module", "java/util/ServiceLoader",
+            "java/util/logging/FileHandler", "java/util/logging/SocketHandler", "java/util/logging/LogManager",
+            "java/util/ResourceBundle", "javax/tools/", "javax/annotation/processing/",
+            "java/util/zip/ZipFile", "java/util/jar/", "java/lang/ref/Cleaner", "jdk/", "sun/", "com/sun/",
+        };
+        // Exact classes (a prefix would also catch e.g. FileNotFoundException).
+        private static final Set<String> DENIED_EXACT = Set.of(
+            "java/io/File", "java/io/FileInputStream", "java/io/FileOutputStream", "java/io/FileReader",
+            "java/io/FileWriter", "java/io/FileDescriptor", "java/io/RandomAccessFile", "java/io/ObjectInputStream",
+            "java/io/FilePermission", "java/io/Console");
+        private static final Set<String> DENIED_SYSTEM = Set.of("load", "loadLibrary", "setIn", "setOut", "setErr", "setSecurityManager", "console");
+        private static final Set<String> DENIED_RUNTIME = Set.of("exec", "load", "loadLibrary", "halt");
+        private static final Set<String> DENIED_CLASS = Set.of(
+            "forName", "getDeclaredMethod", "getDeclaredMethods", "getDeclaredField", "getDeclaredFields",
+            "getDeclaredConstructor", "getDeclaredConstructors", "getMethod", "getMethods", "getField", "getFields",
+            "getConstructor", "getConstructors", "newInstance", "getClassLoader", "getModule", "getProtectionDomain",
+            "getResource", "getResourceAsStream", "getRecordComponents", "getEnclosingMethod");
+        // Constructors that open a file by name.
+        private static final Set<String> FILE_BY_NAME = Set.of("java/io/PrintWriter", "java/io/PrintStream", "java/util/Formatter");
+
+        static String check(Map<String, byte[]> classes) {
+            for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
+                String problem;
+                try {
+                    problem = scan(entry.getValue());
+                } catch (RuntimeException malformed) {
+                    problem = "unreadable class file";
+                }
+                if (problem != null) {
+                    return entry.getKey().replace('/', '.') + " uses " + problem;
+                }
+            }
+            return null;
+        }
+
+        private static String scan(byte[] bytes) {
+            java.nio.ByteBuffer in = java.nio.ByteBuffer.wrap(bytes);
+            in.position(8);
+            int count = in.getShort() & 0xFFFF;
+            String[] utf8 = new String[count];
+            int[] classNames = new int[count];
+            int[][] refs = new int[count][];
+            int[] natName = new int[count];
+            int[] natType = new int[count];
+            for (int i = 1; i < count; i++) {
+                int tag = in.get() & 0xFF;
+                switch (tag) {
+                    case 1: {
+                        byte[] data = new byte[in.getShort() & 0xFFFF];
+                        in.get(data);
+                        utf8[i] = modifiedUtf8(data);
+                        break;
+                    }
+                    case 3: case 4: in.getInt(); break;
+                    case 5: case 6: in.getLong(); i++; break;
+                    case 7: classNames[i] = in.getShort() & 0xFFFF; break;
+                    case 8: case 16: case 19: case 20: in.getShort(); break;
+                    case 9: case 10: case 11: refs[i] = new int[] {in.getShort() & 0xFFFF, in.getShort() & 0xFFFF}; break;
+                    case 12: natName[i] = in.getShort() & 0xFFFF; natType[i] = in.getShort() & 0xFFFF; break;
+                    case 15: in.get(); in.getShort(); break;
+                    case 17: case 18: in.getShort(); in.getShort(); break;
+                    default: throw new IllegalStateException("constant tag " + tag);
+                }
+            }
+            in.getShort(); // access flags
+            in.getShort(); // this class
+            int superIndex = in.getShort() & 0xFFFF;
+            if (superIndex != 0) {
+                String superName = utf8[classNames[superIndex]];
+                if (superName != null && denied(superName)) {
+                    return superName.replace('/', '.');
+                }
+            }
+            for (int i = 1; i < count; i++) {
+                if (refs[i] == null) {
+                    continue;
+                }
+                String owner = utf8[classNames[refs[i][0]]];
+                String name = utf8[natName[refs[i][1]]];
+                String type = utf8[natType[refs[i][1]]];
+                if (owner == null || name == null) {
+                    continue;
+                }
+                String problem = member(owner, name, type == null ? "" : type);
+                if (problem != null) {
+                    return problem;
+                }
+            }
+            return null;
+        }
+
+        private static boolean denied(String owner) {
+            if (DENIED_EXACT.contains(owner)) {
+                return true;
+            }
+            for (String prefix : DENIED_OWNERS) {
+                if (owner.startsWith(prefix)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static String member(String owner, String name, String type) {
+            String label = owner.replace('/', '.') + "." + name;
+            if (denied(owner)) {
+                return label;
+            }
+            if (type.contains("Ljava/io/File;") || type.contains("Ljava/nio/file/") || type.contains("Ljava/nio/channels/")) {
+                return label + " (file or channel argument)";
+            }
+            switch (owner) {
+                case "java/lang/System": return DENIED_SYSTEM.contains(name) ? label : null;
+                case "java/lang/Runtime": return DENIED_RUNTIME.contains(name) ? label : null;
+                case "java/lang/Class": return DENIED_CLASS.contains(name) ? label : null;
+                default: break;
+            }
+            if (name.equals("<init>") && FILE_BY_NAME.contains(owner) && type.startsWith("(Ljava/lang/String;")) {
+                return label + " (opens a file by name)";
+            }
+            return null;
+        }
+
+        /** Class files store names in modified UTF-8; ASCII covers all JDK names. */
+        private static String modifiedUtf8(byte[] data) {
+            return new String(data, StandardCharsets.UTF_8);
+        }
+    }
+
     // ── Protocol ───────────────────────────────────────────────────────
 
     private static String b64(String text) {
@@ -439,6 +591,7 @@ public final class CodeLeafJavaServer {
         final List<String> stdins = new ArrayList<>();
         long timeoutMillis = 10000;
         long limit = 1 << 20;
+        boolean trusted;
 
         static Request read(BufferedReader in) throws java.io.IOException {
             String line;
@@ -458,6 +611,9 @@ public final class CodeLeafJavaServer {
                 } else if (line.startsWith("STDIN")) {
                     String data = line.length() > 6 ? line.substring(6) : "";
                     request.stdins.add(new String(UNB64.decode(data), StandardCharsets.UTF_8));
+                } else if (line.equals("TRUSTED")) {
+                    // Only CodeLeaf's own constant health probes send this.
+                    request.trusted = true;
                 } else if (line.equals("END")) {
                     return request;
                 }

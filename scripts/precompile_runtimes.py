@@ -44,6 +44,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WASMTIME_VERSION = "51.0.0"  # keep equal to requirements.txt
 # Features newer than AVX2 vary between server CPUs; leaving them out keeps the
 # artifacts loadable on any x86-64 host the functions may land on.
+PORTABLE_ENABLE = ["has_sse3", "has_ssse3", "has_sse41", "has_sse42", "has_popcnt"]
 PORTABLE_DISABLE = [
     "has_avx512f", "has_avx512dq", "has_avx512vl", "has_avx512vbmi", "has_avx512bitalg",
 ]
@@ -191,11 +192,22 @@ def main(selected: list[str]) -> int:
 
         config = wasi.make_config()
         if wasi.platform.machine().lower() in {"x86_64", "amd64"}:
-            for flag in PORTABLE_DISABLE:
-                try:
-                    config.cranelift_flag_set(flag, "false")
-                except Exception:
-                    pass
+            # An explicit target stops Cranelift from using every feature of
+            # the build machine's CPU; enable only x86-64-v2, which every
+            # server CPU has, so function hosts can always load the artifacts.
+            try:
+                config.target = "x86_64-unknown-linux-gnu"
+                for flag in PORTABLE_ENABLE:
+                    config.cranelift_flag_enable(flag)
+                REPORT["isa"] = "x86-64-v2 (explicit target)"
+            except Exception as exc:
+                config = wasi.make_config()
+                for flag in PORTABLE_DISABLE:
+                    try:
+                        config.cranelift_flag_set(flag, "false")
+                    except Exception:
+                        pass
+                REPORT["isa"] = f"host minus AVX-512 ({exc})"
         engine = wasmtime.Engine(config)
         out_dir = Path(os.getenv("CODELEAF_PRECOMPILED_DIR") or (wasi.RUNTIME_DIR / "precompiled"))
         out_dir.mkdir(parents=True, exist_ok=True)
