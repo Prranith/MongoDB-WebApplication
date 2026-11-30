@@ -136,7 +136,21 @@ def _file_digest(path: Path) -> str:
     return digest.hexdigest()[:16]
 
 
+def _manifest() -> dict:
+    """Keys of the build-time artifacts, for bundles that omit the sources."""
+    try:
+        import json
+
+        return json.loads((RUNTIME_DIR / "precompiled" / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def cache_key(name: str, source: Path) -> str:
+    if not source.is_file():
+        key = _manifest().get(name)
+        if key:
+            return key
     return f"{name}-wasmtime{wasmtime_version()}-{platform.system().lower()}-{platform.machine().lower()}-{_file_digest(source)}"
 
 
@@ -192,7 +206,7 @@ def load_module(name: str, source: Path, read_bytes: Callable[[], bytes], wait: 
     cached = _state.modules.get(name)
     if cached is not None:
         return cached
-    if not source.is_file():
+    if not source.is_file() and not has_precompiled(name, source):
         raise SandboxUnavailable(f"runtime asset is missing: {source.name}")
     with _module_locks_guard:
         job = _module_jobs.get(name)

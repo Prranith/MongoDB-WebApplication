@@ -263,9 +263,40 @@ def main(selected: list[str]) -> int:
         return 0
     record("precompile", "ok", seconds=round(time.monotonic() - started, 1))
     print(f"[precompile] done in {time.monotonic() - started:.1f}s")
+    drop_wasm_sources()
     enforce_budget()
     report_sizes()
     return 0
+
+
+def drop_wasm_sources() -> None:
+    """With precompiled clang/wasm-ld present, their .wasm.gz sources (23 MB)
+    are only a last-resort compile path; keep them out of the bundle and
+    record the artifact names so the runtime can still find them.
+
+    Deletes files, so it only runs inside Vercel's build container (never
+    in a developer's working copy)."""
+    if os.getenv("VERCEL") != "1":
+        return
+    sys.path.insert(0, str(ROOT))
+    from services.compiler.sandbox import wasi
+
+    out_dir = wasi.RUNTIME_DIR / "precompiled"
+    sources = {"clang": wasi.RUNTIME_DIR / "clang" / "clang.wasm.gz", "lld": wasi.RUNTIME_DIR / "clang" / "lld.wasm.gz"}
+    manifest = {}
+    for name, source in sources.items():
+        if not source.is_file():
+            continue
+        key = wasi.cache_key(name, source)
+        if any((out_dir / f"{key}{suffix}").is_file() for suffix in (".cwasm.gz", ".cwasm.xz", ".cwasm")):
+            manifest[name] = key
+    if os.getenv("CODELEAF_KEEP_WASM_SOURCES") == "1" or set(manifest) != set(sources):
+        return
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    for source in sources.values():
+        source.unlink()
+    print("[size] precompiled clang/wasm-ld present: left their WebAssembly sources out of the bundle")
+    REPORT["droppedSources"] = sorted(sources)
 
 
 def _size_mb(path: Path) -> float:
