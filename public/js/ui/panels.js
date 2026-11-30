@@ -265,8 +265,9 @@ function initConsoleResizer() {
     const dy = startY - e.clientY; // upwards drag increases height
     let h = startH + dy;
     
-    // Allow dragging down to 0!
-    if (h < 30) {
+    // Dragging below the header height closes the console completely
+    // (no leftover strip); the last real height is restored on reopen.
+    if (h < 60) {
       h = 0;
     } else {
       h = Math.min(window.innerHeight * 0.8, h);
@@ -275,10 +276,13 @@ function initConsoleResizer() {
     consoleEl.style.height = h + 'px';
     
     if (h === 0) {
+      if (startH >= 60) S.consoleHeight = startH;
       consoleEl.style.display = 'none';
       handle.style.display = 'none';
       const btn = document.getElementById('btn-toggle-console');
       if (btn) btn.classList.remove('active');
+      dragging = false;
+      document.body.style.userSelect = '';
     } else {
       consoleEl.style.display = 'flex';
       handle.style.display = 'block';
@@ -296,8 +300,17 @@ function initConsoleResizer() {
   });
 }
 
-function toggleConsole() {
-  if (!S.activeFile) return;
+// Single place that opens or closes the workspace console. Closing hides the
+// console and its resize handle completely.
+function setConsoleOpen(open) {
+  const consoleEl = document.getElementById('console');
+  if (!consoleEl) return;
+  const isOpen = consoleEl.style.display !== 'none' && consoleEl.offsetHeight > 10;
+  if (Boolean(open) !== isOpen) toggleConsole(true);
+}
+
+function toggleConsole(force) {
+  if (!S.activeFile && force !== true) return;
   const consoleEl = document.getElementById('console');
   const resizer = document.getElementById('console-resizer');
   if (!consoleEl) return;
@@ -317,10 +330,24 @@ function toggleConsole() {
   } else {
     consoleEl.style.display = 'flex';
     if (resizer) resizer.style.display = 'block';
-    const targetH = S.consoleHeight || 220;
+    const targetH = Math.max(120, S.consoleHeight || 220);
     consoleEl.style.height = targetH + 'px';
     const btn = document.getElementById('btn-toggle-console');
     if (btn) btn.classList.add('active');
     setTimeout(() => { if (editor) editor.refresh(); }, 50);
   }
 }
+
+
+// Ctrl+` (Cmd+` on macOS) toggles the workspace console, as in VS Code.
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === '`') {
+    const examPanel = document.getElementById('exam-student-exam-panel');
+    if (examPanel && examPanel.classList.contains('active')) {
+      window.ExamPortal?.student?.toggleConsole?.();
+    } else {
+      toggleConsole();
+    }
+    event.preventDefault();
+  }
+});

@@ -6,12 +6,14 @@ the separate ``meeting_rooms`` collection so Vercel instances share state.
 
 import threading
 import time
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from pymongo.errors import DuplicateKeyError
 
+from services.shared import retention
 from services.shared.redis_client import get_exam_db
 from utils.logger import get_logger, bind_component
 
@@ -63,6 +65,7 @@ class MeetingService:
         participants = doc.get("participants") or {}
         room = dict(doc)
         room.pop("_id", None)
+        room.pop("expireAt", None)  # storage-only (not JSON serializable)
         room["_activePeers"] = set(participants.keys())
         room["participantCount"] = len(participants)
         return room
@@ -85,6 +88,7 @@ class MeetingService:
         room_id = room["roomId"]
         clean = {k: v for k, v in room.items() if k not in {"_activePeers", "participantCount"}}
         clean["_id"] = room_id
+        clean["expireAt"] = retention.expires_at()  # every save is use; deleted a day after last use
         collection = cls._collection()
         if collection is not None:
             try:
@@ -94,6 +98,29 @@ class MeetingService:
         with _rooms_lock:
             cls._rooms[room_id] = dict(room)
 
+    ROOM_ID_ATTEMPTS = 500
+    ROOM_ID_PATTERN = re.compile(r"^MTG-[A-Z0-9]{4,12}$")
+
+    @staticmethod
+    def _random_room_id() -> str:
+        return f"MTG-{uuid.uuid4().hex[:8].upper()}"
+
+    @classmethod
+    def _room_exists(cls, room_id: str) -> bool:
+        collection = cls._collection()
+        if collection is None:
+            return room_id in cls._rooms
+        return collection.count_documents({"_id": room_id}, limit=1) > 0
+
+    @classmethod
+    def new_room_id(cls) -> str:
+        """A meeting ID no current meeting uses, for display before creation."""
+        for _ in range(cls.ROOM_ID_ATTEMPTS):
+            candidate = cls._random_room_id()
+            if not cls._room_exists(candidate):
+                return candidate
+        raise RuntimeError("No meeting IDs are available right now; please try again shortly.")
+
     @classmethod
     def create_room(
         cls,
@@ -102,13 +129,27 @@ class MeetingService:
         host_token: str = "",
         room_title: str = "",
         owner_account_id: str = "",
+        preferred_room_id: str = "",
     ) -> Dict[str, Any]:
+        """Create a meeting.
+
+        ``room_id`` must be used exactly (error if taken). ``preferred_room_id``
+        (the ID shown on the create screen) is tried first and silently
+        replaced by a fresh unique ID if someone took it meanwhile.
+        """
         requested_room_id = (room_id or "").strip().upper()
+        preferred = (preferred_room_id or "").strip().upper()
+        preferred = preferred if cls.ROOM_ID_PATTERN.match(preferred) else ""
         now = _now_iso()
         room_title = " ".join((room_title or "").split())[:120] or "CodeLeaf Meeting"
         collection = cls._collection()
-        while True:
-            candidate = requested_room_id or f"MTG-{uuid.uuid4().hex[:8].upper()}"
+        for attempt in range(cls.ROOM_ID_ATTEMPTS):
+            if requested_room_id:
+                candidate = requested_room_id
+            elif preferred and attempt == 0:
+                candidate = preferred
+            else:
+                candidate = cls._random_room_id()
             room = {
                 "roomId": candidate,
                 "roomTitle": room_title,
@@ -140,6 +181,7 @@ class MeetingService:
                     cls._rooms[candidate] = dict(room)
                     break
                 clean["_id"] = candidate
+                clean["expireAt"] = retention.expires_at()
                 try:
                     collection.insert_one(clean)
                 except DuplicateKeyError as exc:
@@ -148,6 +190,8 @@ class MeetingService:
                     continue
                 cls._rooms[candidate] = dict(room)
                 break
+        else:
+            raise RuntimeError("Could not allocate a unique meeting ID; please try again.")
         room_id = candidate
         log.info("meeting_room_created", room_id=room_id, host_name=host_name)
         return room

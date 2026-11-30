@@ -887,10 +887,16 @@ const MeetingRoom = (() => {
     if (els.choiceScreen) els.choiceScreen.style.display = "none";
     if (els.joinScreen) els.joinScreen.style.display = "none";
     if (els.createScreen) els.createScreen.style.display = "flex";
-    els.createNameInput.value = state.userName || "Developer";
-    if (els.createTitleInput) els.createTitleInput.value = "";
-    // The room ID is assigned by the server after creation.
+    const draft = loadCreateDraft();
+    els.createNameInput.value = (draft && draft.name) || state.userName || "Developer";
+    if (els.createTitleInput) els.createTitleInput.value = (draft && draft.title) || "";
+    if (!els.createNameInput.dataset.draftBound) {
+      els.createNameInput.addEventListener("input", saveCreateDraft);
+      if (els.createTitleInput) els.createTitleInput.addEventListener("input", saveCreateDraft);
+      els.createNameInput.dataset.draftBound = "1";
+    }
     if (els.createRoomInput) els.createRoomInput.value = "";
+    generateRoomId();
     if (els.createNameInput) {
       els.createNameInput.focus();
       els.createNameInput.select();
@@ -980,22 +986,76 @@ const MeetingRoom = (() => {
     toggleLeaveMenu,
   };
 
-  function generateRoomIdText() {
-    return "MTG-" + Math.random().toString(36).substring(2, 8).toUpperCase();
-  }
-
-  function generateRoomId() {
-    // Fill whichever room input is currently visible
-    const target = els.createScreen && els.createScreen.style.display !== "none"
-      ? els.createRoomInput
-      : els.roomIdInput;
-    if (!target) return;
-    target.value = generateRoomIdText();
-    target.focus();
-    target.select();
+  // The server returns a meeting ID no current meeting uses. Creation tries
+  // it first and returns the final ID (a new one only if it was taken meanwhile).
+  async function generateRoomId() {
+    if (!els.createRoomInput) return;
+    els.createRoomInput.value = "MTG-········";
+    try {
+      const res = await fetch("/api/meeting/new-id");
+      const data = await res.json();
+      els.createRoomInput.value = data.status === "ok" && data.roomId ? data.roomId : "";
+    } catch (err) {
+      els.createRoomInput.value = "";  // the server still assigns one at creation
+    }
   }
 
   window.MeetingRoom.generateRoomId = generateRoomId;
+
+  // ─── Resume after reload ───────────────────────────────────────────────
+  // The active call is remembered per browser tab (sessionStorage), so a
+  // reload rejoins the same meeting while other tabs are unaffected. Leaving
+  // or ending the meeting forgets it.
+  const ACTIVE_CALL_KEY = "codeleaf.meeting.activeCall";
+  const CREATE_DRAFT_KEY = "codeleaf.meeting.createDraft";
+
+  function rememberActiveCall() {
+    try {
+      sessionStorage.setItem(ACTIVE_CALL_KEY, JSON.stringify({
+        roomId: state.roomId, name: state.userName, roomTitle: state.roomTitle || "", savedAt: Date.now(),
+      }));
+    } catch (_) {}
+  }
+
+  function forgetActiveCall() {
+    try { sessionStorage.removeItem(ACTIVE_CALL_KEY); } catch (_) {}
+  }
+
+  async function tryResume() {
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(ACTIVE_CALL_KEY) || "null"); } catch (_) {}
+    if (!saved || !saved.roomId || Date.now() - Number(saved.savedAt || 0) > 12 * 60 * 60 * 1000) return false;
+    const invited = window.__CODELEAF_MEETING_ROOM && window.__CODELEAF_MEETING_ROOM.meetingId;
+    if (invited && String(invited).toUpperCase() !== saved.roomId) return false;
+    if (state.callActive || state.joining) return true;
+    state.userName = saved.name || "Developer";
+    state.roomTitle = saved.roomTitle || "";
+    // Same host-reclaim rule as joinMeeting: only the creator's name may use
+    // the saved host token.
+    const savedHostName = localStorage.getItem("meeting_host_name_" + saved.roomId) || "";
+    state.hostToken = savedHostName && savedHostName.trim().toLocaleLowerCase() === state.userName.trim().toLocaleLowerCase()
+      ? localStorage.getItem("meeting_host_token_" + saved.roomId) || ""
+      : "";
+    toast("Rejoining " + saved.roomId + "…", "success");
+    setJoining(true);
+    await startCall(saved.roomId, state.userName, state.hostToken);
+    return true;
+  }
+
+  window.MeetingRoom.tryResume = tryResume;
+
+  function saveCreateDraft() {
+    try {
+      sessionStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify({
+        name: els.createNameInput ? els.createNameInput.value : "",
+        title: els.createTitleInput ? els.createTitleInput.value : "",
+      }));
+    } catch (_) {}
+  }
+
+  function loadCreateDraft() {
+    try { return JSON.parse(sessionStorage.getItem(CREATE_DRAFT_KEY) || "null"); } catch (_) { return null; }
+  }
 
   // ─── Create flow ───────────────────────────────────────────────────────
   async function createMeeting() {
@@ -1018,7 +1078,12 @@ const MeetingRoom = (() => {
       const res = await fetch("/api/meeting/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hostName: name, roomTitle: roomTitle, hostToken: state.hostToken }),
+        body: JSON.stringify({
+          hostName: name,
+          roomTitle: roomTitle,
+          hostToken: state.hostToken,
+          preferredRoomId: (els.createRoomInput && els.createRoomInput.value || "").trim()
+        }),
       });
       const data = await res.json();
       if (data.status !== "ok") {
@@ -1032,6 +1097,7 @@ const MeetingRoom = (() => {
       localStorage.setItem("meeting_host_token_" + roomId, state.hostToken);
       localStorage.setItem("meeting_host_name_" + roomId, name);
       localStorage.setItem("meeting_last_room", roomId);
+      try { sessionStorage.removeItem(CREATE_DRAFT_KEY); } catch (_) {}
       hideStatus();
       await startCall(roomId, name, state.hostToken);
     } catch (err) {
@@ -1313,6 +1379,7 @@ const MeetingRoom = (() => {
       state.peerId = peerId;
       state.isConnected = true;
       state.callActive = true;
+      rememberActiveCall();
       window.CodeLeafRouter?.navigate?.(`/meeting/${encodeURIComponent(state.roomId)}/${encodeURIComponent(peerId)}`);
       document.body.classList.add("meeting-active");
       setJoining(false);
@@ -1341,6 +1408,7 @@ const MeetingRoom = (() => {
       .then((r) => r.json())
       .then((data) => {
         if (!data || data.status !== "ok") {
+          forgetActiveCall();
           disconnectPeer();
           if (els.modal) els.modal.classList.add("active");
           showJoinScreen();
@@ -3385,6 +3453,7 @@ const MeetingRoom = (() => {
   }
 
   function completeMeetingExit(title, message) {
+    forgetActiveCall();
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     }
@@ -3656,5 +3725,6 @@ const MeetingRoom = (() => {
     copyRoomLink,
     clearChatTarget,
     openParticipantChat,
+    tryResume,
   };
 })();

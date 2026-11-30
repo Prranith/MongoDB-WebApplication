@@ -70,6 +70,15 @@ def _assert_student_account(room_id, student_id):
         raise PermissionError("This student record belongs to another account")
 
 
+@exam_bp.route("/api/exam/new-room-id", methods=["GET"])
+def api_exam_new_room_id():
+    """An exam room ID that is free right now, shown on the create form."""
+    try:
+        return _json_response({"status": "ok", "roomId": RoomService._gen_room_id()})
+    except Exception as e:
+        return _json_response({"status": "error", "error": str(e)}, status=503)
+
+
 @exam_bp.route("/api/exam/room/create", methods=["POST"])
 def api_exam_create_room():
     """Create a new exam room."""
@@ -90,7 +99,10 @@ def api_exam_create_room():
         return _json_response({"status": "error", "error": "Title is required"}, status=400)
 
     try:
-        res = RoomService.create_room(title, mentor_id, timed, duration, fullscreen_mode, block_copypaste, max_exits, max_copy_paste_attempts)
+        res = RoomService.create_room(
+            title, mentor_id, timed, duration, fullscreen_mode, block_copypaste, max_exits, max_copy_paste_attempts,
+            requested_room_id=str(body.get("roomId") or ""),
+        )
         return _json_response({
             "status": "ok",
             "roomId": res["roomId"],
@@ -127,7 +139,9 @@ def api_exam_get_room(room_id: str):
             "participants": participants,
             "participantCount": res.get("participantCount", len(res["participants"])),
             "datasets": res["datasets"],
-            "kicked": res["kicked"]
+            "kicked": res["kicked"],
+            # Lets a reloaded mentor console resume its room.
+            "isMentor": bool(res.get("isMentor")),
         })
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
@@ -149,6 +163,8 @@ def api_exam_get_room_status(room_id: str):
             "endedAt": res["endedAt"],
             "paperVersion": res["paperVersion"],
             "participantCount": res.get("participantCount", 0),
+            # A reloaded exam page shows the thank-you screen instead of the paper.
+            "finished": bool(res.get("finished")),
             "kicked": res["kicked"]
         })
     except KeyError as e:

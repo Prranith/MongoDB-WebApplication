@@ -20,8 +20,21 @@
     if (name !== 'home' && typeof setSidePanel === 'function') setSidePanel(name === 'workspace' ? 'files' : name);
   }
 
+  // Exam and meeting pages first try to resume the user's room (reload or
+  // accidental tab close); otherwise they open their normal start screen.
+  async function resumeOr(resume, fallback) {
+    try {
+      if (resume && await resume()) return;
+    } catch (err) {
+      console.warn('[CodeLeaf] Resume failed:', err);
+    }
+    fallback();
+  }
+
   function bootRoute() {
     const route = window.__CODELEAF_ROUTE || { initial: 'home' };
+    const examResume = () => window.ExamPortal?.tryResume?.(route.initial);
+    const meetingResume = () => window.MeetingRoom?.tryResume?.();
     switch (route.initial) {
       case 'home': return setPanel('home');
       case 'workspace':
@@ -34,25 +47,26 @@
       case 'history': return setPanel('history');
       case 'guide': return setPanel('snippets');
       case 'search': return setPanel('search');
-      case 'examportal': return window.ExamPortal?.showRoleSelection?.();
-      case 'create-room': return window.ExamPortal?.selectRole?.('mentor');
-      case 'create-exam': window.ExamPortal?.selectRole?.('mentor'); return navigate('create-exam', true);
-      case 'join-exam': return window.ExamPortal?.selectRole?.('student');
-      case 'exam-paper': window.ExamPortal?.selectRole?.('student'); return navigate('exam-paper', true);
+      case 'examportal': return resumeOr(examResume, () => window.ExamPortal?.showRoleSelection?.());
+      case 'create-room': return resumeOr(examResume, () => window.ExamPortal?.selectRole?.('mentor'));
+      case 'create-exam': return resumeOr(examResume, () => { window.ExamPortal?.selectRole?.('mentor'); navigate('create-exam', true); });
+      case 'join-exam': return resumeOr(examResume, () => window.ExamPortal?.selectRole?.('student'));
+      case 'exam-paper': return resumeOr(examResume, () => { window.ExamPortal?.selectRole?.('student'); navigate('exam-paper', true); });
       case 'offline-viewer':
         window.ExamPortal?.showRoleSelection?.();
         return document.getElementById('file-import-session')?.click();
-      case 'leaderboard': window.ExamPortal?.showRoleSelection?.(); return navigate('leaderboard', true);
-      case 'meeting': return window.MeetingRoom?.toggleMeeting?.();
-      case 'create-meeting': window.MeetingRoom?.toggleMeeting?.(); return window.MeetingRoom?.showCreateScreen?.();
+      case 'leaderboard': return resumeOr(examResume, () => { window.ExamPortal?.showRoleSelection?.(); navigate('leaderboard', true); });
+      case 'meeting': return resumeOr(meetingResume, () => window.MeetingRoom?.toggleMeeting?.());
+      case 'create-meeting': return resumeOr(meetingResume, () => { window.MeetingRoom?.toggleMeeting?.(); window.MeetingRoom?.showCreateScreen?.(); });
       case 'join-meeting':
-        window.MeetingRoom?.toggleMeeting?.();
-        window.MeetingRoom?.showJoinScreen?.();
-        if (window.__CODELEAF_MEETING_ROOM?.meetingId) {
-          const input = document.getElementById('meeting-room-id');
-          if (input) input.value = window.__CODELEAF_MEETING_ROOM.meetingId.toUpperCase();
-        }
-        return;
+        return resumeOr(meetingResume, () => {
+          window.MeetingRoom?.toggleMeeting?.();
+          window.MeetingRoom?.showJoinScreen?.();
+          if (window.__CODELEAF_MEETING_ROOM?.meetingId) {
+            const input = document.getElementById('meeting-room-id');
+            if (input) input.value = window.__CODELEAF_MEETING_ROOM.meetingId.toUpperCase();
+          }
+        });
       default: return setPanel('home');
     }
   }

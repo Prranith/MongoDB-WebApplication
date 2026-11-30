@@ -9222,6 +9222,66 @@ li.CodeMirror-hint-active {
 .exam-lb-page-btn { padding: 3px 10px; font-size: 11px; height: auto; }
 .exam-lb-page-btn:disabled { opacity: .4; cursor: default; }
 
+/* "Resumed your exam" notice after a reload */
+.exam-resume-toast { position: fixed; left: 50%; bottom: 24px; z-index: 10050; transform: translate(-50%, 12px); padding: 8px 14px; border: 1px solid var(--border2); border-radius: 6px; background: var(--bg3); color: var(--text); font: 12px 'JetBrains Mono', monospace; opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
+.exam-resume-toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+
+/* Consoles: fully hidden when closed; header close button; toolbar toggle */
+#student-query-area.is-console-closed .exam-student-console,
+#student-query-area.is-console-closed #resizer-student-console { display: none !important; }
+.console-close-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text3); font: 16px/1 system-ui, sans-serif; cursor: pointer; }
+.console-close-btn:hover { background: var(--bg5); color: var(--text); border-color: var(--border2); }
+.console-close-btn:focus-visible { outline: 1px solid var(--blue); }
+.console-toggle-btn { display: inline-flex; align-items: center; gap: 5px; }
+.console-toggle-btn.active { color: var(--text); border-color: var(--blue); }
+
+/* Mentor leaderboard: one compact toolbar, animated rank changes */
+.exam-lb-toolbar { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px 0 12px; flex-shrink: 0; background: var(--bg2); border-bottom: 1px solid var(--border); font: 11px 'JetBrains Mono', monospace; color: var(--text3); }
+.exam-lb-toolbar .exam-lb-title { margin-right: 2px; }
+.exam-lb-meta { padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.exam-lb-meta:empty { display: none; }
+.exam-lb-toolbar .exam-lb-search { margin-left: auto; height: 24px; }
+.exam-lb-toolbar .exam-lb-range { margin-left: 4px; white-space: nowrap; }
+.exam-lb-toolbar .exam-lb-page-btn { width: 24px; height: 24px; padding: 0; border: 1px solid var(--border2); border-radius: 4px; background: var(--bg3); color: var(--text); font-size: 15px; line-height: 1; cursor: pointer; }
+.exam-lb-toolbar .exam-lb-page-btn:hover:not(:disabled) { border-color: var(--blue); }
+.exam-lb-toolbar .exam-lb-page-btn:disabled { opacity: .35; cursor: default; }
+@media (max-width: 720px) { .exam-lb-toolbar .exam-lb-title, .exam-lb-meta { display: none; } }
+
+.exam-lb-table tbody tr { position: relative; will-change: transform; }
+.exam-lb-table tbody tr td { transition: background-color .6s ease; }
+.exam-lb-rank-num { display: inline-block; min-width: 18px; }
+.exam-lb-move { display: inline-block; margin-left: 4px; font-size: 9px; font-weight: 700; vertical-align: middle; animation: exam-lb-move-fade 4s ease forwards; }
+.exam-lb-move.is-up { color: var(--green2, #3fb950); }
+.exam-lb-move.is-down { color: #f85149; }
+@keyframes exam-lb-move-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.exam-lb-rose td { animation: exam-lb-rose 1.6s ease; }
+.exam-lb-fell td { animation: exam-lb-fell 1.6s ease; }
+.exam-lb-new td { animation: exam-lb-new 1.2s ease; }
+@keyframes exam-lb-rose { 0% { background: rgba(63,185,80,.22); } 100% { background: transparent; } }
+@keyframes exam-lb-fell { 0% { background: rgba(248,81,73,.14); } 100% { background: transparent; } }
+@keyframes exam-lb-new { 0% { background: rgba(88,166,255,.18); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .exam-lb-rose td, .exam-lb-fell td, .exam-lb-new td, .exam-lb-move { animation: none; } }
+
+.exam-lb-dim { color: var(--text3); font-weight: 400; }
+.exam-lb-score-cell { display: flex; flex-direction: column; gap: 3px; min-width: 90px; }
+.exam-lb-score-bar { display: block; height: 3px; border-radius: 2px; background: var(--bg4, rgba(255,255,255,.08)); overflow: hidden; }
+.exam-lb-score-bar > span { display: block; height: 100%; background: var(--green2, #3fb950); border-radius: 2px; transition: width .6s ease; }
+.exam-lb-actions { text-align: right; white-space: nowrap; }
+.exam-lb-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-left: 2px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text3); cursor: pointer; }
+.exam-lb-icon-btn:hover { background: var(--bg4, rgba(255,255,255,.06)); border-color: var(--border2); color: var(--text); }
+.exam-lb-icon-btn.is-danger:hover { color: #f85149; border-color: rgba(248,81,73,.4); }
+.exam-lb-icon-btn:focus-visible { outline: 1px solid var(--blue); }
+
+/* Exam editor column: the console stays inside its own box and never spills
+   under the question footer; the editor takes whatever height is left. */
+#exam-student-exam-panel .exam-student-main { min-height: 0; overflow: hidden; }
+#exam-student-exam-panel #student-query-area { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+#exam-student-exam-panel #student-query-area .exam-editor-wrap { flex: 1 1 auto; min-height: 80px; }
+#exam-student-exam-panel .exam-student-console { min-height: 0; max-height: calc(100% - 120px); overflow: hidden; }
+#exam-student-exam-panel #student-console-panes-box { flex: 1 1 auto; min-height: 0; }
+#exam-student-exam-panel #student-execution-card { display: none !important; }
+#exam-student-exam-panel .exam-student-footer { position: relative; z-index: 2; flex-shrink: 0; }
+
 </style>
 </head>
 <body>
@@ -9651,6 +9711,7 @@ li.CodeMirror-hint-active {
             <div id="console-time" style="padding: 2px 8px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; font-size: 11px; color: #ccc;">0ms</div>
             <div id="console-count" style="padding: 2px 8px; background: rgba(71, 162, 72, 0.2); border: 1px solid rgba(71, 162, 72, 0.4); border-radius: 4px; font-size: 11px; color: var(--green2);">0 docs</div>
             <button class="console-btn" onclick="clearConsole()" style="padding: 2px 8px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; font-size: 11px; color: #ccc; cursor: pointer;">Clear</button>
+            <button type="button" class="console-close-btn" onclick="setConsoleOpen(false)" title="Close console (Ctrl+`)" aria-label="Close console">&times;</button>
           </div>
         </div>
 
@@ -11701,8 +11762,9 @@ function initConsoleResizer() {
     const dy = startY - e.clientY; // upwards drag increases height
     let h = startH + dy;
     
-    // Allow dragging down to 0!
-    if (h < 30) {
+    // Dragging below the header height closes the console completely
+    // (no leftover strip); the last real height is restored on reopen.
+    if (h < 60) {
       h = 0;
     } else {
       h = Math.min(window.innerHeight * 0.8, h);
@@ -11711,10 +11773,13 @@ function initConsoleResizer() {
     consoleEl.style.height = h + 'px';
     
     if (h === 0) {
+      if (startH >= 60) S.consoleHeight = startH;
       consoleEl.style.display = 'none';
       handle.style.display = 'none';
       const btn = document.getElementById('btn-toggle-console');
       if (btn) btn.classList.remove('active');
+      dragging = false;
+      document.body.style.userSelect = '';
     } else {
       consoleEl.style.display = 'flex';
       handle.style.display = 'block';
@@ -11732,8 +11797,17 @@ function initConsoleResizer() {
   });
 }
 
-function toggleConsole() {
-  if (!S.activeFile) return;
+// Single place that opens or closes the workspace console. Closing hides the
+// console and its resize handle completely.
+function setConsoleOpen(open) {
+  const consoleEl = document.getElementById('console');
+  if (!consoleEl) return;
+  const isOpen = consoleEl.style.display !== 'none' && consoleEl.offsetHeight > 10;
+  if (Boolean(open) !== isOpen) toggleConsole(true);
+}
+
+function toggleConsole(force) {
+  if (!S.activeFile && force !== true) return;
   const consoleEl = document.getElementById('console');
   const resizer = document.getElementById('console-resizer');
   if (!consoleEl) return;
@@ -11753,13 +11827,27 @@ function toggleConsole() {
   } else {
     consoleEl.style.display = 'flex';
     if (resizer) resizer.style.display = 'block';
-    const targetH = S.consoleHeight || 220;
+    const targetH = Math.max(120, S.consoleHeight || 220);
     consoleEl.style.height = targetH + 'px';
     const btn = document.getElementById('btn-toggle-console');
     if (btn) btn.classList.add('active');
     setTimeout(() => { if (editor) editor.refresh(); }, 50);
   }
 }
+
+
+// Ctrl+` (Cmd+` on macOS) toggles the workspace console, as in VS Code.
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === '`') {
+    const examPanel = document.getElementById('exam-student-exam-panel');
+    if (examPanel && examPanel.classList.contains('active')) {
+      window.ExamPortal?.student?.toggleConsole?.();
+    } else {
+      toggleConsole();
+    }
+    event.preventDefault();
+  }
+});
 
 </script>
 <script>
@@ -15996,12 +16084,6 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
       </button>
     </div>
   </div>
-  <div class="exam-notice-bar">
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>
-    <span>Do not refresh your screen, Site will auto-refresh, Else Test will be cancelled</span>
-    <button onclick="this.parentElement.style.display='none'" class="exam-notice-close" title="Dismiss notice">&times;</button>
-  </div>
-
   <div class="exam-dash-shell">
     <!-- Left Sidebar -->
     <div class="exam-dash-left">
@@ -16149,35 +16231,31 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
 
       <!-- Live Leaderboard Tab -->
       <div class="exam-tab-pane" id="mentor-pane-live">
-        <div class="exam-lb-hdr">
+        <div class="exam-lb-toolbar">
+          <span class="exam-lb-refresh-dot pulsing" id="lb-pulse-dot" title="Live: refreshes every 5 seconds"></span>
           <span class="exam-lb-title">Leaderboard</span>
-          <div class="exam-lb-refresh-dot pulsing" id="lb-pulse-dot"></div>
-          <span style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace" id="lb-refresh-label">auto-refresh 5s</span>
-          <span style="margin-left:auto;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text3)" id="lb-max-score-label"></span>
-        </div>
-        <div class="exam-lb-pager">
+          <span class="exam-lb-meta" id="lb-max-score-label"></span>
           <input type="search" id="mentor-lb-search" class="exam-lb-search" placeholder="Search name or roll no" aria-label="Search the leaderboard" oninput="ExamPortal.mentor.searchLeaderboard(this.value)">
           <span class="exam-lb-range" id="mentor-lb-range" aria-live="polite"></span>
-          <button type="button" class="exam-btn exam-btn-secondary exam-lb-page-btn" id="mentor-lb-prev" onclick="ExamPortal.mentor.pageLeaderboard(-1)" aria-label="Previous page">&lsaquo; Prev</button>
-          <button type="button" class="exam-btn exam-btn-secondary exam-lb-page-btn" id="mentor-lb-next" onclick="ExamPortal.mentor.pageLeaderboard(1)" aria-label="Next page">Next &rsaquo;</button>
+          <button type="button" class="exam-lb-page-btn" id="mentor-lb-prev" onclick="ExamPortal.mentor.pageLeaderboard(-1)" aria-label="Previous page" title="Previous page">&lsaquo;</button>
+          <button type="button" class="exam-lb-page-btn" id="mentor-lb-next" onclick="ExamPortal.mentor.pageLeaderboard(1)" aria-label="Next page" title="Next page">&rsaquo;</button>
         </div>
         <div class="exam-lb-wrap">
           <table class="exam-lb-table">
             <thead><tr>
-              <th style="width:50px;text-align:center">Rank</th>
+              <th style="width:64px;text-align:center">Rank</th>
               <th>Name</th>
               <th>Roll No</th>
               <th>Branch</th>
-              <th>Score</th>
-              <th>Answered</th>
-              <th>Accuracy</th>
-              <th>Flags</th>
+              <th style="min-width:120px">Score</th>
+              <th>Solved</th>
+              <th style="text-align:center">Flags</th>
               <th>Last Sub</th>
               <th>Time Left</th>
-              <th>Action</th>
+              <th style="width:64px"></th>
             </tr></thead>
             <tbody id="mentor-lb-tbody">
-              <tr><td colspan="11" style="text-align:center;color:var(--text3);font-family:'JetBrains Mono',monospace;padding:20px">// Waiting for submissions...</td></tr>
+              <tr><td colspan="10" style="text-align:center;color:var(--text3);font-family:'JetBrains Mono',monospace;padding:20px">// Waiting for submissions...</td></tr>
             </tbody>
           </table>
         </div>
@@ -16423,6 +16501,10 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
             Run
           </button>
           <button class="tbtn tbtn-secondary" onclick="ExamPortal.student.clearEditor()">Clear</button>
+          <button class="tbtn tbtn-secondary console-toggle-btn active" id="student-console-toggle" onclick="ExamPortal.student.toggleConsole()" aria-pressed="true" aria-controls="student-console-panel" title="Show or hide the console">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 14H4V8h16v10zM6 10l4 3-4 3v-6zm5 5h6v1h-6z"/></svg>
+            Console
+          </button>
           <div class="tb-sep"></div>
           <button class="tbtn tbtn-run" id="student-submit-query-btn" onclick="ExamPortal.student.submitAnswer()" disabled style="opacity:0.4">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
@@ -16430,8 +16512,10 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
           </button>
           
           <!-- Editor Settings Button -->
-          <button class="tbtn tbtn-secondary" onclick="ExamPortal.student.toggleEditorSettingsPopover(event)" style="padding: 0 8px; height: 26px; display: flex; align-items: center; justify-content: center; margin-left: auto; position: relative;" title="Editor Settings">
+          <div class="exam-editor-settings" style="margin-left:auto;position:relative;display:flex">
+          <button type="button" class="tbtn tbtn-secondary" id="editor-settings-btn" onclick="ExamPortal.student.toggleEditorSettingsPopover(event)" style="padding: 0 8px; height: 26px; display: flex; align-items: center; justify-content: center;" title="Editor settings" aria-haspopup="true" aria-expanded="false" aria-controls="editor-settings-popover">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color:var(--text2)"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+          </button>
             
             <!-- Sleek settings popover panel -->
             <div id="editor-settings-popover" class="glass-morphism" onclick="event.stopPropagation()" style="display:none;position:absolute;top:32px;right:0;width:200px;background:rgba(20, 24, 33, 0.98);border:1px solid var(--border);border-radius:8px;padding:12px;box-shadow:0 10px 25px rgba(0,0,0,0.6);z-index:1000;text-align:left;flex-direction:column;gap:10px">
@@ -16473,7 +16557,7 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
                 </select>
               </div>
             </div>
-          </button>
+          </div>
         </div>
         <div class="exam-editor-wrap" style="display:flex;flex-direction:column">
           <div style="flex:1;position:relative;overflow:hidden">
@@ -16491,13 +16575,14 @@ db.collection.find({})</textarea>
         </div>
 
         <!-- Student side-by-side output console -->
-        <div class="exam-student-console" style="display:flex;flex-direction:column;height:240px">
+        <div class="exam-student-console" id="student-console-panel" style="display:flex;flex-direction:column;height:240px">
           <div class="exam-console-hdr" style="display:flex;align-items:center;padding:0 12px;height:34px;background:var(--bg3);border-bottom:1px solid var(--border);flex-shrink:0">
             <span style="font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;line-height:34px" id="student-console-title-text">Query Output Comparison</span>
             <!-- LeetCode Style testcase tabs -->
             <div id="student-console-tabs-bar" style="display:none;gap:4px;height:100%;margin-left:16px"></div>
             <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
               <span style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace" id="student-console-status">— Ready</span>
+              <button type="button" class="console-close-btn" onclick="ExamPortal.student.setConsoleOpen(false)" title="Close console" aria-label="Close console">&times;</button>
             </div>
           </div>
           <div id="student-execution-card" class="student-execution-card" hidden aria-live="polite">
@@ -16868,7 +16953,7 @@ const ExamPortal = (() => {
       state.student.executionOriginQuestionId = currentQuestion ? currentQuestion.id : '';
     }
     const status = el('student-console-status');
-    if (!status) return;
+    if (!status || state.student.progressBarActive) return;
     const local = origin === 'local';
     const label = local ? 'Local execution' : 'Remote execution';
     const detail = local
@@ -16889,6 +16974,9 @@ const ExamPortal = (() => {
 
   function updateStudentExecutionCard(message, options = {}) {
     const card = el('student-execution-card');
+    if (card) card.hidden = true;
+    return;  // superseded by the console progress bar (startExamProgress)
+    // eslint-disable-next-line no-unreachable
     if (!card) return;
     const mode = options.mode || state.student.executionCardMode || 'local';
     const kind = options.kind || 'active';
@@ -16934,7 +17022,7 @@ const ExamPortal = (() => {
       toggle.setAttribute('title', 'Collapse execution log');
       toggle.textContent = '⌃';
     }
-    updateStudentExecutionCard(`Starting ${String(language || 'program').toUpperCase()} execution on the CodeLeaf server…`, { mode: 'remote' });
+    if (card) card.hidden = true;
   }
 
   function finishStudentExecutionCard() {
@@ -16982,6 +17070,7 @@ const ExamPortal = (() => {
     state.student.executionStopped = true;
     execution.controller.abort();
     setStudentRunButton(false);
+    state.student.progressBarActive = false;
     const status = el('student-console-status');
     if (status) {
       status.textContent = '■ Execution stopped';
@@ -17321,14 +17410,128 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     if (modal) modal.classList.add('open');
   }
 
-  // Cleanup room on mentor page unload/hide if they forcefully leave
-  window.addEventListener('pagehide', function() {
-    if (state.mentor && state.mentor.roomId && state.mentor.mentorId) {
-      const url = `/api/exam/room/${state.mentor.roomId}/cleanup`;
-      const data = JSON.stringify({ mentorId: state.mentor.mentorId });
-      navigator.sendBeacon(url, data);
+  // ── Resume after reload ────────────────────────────────────────────────
+  // The mentor's and the student's room are remembered in this browser for as
+  // long as the server keeps the room (a day after last use), so a reload or
+  // an accidental tab close continues where the user left off. All exam data
+  // itself lives on the server; only the IDs are stored here.
+  const SESSION_KEYS = { mentor: 'codeleaf.exam.mentorSession', student: 'codeleaf.exam.studentSession' };
+  const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+  function saveExamSession(kind, data) {
+    try { localStorage.setItem(SESSION_KEYS[kind], JSON.stringify({ ...data, savedAt: Date.now() })); } catch (e) { /* storage unavailable */ }
+  }
+
+  function loadExamSession(kind) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SESSION_KEYS[kind]) || 'null');
+      if (!saved || !saved.roomId || Date.now() - Number(saved.savedAt || 0) > SESSION_MAX_AGE_MS) return null;
+      return saved;
+    } catch (e) {
+      return null;
     }
-  });
+  }
+
+  function clearExamSession(kind) {
+    try { localStorage.removeItem(SESSION_KEYS[kind]); } catch (e) { /* storage unavailable */ }
+  }
+
+  function roomIsGone(res) {
+    return res && res.status === 'error' && /not found/i.test(String(res.error || ''));
+  }
+
+  async function resumeMentorSession() {
+    const saved = loadExamSession('mentor');
+    if (!saved) return false;
+    const res = await apiCall(`/api/exam/room/${saved.roomId}?mentorId=${encodeURIComponent(saved.mentorId || '')}&participantsLimit=${PARTICIPANT_PANEL_LIMIT}`);
+    if (roomIsGone(res)) { clearExamSession('mentor'); return false; }
+    if (!res || res.status !== 'ok' || !res.isMentor) return false;
+    const meta = res.meta || {};
+    const flag = value => value === '1' || value === 1 || value === true;
+    Object.assign(state.mentor, {
+      roomId: res.roomId || saved.roomId,
+      mentorId: saved.mentorId || meta.mentorId,
+      title: meta.title || saved.roomId,
+      timed: flag(meta.timed),
+      duration: parseInt(meta.duration, 10) || 60,
+      fullscreenMode: flag(meta.fullscreenMode),
+      blockCopyPaste: flag(meta.blockCopyPaste),
+      maxFullscreenExits: parseInt(meta.maxFullscreenExits, 10) || 5,
+      maxCopyPasteAttempts: parseInt(meta.maxCopyPasteAttempts, 10) || 3,
+      status: meta.status || 'waiting',
+      startedAt: meta.startedAt ? Number(meta.startedAt) : null,
+      questions: Array.isArray(res.questions) ? res.questions : [],
+      datasets: Array.isArray(res.datasets) ? res.datasets : [],
+      currentQId: null,
+      isPlayback: false,
+    });
+    mentor.initDashboard();
+    if (state.mentor.status === 'ended') mentor.fetchLeaderboard();
+    showExamToast('Resumed your exam room ' + state.mentor.roomId);
+    return true;
+  }
+
+  async function resumeStudentSession() {
+    const saved = loadExamSession('student');
+    if (!saved || !saved.studentId) return false;
+    const res = await apiCall(`/api/exam/room/${saved.roomId}/status?studentId=${encodeURIComponent(saved.studentId)}`);
+    if (roomIsGone(res)) { clearExamSession('student'); return false; }
+    if (!res || res.status !== 'ok') return false;
+    Object.assign(state.student, {
+      roomId: saved.roomId,
+      studentId: saved.studentId,
+      name: saved.name || '',
+      rollNo: saved.rollNo || '',
+      branch: saved.branch || '',
+      section: saved.section || '',
+    });
+    rememberParticipantCount(res);
+    if (isStudentKicked(res.kicked, saved.studentId)) {
+      studentNS.handleKicked(res.kicked[saved.studentId]);
+      return true;
+    }
+    if (res.finished || res.roomStatus === 'ended') {
+      showPanel('exam-thankyou-panel');
+      return true;
+    }
+    if (res.roomStatus === 'live') {
+      await studentNS.initExam(saved.roomId);
+    } else {
+      studentNS.initWaitingRoom(saved.roomId, saved.roomTitle || saved.roomId);
+    }
+    showExamToast('Resumed your exam');
+    return true;
+  }
+
+  // Called by the router on page load. Mentor pages resume the mentor room;
+  // student pages resume the student's room.
+  async function tryResume(route) {
+    const mentorRoutes = ['create-room', 'create-exam', 'leaderboard'];
+    const studentRoutes = ['join-exam', 'exam-paper'];
+    try {
+      if (mentorRoutes.includes(route)) return await resumeMentorSession();
+      if (studentRoutes.includes(route)) return await resumeStudentSession();
+      if (route === 'examportal') return (await resumeStudentSession()) || (await resumeMentorSession());
+    } catch (err) {
+      console.warn('[CodeLeaf] Could not resume the exam session:', err);
+    }
+    return false;
+  }
+
+  function showExamToast(message) {
+    let toast = el('exam-resume-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'exam-resume-toast';
+      toast.className = 'exam-resume-toast';
+      toast.setAttribute('role', 'status');
+      document.body.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.classList.add('is-visible');
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => toast.classList.remove('is-visible'), 3200);
+  }
 
   function hideAllExam() {
     document.querySelectorAll('.exam-overlay').forEach(p => p.classList.remove('active'));
@@ -17438,27 +17641,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   // mirrored in the execution card. `segment(lo, hi)` maps a request's
   // 0-100% into part of the bar when one action makes two requests.
   function startExamProgress(label) {
-    const bar = ExecProgress.create(el('student-console-status'), { compact: true });
-    const first = { percent: 0, label: label || 'Connecting to the exam server', stage: 'connect' };
-    if (bar) bar.update(first);
-    updateStudentExecutionCard(first.label, { mode: 'remote', kind: 'active', percent: 0 });
-    const apply = event => {
-      if (bar) bar.update(event);
-      const text = `${event.scope ? `${event.scope} · ` : ''}${event.label || ''}${event.detail ? ` — ${event.detail}` : ''}`;
-      updateStudentExecutionCard(text, {
-        mode: 'remote',
-        kind: event.stage === 'error' ? 'error' : (event.stage === 'done' ? 'done' : 'active'),
-        percent: event.percent
-      });
-    };
+    const status = el('student-console-status');
+    if (status) status.style.color = '';
+    state.student.progressBarActive = true;
+    const bar = ExecProgress.create(status);
+    if (bar) bar.update({ percent: 0, label: label || 'Connecting to the exam server', stage: 'connect' });
+    const apply = event => { if (bar) bar.update(event); };
     return {
       onProgress: apply,
       segment(lo, hi, scope) {
         return event => apply({ ...event, scope: scope || event.scope, percent: lo + (hi - lo) * (Number(event.percent) || 0) / 100 });
       },
-      finish(state, finalLabel) {
-        if (bar) bar.finish(state, finalLabel);
-        updateStudentExecutionCard(finalLabel || '', { mode: 'remote', kind: state === 'done' ? 'done' : 'error', percent: state === 'done' ? 100 : undefined });
+      finish(outcome, finalLabel) {
+        state.student.progressBarActive = false;
+        if (bar) bar.finish(outcome, finalLabel);
       }
     };
   }
@@ -17569,6 +17765,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     // 3. Clear localStorage credentials
     localStorage.removeItem('exam_student_id');
     localStorage.removeItem('exam_student_room');
+    clearExamSession('student');
 
     // 4. Reset entire student namespace object properties
     state.student.roomId = null;
@@ -17656,12 +17853,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   }
 
   // ── Mentor: Room ID Generation ─────────────────────────────────────────────
+  // The server returns an ID no current room uses; creation tries it first
+  // and returns the final ID (a different one only if it was taken meanwhile).
   async function _genPreviewRoomId() {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    const part2 = Array.from({ length: 3 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-    const roomId = `MNG-${part2}`;
-    el('mentor-room-id-display').textContent = roomId;
-    state.mentor.roomId = roomId;
+    const display = el('mentor-room-id-display');
+    if (display) display.textContent = 'MNG-···';
+    const res = await apiCall('/api/exam/new-room-id');
+    if (res && res.status === 'ok' && res.roomId) {
+      state.mentor.roomId = res.roomId;
+    } else {
+      // Offline fallback: the server still allocates a unique ID at creation.
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      state.mentor.roomId = 'MNG-' + Array.from({ length: 3 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+    }
+    if (display) display.textContent = state.mentor.roomId;
   }
 
   // ── MENTOR NAMESPACE ───────────────────────────────────────────────────────
@@ -18015,6 +18220,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       showPanel('exam-mentor-dash-panel');
       window.CodeLeafRouter?.navigate?.('/createExam');
+      if (!state.mentor.isPlayback && state.mentor.roomId) {
+        saveExamSession('mentor', { roomId: state.mentor.roomId, mentorId: state.mentor.mentorId });
+      }
       mentor.setParticipantsOpen(false);
       mentor.setTab('questions');
 
@@ -19512,7 +19720,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const totalQ = res.totalQuestions || 0;
       state.mentor.maxScore = maxScore;
 
-      if (el('lb-max-score-label')) el('lb-max-score-label').textContent = `Max: ${maxScore} pts | ${totalQ} questions`;
+      if (el('lb-max-score-label')) el('lb-max-score-label').textContent = `${maxScore} pts · ${totalQ} Q`;
 
       mentor.renderLeaderboard(res.leaderboard || [], maxScore, view.offset);
       mentor._renderLeaderboardPager();
@@ -19566,16 +19774,40 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (!tbody) return;
 
       if (!data || data.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--text3);font-family:\\'JetBrains Mono\\',monospace;padding:20px">// Waiting for submissions...</td></tr>';
+        state.mentor.lbPrev = null;
+        tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text3);font-family:\\'JetBrains Mono\\',monospace;padding:20px">// Waiting for submissions...</td></tr>';
         return;
       }
 
       // Rows arrive already ordered (by the server, or by _renderPlaybackPage).
       const sorted = data;
+      const totalQuestions = (state.mentor.questions || []).length;
+
+      // FLIP, step 1: remember where each student's row is and what rank it
+      // had. Rank changes only animate within the same view (page, search,
+      // sort); switching views just redraws.
+      const view = mentor._lbView();
+      const viewKey = `${state.mentor.sortMode || 'score'}|${view.query || ''}|${startOffset}`;
+      const prev = state.mentor.lbPrev && state.mentor.lbPrev.key === viewKey ? state.mentor.lbPrev : null;
+      const oldTops = new Map();
+      if (prev) {
+        tbody.querySelectorAll('tr[data-sid]').forEach(tr => oldTops.set(tr.dataset.sid, tr.getBoundingClientRect().top));
+      }
+      const newRanks = {};
 
       tbody.innerHTML = sorted.map((row, i) => {
         // Score order uses the server's competition rank (ties share a rank).
         const rank = state.mentor.sortMode !== 'roll' && row.rank ? row.rank : startOffset + i + 1;
+        const sid = String(row.studentId || '');
+        newRanks[sid] = rank;
+        const oldRank = prev ? prev.ranks[sid] : undefined;
+        const moved = prev && state.mentor.sortMode !== 'roll' && oldRank !== undefined && oldRank !== rank;
+        const delta = moved ? oldRank - rank : 0;
+        const moveBadge = moved
+          ? `<span class="exam-lb-move ${delta > 0 ? 'is-up' : 'is-down'}" title="${delta > 0 ? 'Up' : 'Down'} ${Math.abs(delta)}">${delta > 0 ? '▲' : '▼'}${Math.abs(delta)}</span>`
+          : '';
+        const motionClass = moved ? (delta > 0 ? ' exam-lb-rose' : ' exam-lb-fell') : (prev && oldRank === undefined ? ' exam-lb-new' : '');
+        const scorePct = maxScore > 0 ? Math.max(0, Math.min(100, (Number(row.totalScore) || 0) / maxScore * 100)) : 0;
         const rankClass = rank <= 3 ? `exam-lb-rank-${rank}` : '';
         const rowClass = rank <= 3 ? `exam-lb-row-${rank}` : '';
         const accuracy = row.answered > 0
@@ -19598,36 +19830,56 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const timeLeftCell = `<td class="exam-lb-time exam-lb-countdown${secsLeft !== null && secsLeft <= 60 ? ' is-low' : ''}" data-deadline="${deadline}">${secsLeft === null ? '—' : fmtTimeLeft(secsLeft)}</td>`;
 
         return `
-          <tr class="${rowClass}">
-            <td class="exam-lb-rank ${rankClass}">${rank}</td>
+          <tr class="${rowClass}${motionClass}" data-sid="${esc(sid)}">
+            <td class="exam-lb-rank ${rankClass}"><span class="exam-lb-rank-num">${rank}</span>${moveBadge}</td>
             <td class="exam-lb-name">${nameContent}</td>
             <td style="font-family:'JetBrains Mono',monospace">${esc(row.rollNo)}</td>
             <td><span class="exam-participant-branch">${esc(row.branch)}</span></td>
-            <td class="exam-lb-score">${row.totalScore}/${maxScore}</td>
-            <td class="exam-lb-accuracy">${row.answered}/${(state.mentor.questions || []).length}</td>
-            <td class="exam-lb-accuracy">${accuracy}</td>
-            <td class="exam-lb-flags">${flagsBadge}</td>
+            <td class="exam-lb-score"><div class="exam-lb-score-cell"><span>${row.totalScore}<span class="exam-lb-dim">/${maxScore}</span></span><span class="exam-lb-score-bar"><span style="width:${scorePct.toFixed(1)}%"></span></span></div></td>
+            <td class="exam-lb-accuracy">${row.answered}<span class="exam-lb-dim">/${totalQuestions}</span> <span class="exam-lb-dim">· ${accuracy}</span></td>
+            <td class="exam-lb-flags" style="text-align:center">${flagsBadge}</td>
             <td class="exam-lb-time">${lastSub}</td>
             ${timeLeftCell}
-            <td style="text-align:center;display:flex;gap:6px;justify-content:center">
-              <button class="exam-btn exam-btn-secondary" style="padding:4px 8px;font-size:11px;height:auto"
+            <td class="exam-lb-actions">
+              <button class="exam-lb-icon-btn"
                 onclick="ExamPortal.mentor.viewSubmission('${row.studentId}')"
-                title="View student's submissions">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4C7 4 2.73 7.11 1 12c1.73 4.89 6 8 11 8s9.27-3.11 11-8c-1.73-4.89-6-8-11-8zm0 13c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
-                View
+                title="View submissions" aria-label="View submissions of ${esc(row.name)}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4C7 4 2.73 7.11 1 12c1.73 4.89 6 8 11 8s9.27-3.11 11-8c-1.73-4.89-6-8-11-8zm0 13c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
               </button>
               ${state.mentor.isPlayback ? '' : `
-              <button class="exam-btn exam-btn-red" style="padding:4px 8px;font-size:11px;height:auto"
+              <button class="exam-lb-icon-btn is-danger"
                 onclick="ExamPortal.mentor.removeStudent('${row.studentId}')"
-                title="Remove student">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
-                Remove
+                title="Remove student" aria-label="Remove ${esc(row.name)}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
               `}
             </td>
           </tr>
         `;
       }).join('');
+
+      state.mentor.lbPrev = { key: viewKey, ranks: newRanks };
+
+      // FLIP, steps 2-4: start each moved row at its old position, then let
+      // it glide to the new one (like a live contest scoreboard).
+      if (!oldTops.size || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      const movers = [];
+      tbody.querySelectorAll('tr[data-sid]').forEach(tr => {
+        const before = oldTops.get(tr.dataset.sid);
+        if (before === undefined) return;
+        const dy = before - tr.getBoundingClientRect().top;
+        if (Math.abs(dy) < 1) return;
+        tr.style.transition = 'none';
+        tr.style.transform = `translateY(${dy}px)`;
+        movers.push(tr);
+      });
+      if (!movers.length) return;
+      void tbody.offsetHeight; // apply the starting positions before animating
+      movers.forEach(tr => {
+        tr.style.transition = 'transform 600ms cubic-bezier(.2,.8,.2,1)';
+        tr.style.transform = '';
+        tr.addEventListener('transitionend', () => { tr.style.transition = ''; }, { once: true });
+      });
     },
 
     // ── Export ─────────────────────────────────────────────────────────────
@@ -19707,6 +19959,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       });
       localStorage.removeItem('exam_mentor_id');
       localStorage.removeItem('exam_room_id');
+      clearExamSession('mentor');
       showRoleSelection();
     },
 
@@ -20319,6 +20572,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         // Persist
         localStorage.setItem('exam_student_id', res.studentId);
         localStorage.setItem('exam_student_room', roomId);
+        saveExamSession('student', {
+          roomId, studentId: res.studentId, name, rollNo, branch, section, roomTitle: res.roomTitle || roomId
+        });
 
         if (res.roomStatus === 'live') {
           // Exam already started — go directly to exam
@@ -21038,6 +21294,25 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }, 500);
     },
 
+    // The console is fully hidden when closed (panel and resize handle), opens
+    // automatically for Run and Submit, and can be toggled from the toolbar.
+    setConsoleOpen(open) {
+      const area = el('student-query-area');
+      if (!area) return;
+      area.classList.toggle('is-console-closed', !open);
+      const button = el('student-console-toggle');
+      if (button) {
+        button.classList.toggle('active', !!open);
+        button.setAttribute('aria-pressed', open ? 'true' : 'false');
+      }
+      if (state.student.examEditor) setTimeout(() => state.student.examEditor.refresh(), 30);
+    },
+
+    toggleConsole() {
+      const area = el('student-query-area');
+      studentNS.setConsoleOpen(!!(area && area.classList.contains('is-console-closed')));
+    },
+
     toggleFocusMode() {
       const panel = el('exam-student-exam-panel');
       if (!panel) return;
@@ -21110,6 +21385,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         stopStudentExecution();
         return;
       }
+      studentNS.setConsoleOpen(true);
       const execution = beginStudentExecution();
       try {
         return await studentNS._runQuery(execution);
@@ -21377,6 +21653,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
       const q = state.student.questions[state.student.currentQIdx];
       if (!q) return;
+      if (q.type !== 'mcq') studentNS.setConsoleOpen(true);
 
       let body = {
         studentId: state.student.studentId,
@@ -22283,16 +22560,28 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
     },
 
+    // Font settings go into one stylesheet (not inline styles), so they also
+    // apply to lines CodeMirror renders later, and its selectors outrank the
+    // workspace's global editor font rule.
     _applyEditorTypography(cm, font, size) {
       if (!cm) return;
+      const safeFont = String(font || 'Consolas').replace(/[;{}<>]/g, '');
+      const safeSize = /^\\d{1,2}px$/.test(String(size)) ? size : '13px';
+      let styleEl = el('exam-editor-typography');
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'exam-editor-typography';
+      }
+      document.body.appendChild(styleEl); // keep it last in the cascade
+      const scope = 'html body #exam-student-exam-panel .exam-editor-wrap .CodeMirror';
+      styleEl.textContent = `
+        ${scope}, ${scope} pre, ${scope} pre.CodeMirror-line, ${scope} pre.CodeMirror-line-like,
+        ${scope} .CodeMirror-lines, ${scope} .CodeMirror-code, ${scope} .CodeMirror-line span,
+        ${scope} .CodeMirror-linenumber, ${scope} .CodeMirror-hints {
+          font-family: ${safeFont}, 'JetBrains Mono', monospace !important;
+          font-size: ${safeSize} !important;
+        }`;
       const wrapper = cm.getWrapperElement();
-      const targets = [wrapper, ...wrapper.querySelectorAll(
-        '.CodeMirror-lines, .CodeMirror-code, .CodeMirror-line, .CodeMirror-line span, .CodeMirror-linenumber, .CodeMirror pre'
-      )];
-      targets.forEach(node => {
-        node.style.setProperty('font-family', font, 'important');
-        node.style.setProperty('font-size', size, 'important');
-      });
       wrapper.dataset.editorFont = font;
       wrapper.dataset.editorFontSize = size;
     },
@@ -22358,21 +22647,27 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         event.stopPropagation();
       }
       const popover = el('editor-settings-popover');
-      if (popover) {
-        const isHidden = popover.style.display === 'none';
-        popover.style.display = isHidden ? 'flex' : 'none';
-
-        if (isHidden) {
-          studentNS.loadEditorSettings();
-          const hidePopover = () => {
-            popover.style.display = 'none';
-            document.removeEventListener('click', hidePopover);
-          };
-          setTimeout(() => {
-            document.addEventListener('click', hidePopover);
-          }, 50);
-        }
-      }
+      const button = el('editor-settings-btn');
+      if (!popover) return;
+      const opening = popover.style.display === 'none';
+      popover.style.display = opening ? 'flex' : 'none';
+      if (button) button.setAttribute('aria-expanded', opening ? 'true' : 'false');
+      if (!opening) return;
+      studentNS.loadEditorSettings();
+      // Clicks inside the popover (the dropdowns) keep it open; a click
+      // anywhere else or Escape closes it.
+      const close = () => {
+        popover.style.display = 'none';
+        if (button) button.setAttribute('aria-expanded', 'false');
+        document.removeEventListener('mousedown', onOutside, true);
+        document.removeEventListener('keydown', onKey, true);
+      };
+      const onOutside = e => {
+        if (!popover.contains(e.target) && !(button && button.contains(e.target))) close();
+      };
+      const onKey = e => { if (e.key === 'Escape') { close(); if (button) button.focus(); } };
+      document.addEventListener('mousedown', onOutside, true);
+      document.addEventListener('keydown', onKey, true);
     },
 
     _lockExam() {
@@ -22749,6 +23044,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     showRoleSelection,
     exitToHome,
     selectRole,
+    tryResume,
     mentor,
     student: studentNS,
   };
@@ -22821,11 +23117,12 @@ window.ExamPortal = ExamPortal;
           <input class="exam-input" id="meeting-create-title" type="text" placeholder="e.g. Frontend Interview" maxlength="120" autocomplete="off" />
         </div>
         <div class="exam-field">
-          <label class="exam-label" for="meeting-create-room" style="display:none">Room ID (assigned after creation)</label>
-          <div class="meeting-room-id-row" id="meeting-create-room-row" style="display:none">
-            <input class="exam-input" id="meeting-create-room" type="text" value="" readonly />
-            <button class="meeting-gen-btn" onclick="MeetingRoom.generateRoomId()" title="Generate random room ID">🎲</button>
+          <label class="exam-label" for="meeting-create-room">Room ID</label>
+          <div class="meeting-room-id-row" id="meeting-create-room-row">
+            <input class="exam-input" id="meeting-create-room" type="text" value="" readonly aria-describedby="meeting-create-room-hint" />
+            <button class="meeting-gen-btn" onclick="MeetingRoom.generateRoomId()" title="Get a different room ID">🎲</button>
           </div>
+          <div class="exam-form-sub" id="meeting-create-room-hint" style="margin-top:4px">// Reserved for you when the meeting is created</div>
           <div class="meeting-status-msg" style="display:none" id="meeting-status-msg-create"></div>
         </div>
         <div class="meeting-form-actions">
@@ -22856,8 +23153,7 @@ window.ExamPortal = ExamPortal;
         <div class="exam-field">
           <label class="exam-label" for="meeting-room-id">Room ID</label>
           <div class="meeting-room-id-row">
-            <input class="exam-input" id="meeting-room-id" type="text" placeholder="e.g. MTG-18QS7N" value="" autocomplete="off" />
-            <button class="meeting-gen-btn" onclick="MeetingRoom.generateRoomId()" title="Generate random room ID">🎲</button>
+            <input class="exam-input" id="meeting-room-id" type="text" placeholder="e.g. MTG-1A2B3C4D" value="" autocomplete="off" />
           </div>
           <div class="meeting-status-msg" style="display:none" id="meeting-status-msg"></div>
         </div>
@@ -23983,10 +24279,16 @@ const MeetingRoom = (() => {
     if (els.choiceScreen) els.choiceScreen.style.display = "none";
     if (els.joinScreen) els.joinScreen.style.display = "none";
     if (els.createScreen) els.createScreen.style.display = "flex";
-    els.createNameInput.value = state.userName || "Developer";
-    if (els.createTitleInput) els.createTitleInput.value = "";
-    // The room ID is assigned by the server after creation.
+    const draft = loadCreateDraft();
+    els.createNameInput.value = (draft && draft.name) || state.userName || "Developer";
+    if (els.createTitleInput) els.createTitleInput.value = (draft && draft.title) || "";
+    if (!els.createNameInput.dataset.draftBound) {
+      els.createNameInput.addEventListener("input", saveCreateDraft);
+      if (els.createTitleInput) els.createTitleInput.addEventListener("input", saveCreateDraft);
+      els.createNameInput.dataset.draftBound = "1";
+    }
     if (els.createRoomInput) els.createRoomInput.value = "";
+    generateRoomId();
     if (els.createNameInput) {
       els.createNameInput.focus();
       els.createNameInput.select();
@@ -24076,22 +24378,76 @@ const MeetingRoom = (() => {
     toggleLeaveMenu,
   };
 
-  function generateRoomIdText() {
-    return "MTG-" + Math.random().toString(36).substring(2, 8).toUpperCase();
-  }
-
-  function generateRoomId() {
-    // Fill whichever room input is currently visible
-    const target = els.createScreen && els.createScreen.style.display !== "none"
-      ? els.createRoomInput
-      : els.roomIdInput;
-    if (!target) return;
-    target.value = generateRoomIdText();
-    target.focus();
-    target.select();
+  // The server returns a meeting ID no current meeting uses. Creation tries
+  // it first and returns the final ID (a new one only if it was taken meanwhile).
+  async function generateRoomId() {
+    if (!els.createRoomInput) return;
+    els.createRoomInput.value = "MTG-········";
+    try {
+      const res = await fetch("/api/meeting/new-id");
+      const data = await res.json();
+      els.createRoomInput.value = data.status === "ok" && data.roomId ? data.roomId : "";
+    } catch (err) {
+      els.createRoomInput.value = "";  // the server still assigns one at creation
+    }
   }
 
   window.MeetingRoom.generateRoomId = generateRoomId;
+
+  // ─── Resume after reload ───────────────────────────────────────────────
+  // The active call is remembered per browser tab (sessionStorage), so a
+  // reload rejoins the same meeting while other tabs are unaffected. Leaving
+  // or ending the meeting forgets it.
+  const ACTIVE_CALL_KEY = "codeleaf.meeting.activeCall";
+  const CREATE_DRAFT_KEY = "codeleaf.meeting.createDraft";
+
+  function rememberActiveCall() {
+    try {
+      sessionStorage.setItem(ACTIVE_CALL_KEY, JSON.stringify({
+        roomId: state.roomId, name: state.userName, roomTitle: state.roomTitle || "", savedAt: Date.now(),
+      }));
+    } catch (_) {}
+  }
+
+  function forgetActiveCall() {
+    try { sessionStorage.removeItem(ACTIVE_CALL_KEY); } catch (_) {}
+  }
+
+  async function tryResume() {
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(ACTIVE_CALL_KEY) || "null"); } catch (_) {}
+    if (!saved || !saved.roomId || Date.now() - Number(saved.savedAt || 0) > 12 * 60 * 60 * 1000) return false;
+    const invited = window.__CODELEAF_MEETING_ROOM && window.__CODELEAF_MEETING_ROOM.meetingId;
+    if (invited && String(invited).toUpperCase() !== saved.roomId) return false;
+    if (state.callActive || state.joining) return true;
+    state.userName = saved.name || "Developer";
+    state.roomTitle = saved.roomTitle || "";
+    // Same host-reclaim rule as joinMeeting: only the creator's name may use
+    // the saved host token.
+    const savedHostName = localStorage.getItem("meeting_host_name_" + saved.roomId) || "";
+    state.hostToken = savedHostName && savedHostName.trim().toLocaleLowerCase() === state.userName.trim().toLocaleLowerCase()
+      ? localStorage.getItem("meeting_host_token_" + saved.roomId) || ""
+      : "";
+    toast("Rejoining " + saved.roomId + "…", "success");
+    setJoining(true);
+    await startCall(saved.roomId, state.userName, state.hostToken);
+    return true;
+  }
+
+  window.MeetingRoom.tryResume = tryResume;
+
+  function saveCreateDraft() {
+    try {
+      sessionStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify({
+        name: els.createNameInput ? els.createNameInput.value : "",
+        title: els.createTitleInput ? els.createTitleInput.value : "",
+      }));
+    } catch (_) {}
+  }
+
+  function loadCreateDraft() {
+    try { return JSON.parse(sessionStorage.getItem(CREATE_DRAFT_KEY) || "null"); } catch (_) { return null; }
+  }
 
   // ─── Create flow ───────────────────────────────────────────────────────
   async function createMeeting() {
@@ -24114,7 +24470,12 @@ const MeetingRoom = (() => {
       const res = await fetch("/api/meeting/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hostName: name, roomTitle: roomTitle, hostToken: state.hostToken }),
+        body: JSON.stringify({
+          hostName: name,
+          roomTitle: roomTitle,
+          hostToken: state.hostToken,
+          preferredRoomId: (els.createRoomInput && els.createRoomInput.value || "").trim()
+        }),
       });
       const data = await res.json();
       if (data.status !== "ok") {
@@ -24128,6 +24489,7 @@ const MeetingRoom = (() => {
       localStorage.setItem("meeting_host_token_" + roomId, state.hostToken);
       localStorage.setItem("meeting_host_name_" + roomId, name);
       localStorage.setItem("meeting_last_room", roomId);
+      try { sessionStorage.removeItem(CREATE_DRAFT_KEY); } catch (_) {}
       hideStatus();
       await startCall(roomId, name, state.hostToken);
     } catch (err) {
@@ -24409,6 +24771,7 @@ const MeetingRoom = (() => {
       state.peerId = peerId;
       state.isConnected = true;
       state.callActive = true;
+      rememberActiveCall();
       window.CodeLeafRouter?.navigate?.(`/meeting/${encodeURIComponent(state.roomId)}/${encodeURIComponent(peerId)}`);
       document.body.classList.add("meeting-active");
       setJoining(false);
@@ -24437,6 +24800,7 @@ const MeetingRoom = (() => {
       .then((r) => r.json())
       .then((data) => {
         if (!data || data.status !== "ok") {
+          forgetActiveCall();
           disconnectPeer();
           if (els.modal) els.modal.classList.add("active");
           showJoinScreen();
@@ -26481,6 +26845,7 @@ const MeetingRoom = (() => {
   }
 
   function completeMeetingExit(title, message) {
+    forgetActiveCall();
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     }
@@ -26752,6 +27117,7 @@ const MeetingRoom = (() => {
     copyRoomLink,
     clearChatTarget,
     openParticipantChat,
+    tryResume,
   };
 })();
 
@@ -26779,8 +27145,21 @@ const MeetingRoom = (() => {
     if (name !== 'home' && typeof setSidePanel === 'function') setSidePanel(name === 'workspace' ? 'files' : name);
   }
 
+  // Exam and meeting pages first try to resume the user's room (reload or
+  // accidental tab close); otherwise they open their normal start screen.
+  async function resumeOr(resume, fallback) {
+    try {
+      if (resume && await resume()) return;
+    } catch (err) {
+      console.warn('[CodeLeaf] Resume failed:', err);
+    }
+    fallback();
+  }
+
   function bootRoute() {
     const route = window.__CODELEAF_ROUTE || { initial: 'home' };
+    const examResume = () => window.ExamPortal?.tryResume?.(route.initial);
+    const meetingResume = () => window.MeetingRoom?.tryResume?.();
     switch (route.initial) {
       case 'home': return setPanel('home');
       case 'workspace':
@@ -26793,25 +27172,26 @@ const MeetingRoom = (() => {
       case 'history': return setPanel('history');
       case 'guide': return setPanel('snippets');
       case 'search': return setPanel('search');
-      case 'examportal': return window.ExamPortal?.showRoleSelection?.();
-      case 'create-room': return window.ExamPortal?.selectRole?.('mentor');
-      case 'create-exam': window.ExamPortal?.selectRole?.('mentor'); return navigate('create-exam', true);
-      case 'join-exam': return window.ExamPortal?.selectRole?.('student');
-      case 'exam-paper': window.ExamPortal?.selectRole?.('student'); return navigate('exam-paper', true);
+      case 'examportal': return resumeOr(examResume, () => window.ExamPortal?.showRoleSelection?.());
+      case 'create-room': return resumeOr(examResume, () => window.ExamPortal?.selectRole?.('mentor'));
+      case 'create-exam': return resumeOr(examResume, () => { window.ExamPortal?.selectRole?.('mentor'); navigate('create-exam', true); });
+      case 'join-exam': return resumeOr(examResume, () => window.ExamPortal?.selectRole?.('student'));
+      case 'exam-paper': return resumeOr(examResume, () => { window.ExamPortal?.selectRole?.('student'); navigate('exam-paper', true); });
       case 'offline-viewer':
         window.ExamPortal?.showRoleSelection?.();
         return document.getElementById('file-import-session')?.click();
-      case 'leaderboard': window.ExamPortal?.showRoleSelection?.(); return navigate('leaderboard', true);
-      case 'meeting': return window.MeetingRoom?.toggleMeeting?.();
-      case 'create-meeting': window.MeetingRoom?.toggleMeeting?.(); return window.MeetingRoom?.showCreateScreen?.();
+      case 'leaderboard': return resumeOr(examResume, () => { window.ExamPortal?.showRoleSelection?.(); navigate('leaderboard', true); });
+      case 'meeting': return resumeOr(meetingResume, () => window.MeetingRoom?.toggleMeeting?.());
+      case 'create-meeting': return resumeOr(meetingResume, () => { window.MeetingRoom?.toggleMeeting?.(); window.MeetingRoom?.showCreateScreen?.(); });
       case 'join-meeting':
-        window.MeetingRoom?.toggleMeeting?.();
-        window.MeetingRoom?.showJoinScreen?.();
-        if (window.__CODELEAF_MEETING_ROOM?.meetingId) {
-          const input = document.getElementById('meeting-room-id');
-          if (input) input.value = window.__CODELEAF_MEETING_ROOM.meetingId.toUpperCase();
-        }
-        return;
+        return resumeOr(meetingResume, () => {
+          window.MeetingRoom?.toggleMeeting?.();
+          window.MeetingRoom?.showJoinScreen?.();
+          if (window.__CODELEAF_MEETING_ROOM?.meetingId) {
+            const input = document.getElementById('meeting-room-id');
+            if (input) input.value = window.__CODELEAF_MEETING_ROOM.meetingId.toUpperCase();
+          }
+        });
       default: return setPanel('home');
     }
   }

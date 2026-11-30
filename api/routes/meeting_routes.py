@@ -22,6 +22,15 @@ def _json_response(payload, status=200):
     return jsonify(payload), status
 
 
+@meeting_bp.route("/api/meeting/new-id", methods=["GET"])
+def api_meeting_new_id():
+    """A meeting ID that is free right now, shown on the create screen."""
+    try:
+        return _json_response({"status": "ok", "roomId": MeetingService.new_room_id()})
+    except Exception as e:
+        return _json_response({"status": "error", "error": str(e)}, status=503)
+
+
 @meeting_bp.route("/api/meeting/create", methods=["POST"])
 def api_meeting_create():
     """Create a new meeting room."""
@@ -38,6 +47,7 @@ def api_meeting_create():
         room = MeetingService.create_room(
             host_name=host_name,
             room_id=room_id if room_id else None,
+            preferred_room_id=(body.get("preferredRoomId") or "").strip().upper(),
             host_token=host_token,
             room_title=room_title,
             owner_account_id=account_id,

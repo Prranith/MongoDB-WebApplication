@@ -9,6 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
+from services.shared import retention  # noqa: E402
+
 # MongoDB Atlas Direct Connection (Bypasses SRV DNS timeouts on Vercel Serverless)
 MONGO_URI = os.getenv(
     "MONGO_URI",
@@ -32,6 +34,7 @@ def _get_rooms_coll():
             _mongo_client = mongomock.MongoClient()
             _db = _mongo_client["exam_system"]
             _rooms = _db["rooms"]
+            retention.ensure_ttl(_db)
             return _rooms
         _mongo_client = pymongo.MongoClient(
             MONGO_URI,
@@ -44,6 +47,7 @@ def _get_rooms_coll():
         )
         _db = _mongo_client["exam_system"]
         _rooms = _db["rooms"]
+        retention.ensure_ttl(_db)
         return _rooms
     except Exception as e:
         print(f"Warning: Failed to connect to MongoDB Atlas: {e}")
@@ -269,7 +273,7 @@ def _ensure_migrated(room_id: str) -> None:
             unset[blob] = ""
     for sid, fields in per_student.items():
         member_id = f"{room_id}:{sid}"
-        members.update_one({"_id": member_id}, {"$setOnInsert": {"room": room_id, "sid": sid}}, upsert=True)
+        members.update_one({"_id": member_id}, {"$setOnInsert": {"room": room_id, "sid": sid, "expireAt": retention.expires_at()}}, upsert=True)
         for kind, value in fields.items():
             if isinstance(value, (dict, list)) and kind != "submissions":
                 value = json.dumps(value)
@@ -296,6 +300,7 @@ def _get_room_doc(room_id: str, fields=None) -> dict:
         projection = {str(f): 1 for f in fields} if fields else None
         doc = coll.find_one({"_id": clean_id}, projection) or {}
         doc.pop("_id", None)
+        doc.pop("expireAt", None)  # storage-only retention field
         return doc
     except Exception as e:
         print(f"MongoDB read error: {e}")
@@ -319,12 +324,19 @@ def _write_members(room_id: str, sets: dict, unsets: dict) -> None:
     if members is None:
         return
     for sid in set(sets) | set(unsets):
-        update = {"$setOnInsert": {"room": room_id, "sid": sid}, "$set": {"updatedAt": int(time.time())}}
+        update = {"$setOnInsert": {"room": room_id, "sid": sid, "expireAt": retention.expires_at()}, "$set": {"updatedAt": int(time.time())}}
         if sets.get(sid):
             update["$set"].update(sets[sid])
         if unsets.get(sid):
             update["$unset"] = unsets[sid]
         members.update_one({"_id": f"{room_id}:{sid}"}, update, upsert=True)
+
+
+def _touch(key) -> None:
+    """Extend the expiry of the room behind a ``room:<ID>`` key."""
+    key = str(key or "")
+    if key.startswith("room:") and _db is not None:
+        retention.touch_room(_db, _room_id(key))
 
 
 def redis_cmd(commands: list) -> list | None:
@@ -337,6 +349,8 @@ def redis_cmd(commands: list) -> list | None:
             continue
 
         op = cmd[0].upper()
+        if op in {"HSET", "HDEL", "HSETNX"} and len(cmd) > 1:
+            _touch(cmd[1])
         if op == "HSET":
             if len(cmd) < 3:
                 results.append(None)
@@ -455,6 +469,7 @@ def delete_room(room_id: str) -> int:
     if members is not None:
         members.delete_many({"room": room_id})
     _MIGRATED.discard(room_id)
+    retention.forget(room_id)
     return res.deleted_count
 
 
@@ -463,7 +478,7 @@ def create_room_document(room_id: str, fields: dict) -> bool:
     coll = _get_rooms_coll()
     if coll is None:
         raise RuntimeError("Room database is unavailable")
-    document = {"_id": room_id.strip().upper(), **fields, "membersV2": 1, "memberCount": 0}
+    document = {"_id": room_id.strip().upper(), **fields, "membersV2": 1, "memberCount": 0, "expireAt": retention.expires_at()}
     try:
         coll.insert_one(document)
     except pymongo.errors.DuplicateKeyError:
@@ -505,6 +520,8 @@ def redis_one(command: list):
         return None
 
     op = command[0].upper()
+    if op in {"HGET", "HMGET", "HEXISTS", "HGETALL"} and len(command) > 1:
+        _touch(command[1])
     if op in {"HGET", "HMGET", "HEXISTS"}:
         room_id = _room_id(command[1])
         fields = [str(f) for f in command[2:]]

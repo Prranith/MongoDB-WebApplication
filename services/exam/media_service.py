@@ -9,6 +9,7 @@ import time
 from bson import Binary, ObjectId
 from gridfs import GridFSBucket
 
+from services.shared import retention
 from services.shared.redis_client import get_exam_db
 
 
@@ -57,9 +58,13 @@ class QuestionMediaService:
                     raise ValueError("Media files must be 30 MB or smaller")
                 stream.write(part)
             stream.close()
+            # GridFS chunks carry no custom fields; stamp them so they expire
+            # with the room instead of using storage forever.
+            retention.stamp_media(db, upload_id, room_id)
 
             media_id = str(upload_id)
             db[cls.META_COLLECTION].insert_one({
+                "expireAt": retention.expires_at(),
                 "_id": upload_id,
                 "roomId": str(room_id),
                 "questionId": str(question_id),
@@ -150,6 +155,8 @@ class QuestionMediaService:
                     "size": len(blob),
                     "data": Binary(blob),
                     "updatedAt": now,
+                    # Abandoned uploads are removed by the TTL index.
+                    "expireAt": retention.expires_at(now - retention.RETENTION_SECONDS + cls.UPLOAD_TTL_SECONDS),
                 },
                 "$setOnInsert": {"createdAt": now},
             },

@@ -1,5 +1,6 @@
 import sys
 import json
+import re
 import string
 import random
 import time
@@ -15,7 +16,7 @@ import os
 from services.shared.redis_client import (
     redis_cmd, redis_one, hgetall, room_key,
     get_room_participants, get_room_leaderboard_dict, get_room_kicked_dict,
-    create_room_document, find_member, get_kick_reason, reserve_member_slot,
+    create_room_document, find_member, get_kick_reason, get_participant, reserve_member_slot,
     release_member_slot,
 )
 
@@ -67,19 +68,31 @@ class RoomService:
             safe_questions.append(q)
         return safe_questions
 
+    ROOM_ID_PATTERN = re.compile(r"^MNG-[A-Z0-9]{3}$")
+    ROOM_ID_ATTEMPTS = 500
+
     @staticmethod
-    def _gen_room_id() -> str:
-        """Generate a unique 6-char alphanumeric Room ID (e.g. MNG-4X9)."""
+    def _random_room_id() -> str:
+        import secrets
+
         chars = string.ascii_uppercase + string.digits
-        while True:
-            part2 = "".join(random.choices(chars, k=3))
-            room_id = f"MNG-{part2}"
-            exists = redis_one(["EXISTS", f"room:{room_id}"])
-            if not exists:
-                return room_id
+        return "MNG-" + "".join(secrets.choice(chars) for _ in range(3))
 
     @classmethod
-    def create_room(cls, title: str, mentor_id: str, timed: bool, duration: int, fullscreen_mode: bool, block_copypaste: bool, max_exits: int, max_copy_paste_attempts: int = 3) -> dict:
+    def _gen_room_id(cls) -> str:
+        """An exam room ID (e.g. MNG-4X9) that no current room uses.
+
+        Shown on the create form before the room exists; creation still
+        claims it atomically and picks another if someone took it meanwhile.
+        """
+        for _ in range(cls.ROOM_ID_ATTEMPTS):
+            room_id = cls._random_room_id()
+            if not redis_one(["EXISTS", f"room:{room_id}"]):
+                return room_id
+        raise RuntimeError("No exam room IDs are available right now; please try again shortly.")
+
+    @classmethod
+    def create_room(cls, title: str, mentor_id: str, timed: bool, duration: int, fullscreen_mode: bool, block_copypaste: bool, max_exits: int, max_copy_paste_attempts: int = 3, requested_room_id: str = "") -> dict:
         now = int(time.time())
 
         fullscreen_val = "1" if fullscreen_mode else "0"
@@ -100,10 +113,19 @@ class RoomService:
             "maxCopyPasteAttempts": max_copy_paste_val,
             "paperVersion": uuid.uuid4().hex,
         }
-        while True:
-            room_id = cls._gen_room_id()
-            if create_room_document(room_id, fields):
+        # The insert is atomic (the ID is the document key), so two mentors can
+        # never get the same room: keep drawing IDs until an insert succeeds.
+        # The ID shown on the create form is tried first.
+        requested = str(requested_room_id or "").strip().upper()
+        candidates = [requested] if cls.ROOM_ID_PATTERN.match(requested) else []
+        room_id = None
+        for attempt in range(cls.ROOM_ID_ATTEMPTS):
+            candidate = candidates.pop() if candidates else cls._random_room_id()
+            if create_room_document(candidate, fields):
+                room_id = candidate
                 break
+        if room_id is None:
+            raise RuntimeError("Could not allocate a unique exam room ID; please try again.")
 
         return {
             "roomId": room_id,
@@ -131,7 +153,9 @@ class RoomService:
                 ttl_seconds=3,
             )
         view = dict(view)
-        if view.pop("_isMentor", False):
+        is_mentor = bool(view.pop("_isMentor", False))
+        view["isMentor"] = is_mentor  # lets a reloaded mentor console resume
+        if is_mentor:
             view["kicked"] = get_room_kicked_dict(room_id)
         else:
             reason = get_kick_reason(room_id, student_id) if student_id else None
@@ -271,13 +295,23 @@ class RoomService:
             except Exception:
                 ended_at = None
 
+        finished = False
         if is_mentor:
             kicked = get_room_kicked_dict(room_id)
         else:
             reason = get_kick_reason(room_id, student_id) if student_id else None
             kicked = {student_id: reason} if reason is not None else {}
+            if student_id:
+                # A reloaded exam page needs to know whether this student
+                # already submitted (one indexed read).
+                raw_participant = get_participant(room_id, student_id)
+                try:
+                    finished = bool((json.loads(raw_participant) if isinstance(raw_participant, str) else raw_participant or {}).get("finished"))
+                except (TypeError, ValueError):
+                    finished = False
 
         return {
+            "finished": finished,
             "roomStatus": status,
             "startedAt": started_at,
             "endedAt": ended_at,

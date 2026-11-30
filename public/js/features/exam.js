@@ -86,7 +86,7 @@ const ExamPortal = (() => {
       state.student.executionOriginQuestionId = currentQuestion ? currentQuestion.id : '';
     }
     const status = el('student-console-status');
-    if (!status) return;
+    if (!status || state.student.progressBarActive) return;
     const local = origin === 'local';
     const label = local ? 'Local execution' : 'Remote execution';
     const detail = local
@@ -107,6 +107,9 @@ const ExamPortal = (() => {
 
   function updateStudentExecutionCard(message, options = {}) {
     const card = el('student-execution-card');
+    if (card) card.hidden = true;
+    return;  // superseded by the console progress bar (startExamProgress)
+    // eslint-disable-next-line no-unreachable
     if (!card) return;
     const mode = options.mode || state.student.executionCardMode || 'local';
     const kind = options.kind || 'active';
@@ -152,7 +155,7 @@ const ExamPortal = (() => {
       toggle.setAttribute('title', 'Collapse execution log');
       toggle.textContent = '⌃';
     }
-    updateStudentExecutionCard(`Starting ${String(language || 'program').toUpperCase()} execution on the CodeLeaf server…`, { mode: 'remote' });
+    if (card) card.hidden = true;
   }
 
   function finishStudentExecutionCard() {
@@ -200,6 +203,7 @@ const ExamPortal = (() => {
     state.student.executionStopped = true;
     execution.controller.abort();
     setStudentRunButton(false);
+    state.student.progressBarActive = false;
     const status = el('student-console-status');
     if (status) {
       status.textContent = '■ Execution stopped';
@@ -539,14 +543,128 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     if (modal) modal.classList.add('open');
   }
 
-  // Cleanup room on mentor page unload/hide if they forcefully leave
-  window.addEventListener('pagehide', function() {
-    if (state.mentor && state.mentor.roomId && state.mentor.mentorId) {
-      const url = `/api/exam/room/${state.mentor.roomId}/cleanup`;
-      const data = JSON.stringify({ mentorId: state.mentor.mentorId });
-      navigator.sendBeacon(url, data);
+  // ── Resume after reload ────────────────────────────────────────────────
+  // The mentor's and the student's room are remembered in this browser for as
+  // long as the server keeps the room (a day after last use), so a reload or
+  // an accidental tab close continues where the user left off. All exam data
+  // itself lives on the server; only the IDs are stored here.
+  const SESSION_KEYS = { mentor: 'codeleaf.exam.mentorSession', student: 'codeleaf.exam.studentSession' };
+  const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+  function saveExamSession(kind, data) {
+    try { localStorage.setItem(SESSION_KEYS[kind], JSON.stringify({ ...data, savedAt: Date.now() })); } catch (e) { /* storage unavailable */ }
+  }
+
+  function loadExamSession(kind) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SESSION_KEYS[kind]) || 'null');
+      if (!saved || !saved.roomId || Date.now() - Number(saved.savedAt || 0) > SESSION_MAX_AGE_MS) return null;
+      return saved;
+    } catch (e) {
+      return null;
     }
-  });
+  }
+
+  function clearExamSession(kind) {
+    try { localStorage.removeItem(SESSION_KEYS[kind]); } catch (e) { /* storage unavailable */ }
+  }
+
+  function roomIsGone(res) {
+    return res && res.status === 'error' && /not found/i.test(String(res.error || ''));
+  }
+
+  async function resumeMentorSession() {
+    const saved = loadExamSession('mentor');
+    if (!saved) return false;
+    const res = await apiCall(`/api/exam/room/${saved.roomId}?mentorId=${encodeURIComponent(saved.mentorId || '')}&participantsLimit=${PARTICIPANT_PANEL_LIMIT}`);
+    if (roomIsGone(res)) { clearExamSession('mentor'); return false; }
+    if (!res || res.status !== 'ok' || !res.isMentor) return false;
+    const meta = res.meta || {};
+    const flag = value => value === '1' || value === 1 || value === true;
+    Object.assign(state.mentor, {
+      roomId: res.roomId || saved.roomId,
+      mentorId: saved.mentorId || meta.mentorId,
+      title: meta.title || saved.roomId,
+      timed: flag(meta.timed),
+      duration: parseInt(meta.duration, 10) || 60,
+      fullscreenMode: flag(meta.fullscreenMode),
+      blockCopyPaste: flag(meta.blockCopyPaste),
+      maxFullscreenExits: parseInt(meta.maxFullscreenExits, 10) || 5,
+      maxCopyPasteAttempts: parseInt(meta.maxCopyPasteAttempts, 10) || 3,
+      status: meta.status || 'waiting',
+      startedAt: meta.startedAt ? Number(meta.startedAt) : null,
+      questions: Array.isArray(res.questions) ? res.questions : [],
+      datasets: Array.isArray(res.datasets) ? res.datasets : [],
+      currentQId: null,
+      isPlayback: false,
+    });
+    mentor.initDashboard();
+    if (state.mentor.status === 'ended') mentor.fetchLeaderboard();
+    showExamToast('Resumed your exam room ' + state.mentor.roomId);
+    return true;
+  }
+
+  async function resumeStudentSession() {
+    const saved = loadExamSession('student');
+    if (!saved || !saved.studentId) return false;
+    const res = await apiCall(`/api/exam/room/${saved.roomId}/status?studentId=${encodeURIComponent(saved.studentId)}`);
+    if (roomIsGone(res)) { clearExamSession('student'); return false; }
+    if (!res || res.status !== 'ok') return false;
+    Object.assign(state.student, {
+      roomId: saved.roomId,
+      studentId: saved.studentId,
+      name: saved.name || '',
+      rollNo: saved.rollNo || '',
+      branch: saved.branch || '',
+      section: saved.section || '',
+    });
+    rememberParticipantCount(res);
+    if (isStudentKicked(res.kicked, saved.studentId)) {
+      studentNS.handleKicked(res.kicked[saved.studentId]);
+      return true;
+    }
+    if (res.finished || res.roomStatus === 'ended') {
+      showPanel('exam-thankyou-panel');
+      return true;
+    }
+    if (res.roomStatus === 'live') {
+      await studentNS.initExam(saved.roomId);
+    } else {
+      studentNS.initWaitingRoom(saved.roomId, saved.roomTitle || saved.roomId);
+    }
+    showExamToast('Resumed your exam');
+    return true;
+  }
+
+  // Called by the router on page load. Mentor pages resume the mentor room;
+  // student pages resume the student's room.
+  async function tryResume(route) {
+    const mentorRoutes = ['create-room', 'create-exam', 'leaderboard'];
+    const studentRoutes = ['join-exam', 'exam-paper'];
+    try {
+      if (mentorRoutes.includes(route)) return await resumeMentorSession();
+      if (studentRoutes.includes(route)) return await resumeStudentSession();
+      if (route === 'examportal') return (await resumeStudentSession()) || (await resumeMentorSession());
+    } catch (err) {
+      console.warn('[CodeLeaf] Could not resume the exam session:', err);
+    }
+    return false;
+  }
+
+  function showExamToast(message) {
+    let toast = el('exam-resume-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'exam-resume-toast';
+      toast.className = 'exam-resume-toast';
+      toast.setAttribute('role', 'status');
+      document.body.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.classList.add('is-visible');
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => toast.classList.remove('is-visible'), 3200);
+  }
 
   function hideAllExam() {
     document.querySelectorAll('.exam-overlay').forEach(p => p.classList.remove('active'));
@@ -656,27 +774,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   // mirrored in the execution card. `segment(lo, hi)` maps a request's
   // 0-100% into part of the bar when one action makes two requests.
   function startExamProgress(label) {
-    const bar = ExecProgress.create(el('student-console-status'), { compact: true });
-    const first = { percent: 0, label: label || 'Connecting to the exam server', stage: 'connect' };
-    if (bar) bar.update(first);
-    updateStudentExecutionCard(first.label, { mode: 'remote', kind: 'active', percent: 0 });
-    const apply = event => {
-      if (bar) bar.update(event);
-      const text = `${event.scope ? `${event.scope} · ` : ''}${event.label || ''}${event.detail ? ` — ${event.detail}` : ''}`;
-      updateStudentExecutionCard(text, {
-        mode: 'remote',
-        kind: event.stage === 'error' ? 'error' : (event.stage === 'done' ? 'done' : 'active'),
-        percent: event.percent
-      });
-    };
+    const status = el('student-console-status');
+    if (status) status.style.color = '';
+    state.student.progressBarActive = true;
+    const bar = ExecProgress.create(status);
+    if (bar) bar.update({ percent: 0, label: label || 'Connecting to the exam server', stage: 'connect' });
+    const apply = event => { if (bar) bar.update(event); };
     return {
       onProgress: apply,
       segment(lo, hi, scope) {
         return event => apply({ ...event, scope: scope || event.scope, percent: lo + (hi - lo) * (Number(event.percent) || 0) / 100 });
       },
-      finish(state, finalLabel) {
-        if (bar) bar.finish(state, finalLabel);
-        updateStudentExecutionCard(finalLabel || '', { mode: 'remote', kind: state === 'done' ? 'done' : 'error', percent: state === 'done' ? 100 : undefined });
+      finish(outcome, finalLabel) {
+        state.student.progressBarActive = false;
+        if (bar) bar.finish(outcome, finalLabel);
       }
     };
   }
@@ -787,6 +898,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     // 3. Clear localStorage credentials
     localStorage.removeItem('exam_student_id');
     localStorage.removeItem('exam_student_room');
+    clearExamSession('student');
 
     // 4. Reset entire student namespace object properties
     state.student.roomId = null;
@@ -874,12 +986,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   }
 
   // ── Mentor: Room ID Generation ─────────────────────────────────────────────
+  // The server returns an ID no current room uses; creation tries it first
+  // and returns the final ID (a different one only if it was taken meanwhile).
   async function _genPreviewRoomId() {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    const part2 = Array.from({ length: 3 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-    const roomId = `MNG-${part2}`;
-    el('mentor-room-id-display').textContent = roomId;
-    state.mentor.roomId = roomId;
+    const display = el('mentor-room-id-display');
+    if (display) display.textContent = 'MNG-···';
+    const res = await apiCall('/api/exam/new-room-id');
+    if (res && res.status === 'ok' && res.roomId) {
+      state.mentor.roomId = res.roomId;
+    } else {
+      // Offline fallback: the server still allocates a unique ID at creation.
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      state.mentor.roomId = 'MNG-' + Array.from({ length: 3 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+    }
+    if (display) display.textContent = state.mentor.roomId;
   }
 
   // ── MENTOR NAMESPACE ───────────────────────────────────────────────────────
@@ -1233,6 +1353,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       showPanel('exam-mentor-dash-panel');
       window.CodeLeafRouter?.navigate?.('/createExam');
+      if (!state.mentor.isPlayback && state.mentor.roomId) {
+        saveExamSession('mentor', { roomId: state.mentor.roomId, mentorId: state.mentor.mentorId });
+      }
       mentor.setParticipantsOpen(false);
       mentor.setTab('questions');
 
@@ -2730,7 +2853,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const totalQ = res.totalQuestions || 0;
       state.mentor.maxScore = maxScore;
 
-      if (el('lb-max-score-label')) el('lb-max-score-label').textContent = `Max: ${maxScore} pts | ${totalQ} questions`;
+      if (el('lb-max-score-label')) el('lb-max-score-label').textContent = `${maxScore} pts · ${totalQ} Q`;
 
       mentor.renderLeaderboard(res.leaderboard || [], maxScore, view.offset);
       mentor._renderLeaderboardPager();
@@ -2784,16 +2907,40 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (!tbody) return;
 
       if (!data || data.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--text3);font-family:\'JetBrains Mono\',monospace;padding:20px">// Waiting for submissions...</td></tr>';
+        state.mentor.lbPrev = null;
+        tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text3);font-family:\'JetBrains Mono\',monospace;padding:20px">// Waiting for submissions...</td></tr>';
         return;
       }
 
       // Rows arrive already ordered (by the server, or by _renderPlaybackPage).
       const sorted = data;
+      const totalQuestions = (state.mentor.questions || []).length;
+
+      // FLIP, step 1: remember where each student's row is and what rank it
+      // had. Rank changes only animate within the same view (page, search,
+      // sort); switching views just redraws.
+      const view = mentor._lbView();
+      const viewKey = `${state.mentor.sortMode || 'score'}|${view.query || ''}|${startOffset}`;
+      const prev = state.mentor.lbPrev && state.mentor.lbPrev.key === viewKey ? state.mentor.lbPrev : null;
+      const oldTops = new Map();
+      if (prev) {
+        tbody.querySelectorAll('tr[data-sid]').forEach(tr => oldTops.set(tr.dataset.sid, tr.getBoundingClientRect().top));
+      }
+      const newRanks = {};
 
       tbody.innerHTML = sorted.map((row, i) => {
         // Score order uses the server's competition rank (ties share a rank).
         const rank = state.mentor.sortMode !== 'roll' && row.rank ? row.rank : startOffset + i + 1;
+        const sid = String(row.studentId || '');
+        newRanks[sid] = rank;
+        const oldRank = prev ? prev.ranks[sid] : undefined;
+        const moved = prev && state.mentor.sortMode !== 'roll' && oldRank !== undefined && oldRank !== rank;
+        const delta = moved ? oldRank - rank : 0;
+        const moveBadge = moved
+          ? `<span class="exam-lb-move ${delta > 0 ? 'is-up' : 'is-down'}" title="${delta > 0 ? 'Up' : 'Down'} ${Math.abs(delta)}">${delta > 0 ? '▲' : '▼'}${Math.abs(delta)}</span>`
+          : '';
+        const motionClass = moved ? (delta > 0 ? ' exam-lb-rose' : ' exam-lb-fell') : (prev && oldRank === undefined ? ' exam-lb-new' : '');
+        const scorePct = maxScore > 0 ? Math.max(0, Math.min(100, (Number(row.totalScore) || 0) / maxScore * 100)) : 0;
         const rankClass = rank <= 3 ? `exam-lb-rank-${rank}` : '';
         const rowClass = rank <= 3 ? `exam-lb-row-${rank}` : '';
         const accuracy = row.answered > 0
@@ -2816,36 +2963,56 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const timeLeftCell = `<td class="exam-lb-time exam-lb-countdown${secsLeft !== null && secsLeft <= 60 ? ' is-low' : ''}" data-deadline="${deadline}">${secsLeft === null ? '—' : fmtTimeLeft(secsLeft)}</td>`;
 
         return `
-          <tr class="${rowClass}">
-            <td class="exam-lb-rank ${rankClass}">${rank}</td>
+          <tr class="${rowClass}${motionClass}" data-sid="${esc(sid)}">
+            <td class="exam-lb-rank ${rankClass}"><span class="exam-lb-rank-num">${rank}</span>${moveBadge}</td>
             <td class="exam-lb-name">${nameContent}</td>
             <td style="font-family:'JetBrains Mono',monospace">${esc(row.rollNo)}</td>
             <td><span class="exam-participant-branch">${esc(row.branch)}</span></td>
-            <td class="exam-lb-score">${row.totalScore}/${maxScore}</td>
-            <td class="exam-lb-accuracy">${row.answered}/${(state.mentor.questions || []).length}</td>
-            <td class="exam-lb-accuracy">${accuracy}</td>
-            <td class="exam-lb-flags">${flagsBadge}</td>
+            <td class="exam-lb-score"><div class="exam-lb-score-cell"><span>${row.totalScore}<span class="exam-lb-dim">/${maxScore}</span></span><span class="exam-lb-score-bar"><span style="width:${scorePct.toFixed(1)}%"></span></span></div></td>
+            <td class="exam-lb-accuracy">${row.answered}<span class="exam-lb-dim">/${totalQuestions}</span> <span class="exam-lb-dim">· ${accuracy}</span></td>
+            <td class="exam-lb-flags" style="text-align:center">${flagsBadge}</td>
             <td class="exam-lb-time">${lastSub}</td>
             ${timeLeftCell}
-            <td style="text-align:center;display:flex;gap:6px;justify-content:center">
-              <button class="exam-btn exam-btn-secondary" style="padding:4px 8px;font-size:11px;height:auto"
+            <td class="exam-lb-actions">
+              <button class="exam-lb-icon-btn"
                 onclick="ExamPortal.mentor.viewSubmission('${row.studentId}')"
-                title="View student's submissions">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4C7 4 2.73 7.11 1 12c1.73 4.89 6 8 11 8s9.27-3.11 11-8c-1.73-4.89-6-8-11-8zm0 13c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
-                View
+                title="View submissions" aria-label="View submissions of ${esc(row.name)}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4C7 4 2.73 7.11 1 12c1.73 4.89 6 8 11 8s9.27-3.11 11-8c-1.73-4.89-6-8-11-8zm0 13c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
               </button>
               ${state.mentor.isPlayback ? '' : `
-              <button class="exam-btn exam-btn-red" style="padding:4px 8px;font-size:11px;height:auto"
+              <button class="exam-lb-icon-btn is-danger"
                 onclick="ExamPortal.mentor.removeStudent('${row.studentId}')"
-                title="Remove student">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
-                Remove
+                title="Remove student" aria-label="Remove ${esc(row.name)}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               </button>
               `}
             </td>
           </tr>
         `;
       }).join('');
+
+      state.mentor.lbPrev = { key: viewKey, ranks: newRanks };
+
+      // FLIP, steps 2-4: start each moved row at its old position, then let
+      // it glide to the new one (like a live contest scoreboard).
+      if (!oldTops.size || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      const movers = [];
+      tbody.querySelectorAll('tr[data-sid]').forEach(tr => {
+        const before = oldTops.get(tr.dataset.sid);
+        if (before === undefined) return;
+        const dy = before - tr.getBoundingClientRect().top;
+        if (Math.abs(dy) < 1) return;
+        tr.style.transition = 'none';
+        tr.style.transform = `translateY(${dy}px)`;
+        movers.push(tr);
+      });
+      if (!movers.length) return;
+      void tbody.offsetHeight; // apply the starting positions before animating
+      movers.forEach(tr => {
+        tr.style.transition = 'transform 600ms cubic-bezier(.2,.8,.2,1)';
+        tr.style.transform = '';
+        tr.addEventListener('transitionend', () => { tr.style.transition = ''; }, { once: true });
+      });
     },
 
     // ── Export ─────────────────────────────────────────────────────────────
@@ -2925,6 +3092,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       });
       localStorage.removeItem('exam_mentor_id');
       localStorage.removeItem('exam_room_id');
+      clearExamSession('mentor');
       showRoleSelection();
     },
 
@@ -3537,6 +3705,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         // Persist
         localStorage.setItem('exam_student_id', res.studentId);
         localStorage.setItem('exam_student_room', roomId);
+        saveExamSession('student', {
+          roomId, studentId: res.studentId, name, rollNo, branch, section, roomTitle: res.roomTitle || roomId
+        });
 
         if (res.roomStatus === 'live') {
           // Exam already started — go directly to exam
@@ -4256,6 +4427,25 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }, 500);
     },
 
+    // The console is fully hidden when closed (panel and resize handle), opens
+    // automatically for Run and Submit, and can be toggled from the toolbar.
+    setConsoleOpen(open) {
+      const area = el('student-query-area');
+      if (!area) return;
+      area.classList.toggle('is-console-closed', !open);
+      const button = el('student-console-toggle');
+      if (button) {
+        button.classList.toggle('active', !!open);
+        button.setAttribute('aria-pressed', open ? 'true' : 'false');
+      }
+      if (state.student.examEditor) setTimeout(() => state.student.examEditor.refresh(), 30);
+    },
+
+    toggleConsole() {
+      const area = el('student-query-area');
+      studentNS.setConsoleOpen(!!(area && area.classList.contains('is-console-closed')));
+    },
+
     toggleFocusMode() {
       const panel = el('exam-student-exam-panel');
       if (!panel) return;
@@ -4328,6 +4518,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         stopStudentExecution();
         return;
       }
+      studentNS.setConsoleOpen(true);
       const execution = beginStudentExecution();
       try {
         return await studentNS._runQuery(execution);
@@ -4595,6 +4786,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
       const q = state.student.questions[state.student.currentQIdx];
       if (!q) return;
+      if (q.type !== 'mcq') studentNS.setConsoleOpen(true);
 
       let body = {
         studentId: state.student.studentId,
@@ -5501,16 +5693,28 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
     },
 
+    // Font settings go into one stylesheet (not inline styles), so they also
+    // apply to lines CodeMirror renders later, and its selectors outrank the
+    // workspace's global editor font rule.
     _applyEditorTypography(cm, font, size) {
       if (!cm) return;
+      const safeFont = String(font || 'Consolas').replace(/[;{}<>]/g, '');
+      const safeSize = /^\d{1,2}px$/.test(String(size)) ? size : '13px';
+      let styleEl = el('exam-editor-typography');
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'exam-editor-typography';
+      }
+      document.body.appendChild(styleEl); // keep it last in the cascade
+      const scope = 'html body #exam-student-exam-panel .exam-editor-wrap .CodeMirror';
+      styleEl.textContent = `
+        ${scope}, ${scope} pre, ${scope} pre.CodeMirror-line, ${scope} pre.CodeMirror-line-like,
+        ${scope} .CodeMirror-lines, ${scope} .CodeMirror-code, ${scope} .CodeMirror-line span,
+        ${scope} .CodeMirror-linenumber, ${scope} .CodeMirror-hints {
+          font-family: ${safeFont}, 'JetBrains Mono', monospace !important;
+          font-size: ${safeSize} !important;
+        }`;
       const wrapper = cm.getWrapperElement();
-      const targets = [wrapper, ...wrapper.querySelectorAll(
-        '.CodeMirror-lines, .CodeMirror-code, .CodeMirror-line, .CodeMirror-line span, .CodeMirror-linenumber, .CodeMirror pre'
-      )];
-      targets.forEach(node => {
-        node.style.setProperty('font-family', font, 'important');
-        node.style.setProperty('font-size', size, 'important');
-      });
       wrapper.dataset.editorFont = font;
       wrapper.dataset.editorFontSize = size;
     },
@@ -5576,21 +5780,27 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         event.stopPropagation();
       }
       const popover = el('editor-settings-popover');
-      if (popover) {
-        const isHidden = popover.style.display === 'none';
-        popover.style.display = isHidden ? 'flex' : 'none';
-
-        if (isHidden) {
-          studentNS.loadEditorSettings();
-          const hidePopover = () => {
-            popover.style.display = 'none';
-            document.removeEventListener('click', hidePopover);
-          };
-          setTimeout(() => {
-            document.addEventListener('click', hidePopover);
-          }, 50);
-        }
-      }
+      const button = el('editor-settings-btn');
+      if (!popover) return;
+      const opening = popover.style.display === 'none';
+      popover.style.display = opening ? 'flex' : 'none';
+      if (button) button.setAttribute('aria-expanded', opening ? 'true' : 'false');
+      if (!opening) return;
+      studentNS.loadEditorSettings();
+      // Clicks inside the popover (the dropdowns) keep it open; a click
+      // anywhere else or Escape closes it.
+      const close = () => {
+        popover.style.display = 'none';
+        if (button) button.setAttribute('aria-expanded', 'false');
+        document.removeEventListener('mousedown', onOutside, true);
+        document.removeEventListener('keydown', onKey, true);
+      };
+      const onOutside = e => {
+        if (!popover.contains(e.target) && !(button && button.contains(e.target))) close();
+      };
+      const onKey = e => { if (e.key === 'Escape') { close(); if (button) button.focus(); } };
+      document.addEventListener('mousedown', onOutside, true);
+      document.addEventListener('keydown', onKey, true);
     },
 
     _lockExam() {
@@ -5967,6 +6177,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     showRoleSelection,
     exitToHome,
     selectRole,
+    tryResume,
     mentor,
     student: studentNS,
   };

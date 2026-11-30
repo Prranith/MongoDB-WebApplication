@@ -537,6 +537,7 @@
             <div id="console-time" style="padding: 2px 8px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; font-size: 11px; color: #ccc;">0ms</div>
             <div id="console-count" style="padding: 2px 8px; background: rgba(71, 162, 72, 0.2); border: 1px solid rgba(71, 162, 72, 0.4); border-radius: 4px; font-size: 11px; color: var(--green2);">0 docs</div>
             <button class="console-btn" onclick="clearConsole()" style="padding: 2px 8px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; font-size: 11px; color: #ccc; cursor: pointer;">Clear</button>
+            <button type="button" class="console-close-btn" onclick="setConsoleOpen(false)" title="Close console (Ctrl+`)" aria-label="Close console">&times;</button>
           </div>
         </div>
 
@@ -1036,12 +1037,6 @@
       </button>
     </div>
   </div>
-  <div class="exam-notice-bar">
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>
-    <span>Do not refresh your screen, Site will auto-refresh, Else Test will be cancelled</span>
-    <button onclick="this.parentElement.style.display='none'" class="exam-notice-close" title="Dismiss notice">&times;</button>
-  </div>
-
   <div class="exam-dash-shell">
     <!-- Left Sidebar -->
     <div class="exam-dash-left">
@@ -1189,35 +1184,31 @@
 
       <!-- Live Leaderboard Tab -->
       <div class="exam-tab-pane" id="mentor-pane-live">
-        <div class="exam-lb-hdr">
+        <div class="exam-lb-toolbar">
+          <span class="exam-lb-refresh-dot pulsing" id="lb-pulse-dot" title="Live: refreshes every 5 seconds"></span>
           <span class="exam-lb-title">Leaderboard</span>
-          <div class="exam-lb-refresh-dot pulsing" id="lb-pulse-dot"></div>
-          <span style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace" id="lb-refresh-label">auto-refresh 5s</span>
-          <span style="margin-left:auto;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text3)" id="lb-max-score-label"></span>
-        </div>
-        <div class="exam-lb-pager">
+          <span class="exam-lb-meta" id="lb-max-score-label"></span>
           <input type="search" id="mentor-lb-search" class="exam-lb-search" placeholder="Search name or roll no" aria-label="Search the leaderboard" oninput="ExamPortal.mentor.searchLeaderboard(this.value)">
           <span class="exam-lb-range" id="mentor-lb-range" aria-live="polite"></span>
-          <button type="button" class="exam-btn exam-btn-secondary exam-lb-page-btn" id="mentor-lb-prev" onclick="ExamPortal.mentor.pageLeaderboard(-1)" aria-label="Previous page">&lsaquo; Prev</button>
-          <button type="button" class="exam-btn exam-btn-secondary exam-lb-page-btn" id="mentor-lb-next" onclick="ExamPortal.mentor.pageLeaderboard(1)" aria-label="Next page">Next &rsaquo;</button>
+          <button type="button" class="exam-lb-page-btn" id="mentor-lb-prev" onclick="ExamPortal.mentor.pageLeaderboard(-1)" aria-label="Previous page" title="Previous page">&lsaquo;</button>
+          <button type="button" class="exam-lb-page-btn" id="mentor-lb-next" onclick="ExamPortal.mentor.pageLeaderboard(1)" aria-label="Next page" title="Next page">&rsaquo;</button>
         </div>
         <div class="exam-lb-wrap">
           <table class="exam-lb-table">
             <thead><tr>
-              <th style="width:50px;text-align:center">Rank</th>
+              <th style="width:64px;text-align:center">Rank</th>
               <th>Name</th>
               <th>Roll No</th>
               <th>Branch</th>
-              <th>Score</th>
-              <th>Answered</th>
-              <th>Accuracy</th>
-              <th>Flags</th>
+              <th style="min-width:120px">Score</th>
+              <th>Solved</th>
+              <th style="text-align:center">Flags</th>
               <th>Last Sub</th>
               <th>Time Left</th>
-              <th>Action</th>
+              <th style="width:64px"></th>
             </tr></thead>
             <tbody id="mentor-lb-tbody">
-              <tr><td colspan="11" style="text-align:center;color:var(--text3);font-family:'JetBrains Mono',monospace;padding:20px">// Waiting for submissions...</td></tr>
+              <tr><td colspan="10" style="text-align:center;color:var(--text3);font-family:'JetBrains Mono',monospace;padding:20px">// Waiting for submissions...</td></tr>
             </tbody>
           </table>
         </div>
@@ -1463,6 +1454,10 @@
             Run
           </button>
           <button class="tbtn tbtn-secondary" onclick="ExamPortal.student.clearEditor()">Clear</button>
+          <button class="tbtn tbtn-secondary console-toggle-btn active" id="student-console-toggle" onclick="ExamPortal.student.toggleConsole()" aria-pressed="true" aria-controls="student-console-panel" title="Show or hide the console">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 14H4V8h16v10zM6 10l4 3-4 3v-6zm5 5h6v1h-6z"/></svg>
+            Console
+          </button>
           <div class="tb-sep"></div>
           <button class="tbtn tbtn-run" id="student-submit-query-btn" onclick="ExamPortal.student.submitAnswer()" disabled style="opacity:0.4">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
@@ -1470,8 +1465,10 @@
           </button>
           
           <!-- Editor Settings Button -->
-          <button class="tbtn tbtn-secondary" onclick="ExamPortal.student.toggleEditorSettingsPopover(event)" style="padding: 0 8px; height: 26px; display: flex; align-items: center; justify-content: center; margin-left: auto; position: relative;" title="Editor Settings">
+          <div class="exam-editor-settings" style="margin-left:auto;position:relative;display:flex">
+          <button type="button" class="tbtn tbtn-secondary" id="editor-settings-btn" onclick="ExamPortal.student.toggleEditorSettingsPopover(event)" style="padding: 0 8px; height: 26px; display: flex; align-items: center; justify-content: center;" title="Editor settings" aria-haspopup="true" aria-expanded="false" aria-controls="editor-settings-popover">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color:var(--text2)"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+          </button>
             
             <!-- Sleek settings popover panel -->
             <div id="editor-settings-popover" class="glass-morphism" onclick="event.stopPropagation()" style="display:none;position:absolute;top:32px;right:0;width:200px;background:rgba(20, 24, 33, 0.98);border:1px solid var(--border);border-radius:8px;padding:12px;box-shadow:0 10px 25px rgba(0,0,0,0.6);z-index:1000;text-align:left;flex-direction:column;gap:10px">
@@ -1513,7 +1510,7 @@
                 </select>
               </div>
             </div>
-          </button>
+          </div>
         </div>
         <div class="exam-editor-wrap" style="display:flex;flex-direction:column">
           <div style="flex:1;position:relative;overflow:hidden">
@@ -1531,13 +1528,14 @@ db.collection.find({})</textarea>
         </div>
 
         <!-- Student side-by-side output console -->
-        <div class="exam-student-console" style="display:flex;flex-direction:column;height:240px">
+        <div class="exam-student-console" id="student-console-panel" style="display:flex;flex-direction:column;height:240px">
           <div class="exam-console-hdr" style="display:flex;align-items:center;padding:0 12px;height:34px;background:var(--bg3);border-bottom:1px solid var(--border);flex-shrink:0">
             <span style="font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;line-height:34px" id="student-console-title-text">Query Output Comparison</span>
             <!-- LeetCode Style testcase tabs -->
             <div id="student-console-tabs-bar" style="display:none;gap:4px;height:100%;margin-left:16px"></div>
             <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
               <span style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace" id="student-console-status">— Ready</span>
+              <button type="button" class="console-close-btn" onclick="ExamPortal.student.setConsoleOpen(false)" title="Close console" aria-label="Close console">&times;</button>
             </div>
           </div>
           <div id="student-execution-card" class="student-execution-card" hidden aria-live="polite">
@@ -1884,11 +1882,12 @@ db.collection.find({})</textarea>
           <input class="exam-input" id="meeting-create-title" type="text" placeholder="e.g. Frontend Interview" maxlength="120" autocomplete="off" />
         </div>
         <div class="exam-field">
-          <label class="exam-label" for="meeting-create-room" style="display:none">Room ID (assigned after creation)</label>
-          <div class="meeting-room-id-row" id="meeting-create-room-row" style="display:none">
-            <input class="exam-input" id="meeting-create-room" type="text" value="" readonly />
-            <button class="meeting-gen-btn" onclick="MeetingRoom.generateRoomId()" title="Generate random room ID">🎲</button>
+          <label class="exam-label" for="meeting-create-room">Room ID</label>
+          <div class="meeting-room-id-row" id="meeting-create-room-row">
+            <input class="exam-input" id="meeting-create-room" type="text" value="" readonly aria-describedby="meeting-create-room-hint" />
+            <button class="meeting-gen-btn" onclick="MeetingRoom.generateRoomId()" title="Get a different room ID">🎲</button>
           </div>
+          <div class="exam-form-sub" id="meeting-create-room-hint" style="margin-top:4px">// Reserved for you when the meeting is created</div>
           <div class="meeting-status-msg" style="display:none" id="meeting-status-msg-create"></div>
         </div>
         <div class="meeting-form-actions">
@@ -1919,8 +1918,7 @@ db.collection.find({})</textarea>
         <div class="exam-field">
           <label class="exam-label" for="meeting-room-id">Room ID</label>
           <div class="meeting-room-id-row">
-            <input class="exam-input" id="meeting-room-id" type="text" placeholder="e.g. MTG-18QS7N" value="" autocomplete="off" />
-            <button class="meeting-gen-btn" onclick="MeetingRoom.generateRoomId()" title="Generate random room ID">🎲</button>
+            <input class="exam-input" id="meeting-room-id" type="text" placeholder="e.g. MTG-1A2B3C4D" value="" autocomplete="off" />
           </div>
           <div class="meeting-status-msg" style="display:none" id="meeting-status-msg"></div>
         </div>
