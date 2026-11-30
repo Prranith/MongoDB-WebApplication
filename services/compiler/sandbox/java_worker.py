@@ -193,6 +193,7 @@ async def main() -> None:
     await pm.eval("globalThis.__codeleafSetup")(
         read("compiler.wasm"), read("compile-classlib-teavm.bin"), read("runtime-classlib-teavm.bin")
     )
+    emit({"type": "stage", "stage": "javac"})
     compiled = json.loads(str(pm.eval("globalThis.__codeleafCompile")(json.dumps(request["files"]), str(request["launcher"]))))
     stage = str(compiled["stage"])
     if stage == "javac":

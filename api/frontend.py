@@ -9134,6 +9134,88 @@ li.CodeMirror-hint-active {
 .profile-cover-button:disabled,.profile-photo-button:disabled,.profile-photo-remove:disabled,.profile-photo-edit:disabled,.profile-camera-button:disabled,.profile-add-link:disabled { opacity:.55; cursor:not-allowed; }
 @media (max-width:850px) { .profile-card { width:100%; margin:0; border:0; border-radius:0; }.profile-identity { margin:12px 22px 0; }.profile-content { padding-left:22px; padding-right:22px; } }
 
+/* ── Live execution progress (workspace + exam consoles) ─────────────── */
+.exec-progress {
+  --exec-accent: #4fa3ff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 640px;
+  flex: 1 1 auto;
+  font: 11px/1 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  color: var(--text2);
+}
+.exec-progress.is-fallback { --exec-accent: #d7a64a; }
+.exec-progress.is-done { --exec-accent: #5fbf7f; }
+.exec-progress.is-error { --exec-accent: #f48771; }
+.exec-progress.is-stopped { --exec-accent: #858585; }
+.exec-progress-stage {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border: 1px solid color-mix(in srgb, var(--exec-accent) 45%, transparent);
+  border-radius: 3px;
+  color: var(--exec-accent);
+  font-size: 9px;
+  letter-spacing: .08em;
+}
+.exec-progress-label {
+  flex: 0 1 auto;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.exec-progress-track {
+  position: relative;
+  flex: 1 1 140px;
+  min-width: 70px;
+  max-width: 260px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #2a2d2e;
+}
+.exec-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: 2px;
+  background: var(--exec-accent);
+  transition: background-color .2s ease;
+}
+.exec-progress.is-running .exec-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent);
+  transform: translateX(-100%);
+  animation: exec-progress-sheen 1.3s ease-in-out infinite;
+}
+@keyframes exec-progress-sheen { to { transform: translateX(100%); } }
+.exec-progress-pct {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.exec-progress-time {
+  flex: 0 0 auto;
+  min-width: 34px;
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}
+.exec-progress.is-compact { gap: 6px; max-width: 520px; }
+.exec-progress.is-compact .exec-progress-track { flex-basis: 110px; max-width: 180px; }
+#console-status:has(.exec-progress),
+#student-console-status:has(.exec-progress) { flex: 1 1 auto; min-width: 0; display: flex; }
+@media (prefers-reduced-motion: reduce) {
+  .exec-progress.is-running .exec-progress-fill::after { animation: none; }
+}
+.exam-console-hdr > div:has(> #student-console-status .exec-progress) { flex: 1 1 auto; min-width: 0; justify-content: flex-end; margin-left: 16px; }
+
 </style>
 </head>
 <body>
@@ -10236,6 +10318,180 @@ async function loadSnippets() {
     renderSnippetTree();
   } catch(e) {}
 }
+
+</script>
+<script>
+// Live execution progress for every coding console (workspace and exam).
+//
+// The server streams real progress events (NDJSON) while it prepares the
+// runtime, compiles, runs each test case and, when needed, falls back to an
+// external provider. `ExecProgress.stream` reads that stream and
+// `ExecProgress.create` renders it as a thin IDE-style progress bar with a
+// percentage, the current phase and an elapsed-time counter.
+const ExecProgress = (() => {
+  const STAGE_NAMES = {
+    queued: 'QUEUED', connect: 'CONNECT', validate: 'VALIDATE', prepare: 'PREPARE',
+    compile: 'COMPILE', link: 'LINK', load: 'LOAD', run: 'RUN', remote: 'REMOTE',
+    fallback: 'FALLBACK', grade: 'GRADE', done: 'DONE', error: 'ERROR', stopped: 'STOPPED'
+  };
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function formatElapsed(ms) {
+    return ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`;
+  }
+
+  // Render a progress bar into `host` (replacing its contents) and return a
+  // controller. The bar only ever shows percentages reported by the server;
+  // between events it eases toward the last reported value and the elapsed
+  // timer keeps ticking so long phases (a cold compile) visibly stay alive.
+  function create(host, options = {}) {
+    if (!host) return null;
+    const started = performance.now();
+    host.innerHTML = `
+      <div class="exec-progress is-running${options.compact ? ' is-compact' : ''}" role="progressbar"
+           aria-label="Execution progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span class="exec-progress-stage">CONNECT</span>
+        <span class="exec-progress-label">Connecting to the execution service…</span>
+        <span class="exec-progress-track"><span class="exec-progress-fill"></span></span>
+        <span class="exec-progress-pct">0%</span>
+        <span class="exec-progress-time">0.0s</span>
+      </div>`;
+    const root = host.querySelector('.exec-progress');
+    const stageEl = root.querySelector('.exec-progress-stage');
+    const labelEl = root.querySelector('.exec-progress-label');
+    const fillEl = root.querySelector('.exec-progress-fill');
+    const pctEl = root.querySelector('.exec-progress-pct');
+    const timeEl = root.querySelector('.exec-progress-time');
+    let target = 0;
+    let shown = 0;
+    let finished = false;
+    let frame = null;
+
+    const paint = () => {
+      frame = null;
+      const gap = target - shown;
+      shown = Math.abs(gap) < 0.2 ? target : shown + gap * 0.25;
+      fillEl.style.width = `${shown.toFixed(2)}%`;
+      const rounded = Math.floor(shown);
+      pctEl.textContent = `${rounded}%`;
+      root.setAttribute('aria-valuenow', String(rounded));
+      if (shown !== target) frame = requestAnimationFrame(paint);
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
+    const clock = setInterval(() => {
+      if (!root.isConnected) { clearInterval(clock); return; }
+      timeEl.textContent = formatElapsed(performance.now() - started);
+    }, 100);
+
+    function setStage(stage) {
+      const key = String(stage || '').toLowerCase();
+      stageEl.textContent = STAGE_NAMES[key] || (key ? key.toUpperCase() : 'RUN');
+      root.classList.toggle('is-fallback', key === 'fallback' || key === 'remote');
+    }
+
+    function update(event = {}) {
+      if (finished || !root.isConnected) return;
+      const percent = Math.max(0, Math.min(99, Number(event.percent) || 0));
+      if (percent > target) target = percent;
+      if (event.stage) setStage(event.stage);
+      const scope = event.scope ? `${event.scope} · ` : '';
+      const label = `${scope}${event.label || ''}`;
+      if (label.trim()) labelEl.textContent = label;
+      root.title = event.detail ? `${label}\\n${event.detail}` : label;
+      schedule();
+    }
+
+    function finish(state = 'done', label = '') {
+      if (finished) return;
+      finished = true;
+      clearInterval(clock);
+      timeEl.textContent = formatElapsed(performance.now() - started);
+      root.classList.remove('is-running', 'is-fallback');
+      root.classList.add(state === 'done' ? 'is-done' : state === 'stopped' ? 'is-stopped' : 'is-error');
+      setStage(state);
+      if (label) labelEl.textContent = label;
+      if (state === 'done') target = 100;
+      schedule();
+    }
+
+    return {
+      update,
+      finish,
+      get percent() { return target; },
+      get elapsedMs() { return performance.now() - started; }
+    };
+  }
+
+  // POST `body` to an execution route and consume its progress stream.
+  // Resolves to { data, httpStatus }. Servers that answer with plain JSON
+  // (older deployments) are handled transparently.
+  async function stream(url, body, options = {}) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
+      body: JSON.stringify(body || {}),
+      signal: options.signal
+    });
+    const type = response.headers.get('Content-Type') || '';
+    const requestId = response.headers.get('X-Correlation-ID');
+    const failure = detail => new Error(`${detail}${requestId ? ` Request ID: ${requestId}.` : ''}`);
+
+    if (!type.includes('ndjson') || !response.body || !response.body.getReader) {
+      const text = await response.text();
+      try {
+        return { data: JSON.parse(text), httpStatus: response.status };
+      } catch (_) {
+        throw failure(response.ok
+          ? `The server returned an invalid response (HTTP ${response.status}).`
+          : `The server returned a non-JSON error response (HTTP ${response.status}).`);
+      }
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let result = null;
+    const handle = line => {
+      const text = line.trim();
+      if (!text) return;
+      let message;
+      try { message = JSON.parse(text); } catch (_) { return; }
+      if (message.type === 'progress') {
+        if (options.onProgress) options.onProgress(message);
+      } else if (message.type === 'result') {
+        result = { data: message.data || {}, httpStatus: message.httpStatus || 200 };
+      }
+    };
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf('\\n')) >= 0) {
+        handle(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+      }
+    }
+    handle(buffer + decoder.decode());
+    if (!result) {
+      throw failure('The execution stream ended before the server sent a result (the request may have timed out).');
+    }
+    return result;
+  }
+
+  function logLine(event) {
+    const pct = String(Math.floor(Number(event.percent) || 0)).padStart(3, ' ');
+    const scope = event.scope ? `${event.scope} · ` : '';
+    return `[${pct}%] ${scope}${event.label || ''}${event.detail ? ` — ${event.detail}` : ''}`;
+  }
+
+  return { create, stream, logLine, escapeHtml };
+})();
 
 </script>
 <script>
@@ -14657,25 +14913,36 @@ async function runPlaygroundCode(language, code, stdin) {
 
   // All languages run on the CodeLeaf server: the built-in Vercel runtime
   // first, then Piston/Paiza when a program needs something it lacks.
+  let progressBar = null;
   try {
-    setExecutionOrigin('remote', language, true);
+    stopExecutionProgress();
+    progressBar = ExecProgress.create(statEl);
+    const connecting = { percent: 0, label: 'Connecting to the CodeLeaf execution service', stage: 'connect' };
+    if (progressBar) progressBar.update(connecting);
+    appendExecutionCli(`[codeleaf] ${ExecProgress.logLine(connecting)}`);
     const start = performance.now();
-    const d = await fetchAPI('/api/sandbox/run', {
-      method: 'POST',
-      body: JSON.stringify({
-        language: language,
-        code: code,
-        stdin: stdin,
-        filename: S.activeFile || ''
-      }),
-      signal: execution.controller.signal
+    const { data: d } = await ExecProgress.stream('/api/sandbox/run', {
+      language: language,
+      code: code,
+      stdin: stdin,
+      filename: S.activeFile || ''
+    }, {
+      signal: execution.controller.signal,
+      onProgress: event => {
+        if (workspaceExecutionStopped(execution)) return;
+        if (progressBar) progressBar.update(event);
+        appendExecutionCli(`[codeleaf] ${ExecProgress.logLine(event)}`);
+      }
     });
     if (workspaceExecutionStopped(execution)) return;
     const duration = (performance.now() - start).toFixed(2);
+    if (progressBar) progressBar.finish(d.status === 'ok' ? 'done' : 'error');
     d.executionOrigin = 'remote';
     handleOutput(d, duration);
   } catch (err) {
     if (workspaceExecutionStopped(execution)) return;
+    if (progressBar) progressBar.finish('error', 'Request failed');
+    appendExecutionCli(`[codeleaf] [error] ${err.message || err}`);
     if (runBtn) {
       runBtn.classList.remove('running');
       runBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run`;
@@ -16628,11 +16895,11 @@ const ExamPortal = (() => {
     const currentEl = el('student-execution-card-current');
     const stepsEl = el('student-execution-steps');
     const progressEl = el('student-execution-progress-bar');
-    if (modeEl) modeEl.textContent = mode === 'remote' ? 'REMOTE WORKER' : 'ON DEVICE';
+    if (modeEl) modeEl.textContent = 'CODELEAF SERVER';
     if (currentEl) currentEl.textContent = String(message || 'Preparing execution…');
-    if (progressEl) {
-      const count = state.student.executionCardSteps.length;
-      progressEl.style.width = `${Math.min(96, Math.max(12, count * 18))}%`;
+    if (progressEl && Number.isFinite(Number(options.percent))) {
+      state.student.executionCardPercent = Math.max(Number(state.student.executionCardPercent) || 0, Number(options.percent));
+      progressEl.style.width = `${Math.min(100, state.student.executionCardPercent)}%`;
     }
     if (stepsEl) {
       stepsEl.innerHTML = state.student.executionCardSteps.slice(-5).map(step =>
@@ -16643,6 +16910,9 @@ const ExamPortal = (() => {
 
   function startStudentExecutionCard(language) {
     state.student.executionCardSteps = [];
+    state.student.executionCardPercent = 0;
+    const progressEl = el('student-execution-progress-bar');
+    if (progressEl) progressEl.style.width = '0%';
     state.student.executionOriginReason = '';
     const card = el('student-execution-card');
     const toggle = el('student-execution-toggle');
@@ -16854,13 +17124,13 @@ const ExamPortal = (() => {
 async function generateCodingOutputsWithFallback(language, editorialCode, inputs, templateType, driverCode, onProgress) {
   const normalized = String(language || '').toLowerCase();
   onProgress?.('The exam API is compiling and running the test cases…');
-  const remote = await apiCall(`/api/exam/room/${state.mentor.roomId}/generate_test_cases`, 'POST', {
+  const remote = await apiStream(`/api/exam/room/${state.mentor.roomId}/generate_test_cases`, {
     language: normalized,
     editorialCode,
     inputs,
     templateType,
     driverCode
-  });
+  }, { onProgress: event => onProgress?.(ExecProgress.logLine(event)) });
   if (remote.status === 'ok' && remote.outputs) {
     onProgress?.('Server-side expected-output generation completed.');
     return { ...remote, executionOrigin: 'remote' };
@@ -17138,6 +17408,47 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (e && e.name === 'AbortError') return { status: 'stopped', aborted: true, error: 'Execution stopped by the user.' };
       return { status: 'error', error: '// Connection error — retrying...' };
     }
+  }
+
+  // Execution routes stream real progress; this returns the same shape as
+  // apiCall so callers can treat both alike.
+  async function apiStream(url, body = null, options = {}) {
+    try {
+      const { data } = await ExecProgress.stream(url, body, options);
+      return data;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return { status: 'stopped', aborted: true, error: 'Execution stopped by the user.' };
+      return { status: 'error', error: String((e && e.message) || e || 'Connection error') };
+    }
+  }
+
+  // One progress bar per Run/Submit action, shown in the console header and
+  // mirrored in the execution card. `segment(lo, hi)` maps a request's
+  // 0-100% into part of the bar when one action makes two requests.
+  function startExamProgress(label) {
+    const bar = ExecProgress.create(el('student-console-status'), { compact: true });
+    const first = { percent: 0, label: label || 'Connecting to the exam server', stage: 'connect' };
+    if (bar) bar.update(first);
+    updateStudentExecutionCard(first.label, { mode: 'remote', kind: 'active', percent: 0 });
+    const apply = event => {
+      if (bar) bar.update(event);
+      const text = `${event.scope ? `${event.scope} · ` : ''}${event.label || ''}${event.detail ? ` — ${event.detail}` : ''}`;
+      updateStudentExecutionCard(text, {
+        mode: 'remote',
+        kind: event.stage === 'error' ? 'error' : (event.stage === 'done' ? 'done' : 'active'),
+        percent: event.percent
+      });
+    };
+    return {
+      onProgress: apply,
+      segment(lo, hi, scope) {
+        return event => apply({ ...event, scope: scope || event.scope, percent: lo + (hi - lo) * (Number(event.percent) || 0) / 100 });
+      },
+      finish(state, finalLabel) {
+        if (bar) bar.finish(state, finalLabel);
+        updateStudentExecutionCard(finalLabel || '', { mode: 'remote', kind: state === 'done' ? 'done' : 'error', percent: state === 'done' ? 100 : undefined });
+      }
+    };
   }
 
   function renderParticipants(participants, bodyId, countId) {
@@ -20804,14 +21115,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           return;
         }
 
-        updateStudentExecutionCard('Running program on the exam server…', { mode: 'remote', kind: 'active' });
-        const res = await apiCall(`/api/exam/room/${state.student.roomId}/run`, 'POST', {
+        const runProgress = startExamProgress(`Sending ${String(q.language || 'program').toUpperCase()} to the exam server`);
+        const samplesEnd = hasCustomInput ? (stdins.length ? 50 : 0) : 100;
+        const res = stdins.length ? await apiStream(`/api/exam/room/${state.student.roomId}/run`, {
           studentId: state.student.studentId,
           questionId: q.id,
           language: q.language,
           code: query,
           stdins: stdins
-        }, { signal: execution.controller.signal });
+        }, { signal: execution.controller.signal, onProgress: runProgress.segment(0, samplesEnd, hasCustomInput ? 'Sample cases' : '') })
+          : { status: 'ok', results: [] };
 
         if (studentExecutionStopped(execution)) return;
 
@@ -20826,12 +21139,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             state.student.runResults[`${q.id}-case-${i}`] = res.results[i];
           });
           if (hasCustomInput) {
-            const customResult = await apiCall(`/api/exam/room/${state.student.roomId}/question/${q.id}/custom-verify`, 'POST', {
+            const customResult = await apiStream(`/api/exam/room/${state.student.roomId}/question/${q.id}/custom-verify`, {
               studentId: state.student.studentId,
               language: q.language,
               code: query,
               stdin: customInputVal
-            }, { signal: execution.controller.signal });
+            }, { signal: execution.controller.signal, onProgress: runProgress.segment(samplesEnd, 100, 'Custom input') });
             if (studentExecutionStopped(execution)) return;
             if (customResult.status === 'ok' && customResult.results && customResult.results[0]) {
               state.student.runResults[`${q.id}-custom`] = {
@@ -20842,12 +21155,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             }
           }
 
+          runProgress.finish('done', 'Execution finished');
           studentNS.initConsoleTabs();
 
           const tabId = state.student.activeConsoleTab || 'case-0';
           studentNS.selectConsoleTab(tabId);
           finishStudentExecutionCard();
         } else {
+          runProgress.finish(res.aborted ? 'stopped' : 'error', res.aborted ? 'Execution stopped' : 'Execution failed');
           updateStudentExecutionCard(`Server-side execution failed: ${res.error || 'unknown error'}`, { mode: 'remote', kind: 'error' });
           finishStudentExecutionCard();
           showExamAlert('Failed to run: ' + (res.error || 'Unknown error'), { title: 'Run Failed', danger: true });
@@ -21057,7 +21372,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         el('student-mcq-status').style.color = 'var(--text3)';
       }
 
-      const res = await apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', body);
+      const gradeProgress = q.type === 'coding' ? startExamProgress('Submitting for grading') : null;
+      const res = gradeProgress
+        ? await apiStream(`/api/exam/room/${state.student.roomId}/submit`, body, { onProgress: gradeProgress.onProgress })
+        : await apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', body);
+      if (gradeProgress) {
+        gradeProgress.finish(res.status === 'ok' ? 'done' : 'error', res.status === 'ok' ? 'Graded on the server' : 'Grading failed');
+        finishStudentExecutionCard();
+      }
 
       if (submitBtn) {
         submitBtn.disabled = false;

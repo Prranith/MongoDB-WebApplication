@@ -9016,3 +9016,85 @@ li.CodeMirror-hint-active {
 .profile-actions .auth-primary:active,.profile-actions .auth-secondary:active { background:#61e895; border-color:#8bffb2; color:#062612; }
 .profile-cover-button:disabled,.profile-photo-button:disabled,.profile-photo-remove:disabled,.profile-photo-edit:disabled,.profile-camera-button:disabled,.profile-add-link:disabled { opacity:.55; cursor:not-allowed; }
 @media (max-width:850px) { .profile-card { width:100%; margin:0; border:0; border-radius:0; }.profile-identity { margin:12px 22px 0; }.profile-content { padding-left:22px; padding-right:22px; } }
+
+/* ── Live execution progress (workspace + exam consoles) ─────────────── */
+.exec-progress {
+  --exec-accent: #4fa3ff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 640px;
+  flex: 1 1 auto;
+  font: 11px/1 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  color: var(--text2);
+}
+.exec-progress.is-fallback { --exec-accent: #d7a64a; }
+.exec-progress.is-done { --exec-accent: #5fbf7f; }
+.exec-progress.is-error { --exec-accent: #f48771; }
+.exec-progress.is-stopped { --exec-accent: #858585; }
+.exec-progress-stage {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border: 1px solid color-mix(in srgb, var(--exec-accent) 45%, transparent);
+  border-radius: 3px;
+  color: var(--exec-accent);
+  font-size: 9px;
+  letter-spacing: .08em;
+}
+.exec-progress-label {
+  flex: 0 1 auto;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.exec-progress-track {
+  position: relative;
+  flex: 1 1 140px;
+  min-width: 70px;
+  max-width: 260px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #2a2d2e;
+}
+.exec-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: 2px;
+  background: var(--exec-accent);
+  transition: background-color .2s ease;
+}
+.exec-progress.is-running .exec-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent);
+  transform: translateX(-100%);
+  animation: exec-progress-sheen 1.3s ease-in-out infinite;
+}
+@keyframes exec-progress-sheen { to { transform: translateX(100%); } }
+.exec-progress-pct {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.exec-progress-time {
+  flex: 0 0 auto;
+  min-width: 34px;
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}
+.exec-progress.is-compact { gap: 6px; max-width: 520px; }
+.exec-progress.is-compact .exec-progress-track { flex-basis: 110px; max-width: 180px; }
+#console-status:has(.exec-progress),
+#student-console-status:has(.exec-progress) { flex: 1 1 auto; min-width: 0; display: flex; }
+@media (prefers-reduced-motion: reduce) {
+  .exec-progress.is-running .exec-progress-fill::after { animation: none; }
+}
+.exam-console-hdr > div:has(> #student-console-status .exec-progress) { flex: 1 1 auto; min-width: 0; justify-content: flex-end; margin-left: 16px; }

@@ -138,6 +138,10 @@ def cache_key(name: str, source: Path) -> str:
     return f"{name}-wasmtime{wasmtime_version()}-{platform.system().lower()}-{platform.machine().lower()}-{_file_digest(source)}"
 
 
+def is_loaded(name: str) -> bool:
+    return name in _state.modules
+
+
 _module_jobs: dict[str, threading.Thread] = {}
 _module_errors: dict[str, str] = {}
 

@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from .common import SandboxOutcome, batch_deadline, budget_exhausted_result, decode, env_float, join_err, limit_notes, make_result, output_limit, run_timeout
+from .common import SandboxOutcome, batch_deadline, budget_exhausted_result, case_text, decode, env_float, report, join_err, limit_notes, make_result, output_limit, run_timeout
 from .wasi import RUNTIME_DIR, SandboxUnavailable, compile_module, extract_once, load_module, new_workdir, run_wasi
 
 CLANG_DIR = RUNTIME_DIR / "clang"
@@ -102,6 +102,7 @@ def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path) ->
         "-x", "c" if is_c else "c++", f"/work/{source_name}",
     ]
     mounts = [(sysroot, "/", False), (work, "/work", True)]
+    report(18, f"Compiling {source_name}", f"clang -O2 -std={'gnu17' if is_c else 'gnu++17'} --target=wasm32-wasi", "compile")
     build_deadline = time.monotonic() + env_float("CODE_COMPILE_TIMEOUT_SECONDS", 25.0)
     budget = max(1.0, build_deadline - time.monotonic())
     with _build_slots:
@@ -114,6 +115,7 @@ def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path) ->
                 return None, diagnostics, f"the built-in compiler stopped unexpectedly ({compiled.trap})"
             return None, diagnostics or "Compilation failed.", _fallback_reason(diagnostics)
 
+        report(42, "Linking with wasm-ld", "libc" + ("" if is_c else ", libc++"), "link")
         link = [
             "wasm-ld", "-z", f"stack-size={STACK_SIZE}", "-L/lib/wasm32-wasi",
             "/lib/wasm32-wasi/crt1.o", "/work/main.o", "-lc",
@@ -134,6 +136,10 @@ def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path) ->
 
 def run(language: str, code: str, stdins: list[str]) -> SandboxOutcome:
     language = "c" if language == "c" else "cpp"
+    from .wasi import is_loaded
+
+    warm = is_loaded("clang") and is_loaded("lld")
+    report(8, "Preparing Clang 22 toolchain", "ready" if warm else "first run on this server instance: compiling clang and wasm-ld", "prepare")
     clang, lld, sysroot = _tools(wait=env_float("CODELEAF_CLANG_WARMUP_WAIT_SECONDS", 8.0))
     work = new_workdir(f"{language}-")
     try:
@@ -143,6 +149,7 @@ def run(language: str, code: str, stdins: list[str]) -> SandboxOutcome:
         if wasm is None:
             # A genuine compile error: every test case reports the same diagnostics.
             return SandboxOutcome(results=[make_result("", diagnostics, 1) for _ in stdins])
+        report(52, "Loading compiled program", f"{len(wasm) // 1024} KB WebAssembly", "load")
         try:
             program = compile_module(wasm)
         except Exception as exc:
@@ -152,10 +159,12 @@ def run(language: str, code: str, stdins: list[str]) -> SandboxOutcome:
         limit = output_limit()
         results = []
         deadline = batch_deadline()
-        for stdin in stdins:
+        total = len(stdins)
+        for index, stdin in enumerate(stdins):
             if time.monotonic() >= deadline:
                 results.append(budget_exhausted_result())
                 continue
+            report(55 + 40 * index / total, f"Running {case_text(index, total)}", "./main", "run")
             raw = run_wasi(
                 program,
                 ["main"],

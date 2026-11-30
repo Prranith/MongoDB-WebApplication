@@ -271,3 +271,32 @@ def test_retired_grading_inputs_endpoint_does_not_leak_hidden_inputs():
     response = handler.test_client().post("/api/exam/room/ROOM-1/question/q1/grading-inputs", json={"studentId": "s1"})
     assert response.status_code == 410
     assert "cases" not in response.get_json()
+
+
+@needs_wasmtime
+def test_run_route_streams_real_progress_then_the_normal_result():
+    import json
+    from api.index import handler
+
+    response = handler.test_client().post(
+        "/api/sandbox/run",
+        json={"language": "python", "code": "print(int(input()) * 3)", "stdin": "7\n"},
+        headers={"Accept": "application/x-ndjson"},
+    )
+    assert response.mimetype == "application/x-ndjson"
+    messages = [json.loads(line) for line in response.get_data(as_text=True).splitlines() if line.strip()]
+    progress_events = [m for m in messages if m["type"] == "progress"]
+    percents = [m["percent"] for m in progress_events]
+    assert percents == sorted(percents) and percents[-1] == 100
+    assert {"prepare", "run", "done"} <= {m["stage"] for m in progress_events}
+    assert messages[-1]["type"] == "result"
+    assert messages[-1]["data"]["stdout"] == "21\n"
+
+
+def test_run_route_without_stream_header_returns_plain_json():
+    from api.index import handler
+
+    with patch.object(CompilerService, "run_piston_code", return_value={"stdout": "x", "stderr": "", "code": 0, "output": "x"}):
+        response = handler.test_client().post("/api/sandbox/run", json={"language": "python", "code": "print(1)"})
+    assert response.mimetype == "application/json"
+    assert response.get_json()["stdout"] == "x"

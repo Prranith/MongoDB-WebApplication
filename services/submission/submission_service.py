@@ -420,9 +420,13 @@ class SubmissionService:
             passed_count = 0
             total_count = len(test_cases)
             execution_origin = "server"
-            case_results = CompilerService.execute_batch(
-                language, code, [tc.get("input", "") for tc in test_cases]
-            ) if test_cases else []
+            from services.compiler import progress
+
+            with progress.span(0, 96, "Grading"):
+                case_results = CompilerService.execute_batch(
+                    language, code, [tc.get("input", "") for tc in test_cases]
+                ) if test_cases else []
+            progress.report(97, "Comparing output with the expected answers", f"{len(test_cases)} hidden test case{'s' if len(test_cases) != 1 else ''}", "grade")
             for case_index, tc in enumerate(test_cases):
                 tc_expected = tc.get("expectedOutput", "")
                 run_res = case_results[case_index]
@@ -744,12 +748,16 @@ class SubmissionService:
 
         template_type = question.get("templateType", "scratch")
         driver = (question.get("templates", {}).get(language, {}) or {}).get("driverCode", "")
-        student_result = SubmissionService.run_piston_code(room_id, question_id, language, code, stdin)[0]
+        from services.compiler import progress
+
+        with progress.span(0, 50, "Your program"):
+            student_result = SubmissionService.run_piston_code(room_id, question_id, language, code, stdin)[0]
 
         reference_code = (question.get("templates", {}).get(language, {}) or {}).get("editorialCode", "")
         if template_type == "solve_function" and driver:
             reference_code = CompilerService.merge_driver_code(language, reference_code, driver)
-        reference_raw = CompilerService.run_piston_code(language, reference_code, stdin)
+        with progress.span(50, 100, "Reference solution"):
+            reference_raw = CompilerService.run_piston_code(language, reference_code, stdin)
         try:
             reference_code = int(reference_raw.get("code", 0) or 0)
         except (TypeError, ValueError):

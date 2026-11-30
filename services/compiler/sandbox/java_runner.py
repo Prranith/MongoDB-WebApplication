@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from . import java_source
-from .common import SandboxOutcome, env_float, join_err, make_result, output_limit, run_timeout
+from .common import SandboxOutcome, case_text, env_float, join_err, make_result, output_limit, report, run_timeout
 from .wasi import RUNTIME_DIR, SandboxUnavailable
 
 TEAVM_DIR = RUNTIME_DIR / "teavm"
@@ -153,9 +153,13 @@ def run(code: str, stdins: list[str], entry_class: str) -> SandboxOutcome:
                 "exitMarker": java_source.EXIT_MARKER,
                 "unsupportedMarker": java_source.UNSUPPORTED_MARKER,
             }
+            report(8, "Starting the Java compiler", "javac + TeaVM (WebAssembly)", "prepare")
             child = _Child(request)
             try:
                 message = child.next(startup_budget)
+                while isinstance(message, dict) and message.get("type") == "stage":
+                    report(25, f"Compiling {prepared.main_file}", "javac, then TeaVM code generation", "compile")
+                    message = child.next(startup_budget)
                 if message == "timeout":
                     raise SandboxUnavailable("Java compiler did not start in time")
                 if message is None:
@@ -174,8 +178,10 @@ def run(code: str, stdins: list[str], entry_class: str) -> SandboxOutcome:
                 if kind != "compiled":
                     raise SandboxUnavailable("Java runtime returned an unexpected response")
 
+                report(50, "Compiled to WebAssembly", f"{len(stdins)} test case{'s' if len(stdins) != 1 else ''} to run", "load")
                 batch = list(pending)
                 for position, index in enumerate(batch):
+                    report(52 + 43 * index / len(stdins), f"Running {case_text(index, len(stdins))}", f"java {java_source.LAUNCHER}", "run")
                     message = child.next(timeout + 1.0)
                     if message == "timeout" or message is None:
                         child.kill()

@@ -9,7 +9,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from .common import SandboxOutcome, batch_deadline, budget_exhausted_result, decode, env_float, join_err, limit_notes, make_result, output_limit, run_timeout
+from .common import SandboxOutcome, batch_deadline, budget_exhausted_result, case_text, decode, env_float, report, join_err, limit_notes, make_result, output_limit, run_timeout
 from .wasi import RUNTIME_DIR, extract_once, load_module, new_workdir, run_wasi
 
 PYTHON_ARCHIVE = RUNTIME_DIR / "python" / "python-3.14.9-wasi_sdk-24.zip"
@@ -67,7 +67,11 @@ def _needs_fallback(stderr: str) -> str | None:
 
 
 def run(code: str, stdins: list[str]) -> SandboxOutcome:
+    from .wasi import is_loaded
+
+    report(8, "Preparing Python 3.14 runtime", "ready" if is_loaded("python") else "first run on this server instance: compiling the interpreter", "prepare")
     module, lib = _prepare(wait=env_float("CODELEAF_PYTHON_WARMUP_WAIT_SECONDS", 20.0))
+    report(22, "Python runtime ready", "CPython 3.14 (WebAssembly) in an isolated sandbox", "prepare")
     timeout = run_timeout()
     limit = output_limit()
     work = new_workdir("py-")
@@ -75,10 +79,12 @@ def run(code: str, stdins: list[str]) -> SandboxOutcome:
         (work / "main.py").write_text(str(code or ""), encoding="utf-8")
         results = []
         deadline = batch_deadline()
-        for stdin in stdins:
+        total = len(stdins)
+        for index, stdin in enumerate(stdins):
             if time.monotonic() >= deadline:
                 results.append(budget_exhausted_result())
                 continue
+            report(25 + 70 * index / total, f"Running {case_text(index, total)}", "python main.py", "run")
             raw = run_wasi(
                 module,
                 ["python", "-X", "utf8", "-B", "/work/main.py"],

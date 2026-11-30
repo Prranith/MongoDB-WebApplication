@@ -36,6 +36,16 @@ def budget_exhausted_result() -> dict:
     return make_result("", "Not run: this request's execution time budget was used up by earlier test cases.", 124)
 
 
+def case_text(index: int, total: int) -> str:
+    return "the program" if total == 1 else f"test case {index + 1}/{total}"
+
+
+def report(percent: float, label: str, detail: str = "", stage: str = "") -> None:
+    from services.compiler import progress
+
+    progress.report(percent, label, detail, stage)
+
+
 def output_limit() -> int:
     try:
         return max(4096, int(os.getenv("CODE_EXECUTION_OUTPUT_LIMIT_BYTES", str(1 << 20))))

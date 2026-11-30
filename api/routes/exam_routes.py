@@ -24,6 +24,7 @@ from services.shared.idempotency import get_idempotency_key_from_request, get_pe
 from services.shared.pagination import encode_cursor, decode_cursor
 from services.shared.cache import get_cache_manager
 from utils.logger import get_logger, bind_component
+from api.routes.progress_stream import progress_stream
 
 exam_bp = Blueprint("exam_bp", __name__)
 log = bind_component(get_logger(__name__), "exam_api")
@@ -533,6 +534,7 @@ def api_exam_freeze_answer(room_id: str):
 
 
 @exam_bp.route("/api/exam/room/<room_id>/submit", methods=["POST"])
+@progress_stream
 def api_exam_submit_answer(room_id: str):
     """Student submits an answer."""
     log.info("submission_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
@@ -858,6 +860,7 @@ def api_exam_get_paper(room_id: str):
 
 
 @exam_bp.route("/api/exam/room/<room_id>/run", methods=["POST"])
+@progress_stream
 def api_exam_run_code(room_id: str):
     """Run code directly in the API process."""
     log.info("run_code_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
@@ -921,6 +924,7 @@ def api_exam_grading_inputs(room_id: str, question_id: str):
 
 
 @exam_bp.route("/api/exam/room/<room_id>/question/<question_id>/custom-verify", methods=["POST"])
+@progress_stream
 def api_exam_custom_verify(room_id: str, question_id: str):
     """Compare student and reference output for non-empty custom input."""
     try:
@@ -958,6 +962,7 @@ def api_exam_custom_verify(room_id: str, question_id: str):
 
 
 @exam_bp.route("/api/exam/room/<room_id>/generate_test_cases", methods=["POST"])
+@progress_stream
 def api_exam_generate_test_cases(room_id: str):
     log.info("generate_test_cases_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
     try:

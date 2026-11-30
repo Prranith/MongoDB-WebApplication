@@ -17,6 +17,7 @@ from services.shared.cache import get_cache_manager, cache_key_for_query, sha_si
 from services.shared.pagination import sanitize_offset_pagination, MAX_OFFSET_PAGE_SIZE
 from services.shared.idempotency import get_idempotency_key_from_request, serialize_idempotency_body, IdempotencyHandler, MemoryIdempotencyStore
 from services.execution.job_queue import execute as execute_job
+from api.routes.progress_stream import progress_stream
 
 log = bind_component(get_logger(__name__), "database_api")
 
@@ -200,6 +201,7 @@ def api_snippets():
 
 
 @database_bp.route("/api/sandbox/run", methods=["POST"])
+@progress_stream
 def api_sandbox_run():
     """Execute playground code: built-in Vercel runtime, then Piston, then Paiza."""
     from services.compiler.compiler_service import CompilerService

@@ -1054,25 +1054,36 @@ async function runPlaygroundCode(language, code, stdin) {
 
   // All languages run on the CodeLeaf server: the built-in Vercel runtime
   // first, then Piston/Paiza when a program needs something it lacks.
+  let progressBar = null;
   try {
-    setExecutionOrigin('remote', language, true);
+    stopExecutionProgress();
+    progressBar = ExecProgress.create(statEl);
+    const connecting = { percent: 0, label: 'Connecting to the CodeLeaf execution service', stage: 'connect' };
+    if (progressBar) progressBar.update(connecting);
+    appendExecutionCli(`[codeleaf] ${ExecProgress.logLine(connecting)}`);
     const start = performance.now();
-    const d = await fetchAPI('/api/sandbox/run', {
-      method: 'POST',
-      body: JSON.stringify({
-        language: language,
-        code: code,
-        stdin: stdin,
-        filename: S.activeFile || ''
-      }),
-      signal: execution.controller.signal
+    const { data: d } = await ExecProgress.stream('/api/sandbox/run', {
+      language: language,
+      code: code,
+      stdin: stdin,
+      filename: S.activeFile || ''
+    }, {
+      signal: execution.controller.signal,
+      onProgress: event => {
+        if (workspaceExecutionStopped(execution)) return;
+        if (progressBar) progressBar.update(event);
+        appendExecutionCli(`[codeleaf] ${ExecProgress.logLine(event)}`);
+      }
     });
     if (workspaceExecutionStopped(execution)) return;
     const duration = (performance.now() - start).toFixed(2);
+    if (progressBar) progressBar.finish(d.status === 'ok' ? 'done' : 'error');
     d.executionOrigin = 'remote';
     handleOutput(d, duration);
   } catch (err) {
     if (workspaceExecutionStopped(execution)) return;
+    if (progressBar) progressBar.finish('error', 'Request failed');
+    appendExecutionCli(`[codeleaf] [error] ${err.message || err}`);
     if (runBtn) {
       runBtn.classList.remove('running');
       runBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run`;

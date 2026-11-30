@@ -177,15 +177,28 @@ class CompilerService:
             return []
         source = str(code or "")
 
+        from services.compiler import progress
+
+        label = _LANGUAGE_LABELS.get(language, language.upper() or "Program")
+        total = len(stdins)
+        batch_started = time.monotonic()
+        progress.report(4, f"Validating {label} program", f"{total} input{'s' if total != 1 else ''}", "validate")
+
         if language in {"javascript", "js"}:
             from services.compiler.javascript_service import JavaScriptService
 
-            return [JavaScriptService.run_code(source, stdin) for stdin in stdins]
+            results = []
+            for index, stdin in enumerate(stdins):
+                progress.report(10 + 85 * index / total, f"Running {_case_text(index, total)} in the JavaScript sandbox", "QuickJS", "run")
+                results.append(JavaScriptService.run_code(source, stdin))
+            progress.report(100, "Execution finished", f"QuickJS · {_elapsed(batch_started)}", "done")
+            return results
         if language not in {"python", "c", "cpp", "java"}:
             return [cls._result(stderr=f"Unsupported language: {language}", code=1) for _ in stdins]
 
         validation_error = cls._validate_java_filename(source, filename, strict_java_filename) if language == "java" else None
         if validation_error:
+            progress.report(100, "Program rejected before execution", validation_error.get("stderr", ""), "error")
             return [dict(validation_error) for _ in stdins]
 
         from services.compiler import sandbox
@@ -203,6 +216,7 @@ class CompilerService:
                 if outcome.fallback_reason:
                     fallback_reason = outcome.fallback_reason
                 else:
+                    progress.report(100, "Execution finished", f"CodeLeaf built-in runtime · {_elapsed(batch_started)}", "done")
                     log.info(
                         "code_execution_completed",
                         engine=sandbox.ENGINE,
@@ -221,10 +235,13 @@ class CompilerService:
             fallback_reason = "built-in runtime disabled"
 
         log.info("code_execution_fallback", language=language, reason=fallback_reason, cases=len(stdins))
+        current = progress.current()
+        fallback_floor = max(40.0, current.percent if current else 0.0)
+        progress.report(fallback_floor, "Switching to the external execution service", fallback_reason, "fallback")
         if os.getenv("CODELEAF_REMOTE_FALLBACK", "1").strip().lower() in {"0", "false", "off", "no"}:
             remote = [None] * len(stdins)
         else:
-            remote = cls._run_remote_batch(language, source, stdins, filename, strict_java_filename, request_deadline)
+            remote = cls._run_remote_batch(language, source, stdins, filename, strict_java_filename, request_deadline, fallback_floor)
 
         results = []
         for index, item in enumerate(remote):
@@ -241,10 +258,23 @@ class CompilerService:
                     code=1,
                     engine="unavailable",
                 ))
+        engines = sorted({r.get("engine") for r in results if r.get("engine")})
+        names = {"piston": "Piston", "paiza": "Paiza", sandbox.ENGINE: "CodeLeaf built-in runtime", "unavailable": "no engine available"}
+        progress.report(
+            100,
+            "Execution finished" if "unavailable" not in engines else "Execution could not be completed",
+            f"{', '.join(names.get(e, e) for e in engines)} · {_elapsed(batch_started)}",
+            "done" if "unavailable" not in engines else "error",
+        )
         return results
 
     @classmethod
-    def _run_remote_batch(cls, language, code, stdins, filename, strict_java_filename, deadline=None) -> list:
+    def _run_remote_batch(cls, language, code, stdins, filename, strict_java_filename, deadline=None, floor=40.0) -> list:
+        from services.compiler import progress
+
+        total = len(stdins)
+        span = 95.0 - floor
+
         def one(stdin):
             result = cls.run_piston_api(language, code, stdin, filename, strict_java_filename, deadline=deadline)
             if result is not None:
@@ -255,12 +285,27 @@ class CompilerService:
                 result.setdefault("engine", "paiza")
             return result
 
-        if len(stdins) == 1:
-            return [one(stdins[0])]
-        from concurrent.futures import ThreadPoolExecutor
+        progress.report(floor + 2, f"Sending {_case_text(0, total, plural=True)} to Piston / Paiza", "waiting for the external service", "remote")
+        from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        with ThreadPoolExecutor(max_workers=min(len(stdins), 4)) as pool:
-            return list(pool.map(one, stdins))
+        results = [None] * total
+        done = 0
+        # Progress is reported from this thread as each case completes, so it
+        # reaches the request's stream even though cases run in parallel.
+        with ThreadPoolExecutor(max_workers=min(total, 4)) as pool:
+            futures = {pool.submit(one, stdin): index for index, stdin in enumerate(stdins)}
+            for future in as_completed(futures):
+                index = futures[future]
+                results[index] = future.result()
+                done += 1
+                engine = (results[index] or {}).get("engine", "")
+                progress.report(
+                    floor + span * done / total,
+                    f"External service finished {done}/{total} case{'s' if total != 1 else ''}",
+                    {"piston": "Piston", "paiza": "Paiza"}.get(engine, "service unavailable"),
+                    "remote",
+                )
+        return results
 
     @classmethod
     def _validate_java_filename(cls, code: str, filename: str, strict_java_filename: bool):
@@ -520,3 +565,15 @@ class CompilerService:
 
 
 _PROVIDER_COOLDOWN: dict = {}
+_LANGUAGE_LABELS = {"python": "Python", "c": "C", "cpp": "C++", "java": "Java", "javascript": "JavaScript", "js": "JavaScript"}
+
+
+def _case_text(index: int, total: int, plural: bool = False) -> str:
+    if plural:
+        return f"{total} test case{'s' if total != 1 else ''}"
+    return "the program" if total == 1 else f"test case {index + 1}/{total}"
+
+
+def _elapsed(started: float) -> str:
+    seconds = time.monotonic() - started
+    return f"{seconds * 1000:.0f} ms" if seconds < 1 else f"{seconds:.1f} s"
