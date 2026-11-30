@@ -339,8 +339,10 @@ def admin_exams():
     query = {"status": status} if status else {}
     docs = rooms.find(query).sort("createdAt", -1).limit(limit + 1)
     items = []
+    from services.shared.redis_client import count_members
+
     for doc in docs:
-        participants = {k: v for k, v in doc.items() if str(k).startswith("participant:")}
+        participant_count = count_members(str(doc.get("_id", "")))
         questions = []
         try:
             questions = json.loads(doc.get("questions", "[]")) if isinstance(doc.get("questions"), str) else (doc.get("questions") or [])
@@ -349,7 +351,7 @@ def admin_exams():
         items.append({"id": str(doc.get("_id", "")), "title": doc.get("title", "Untitled"), "status": doc.get("status", "unknown"),
                       "mentorId": doc.get("mentorId", ""), "createdAt": doc.get("createdAt"), "startedAt": doc.get("startedAt"),
                       "endedAt": doc.get("endedAt"), "duration": doc.get("duration"), "questionCount": len(questions),
-                      "participantCount": len(participants), "fullscreenMode": doc.get("fullscreenMode") in ("1", 1, True),
+                      "participantCount": participant_count, "fullscreenMode": doc.get("fullscreenMode") in ("1", 1, True),
                       "blockCopyPaste": doc.get("blockCopyPaste") in ("1", 1, True)})
     return jsonify(_page(_json(items), limit))
 
@@ -361,9 +363,12 @@ def admin_exam_detail(room_id):
     doc = rooms.find_one({"_id": room_id.strip().upper()}) if rooms is not None else None
     if not doc:
         return jsonify({"error": "Exam room not found"}), 404
+    from services.shared.redis_client import list_member_rows
+
     participants = []
-    for key, value in doc.items():
-        if not str(key).startswith("participant:"):
+    for member in list_member_rows(str(doc.get("_id", "")), include_submissions=True):
+        value = member.get("participant")
+        if value is None:
             continue
         try:
             parsed = json.loads(value) if isinstance(value, str) else value
@@ -371,8 +376,8 @@ def admin_exam_detail(room_id):
             parsed = {}
         if not isinstance(parsed, dict):
             parsed = {}
-        student_id = str(key)[12:]
-        submissions_raw = doc.get(f"submissions:{student_id}", "{}")
+        student_id = member["sid"]
+        submissions_raw = member.get("submissions") or "{}"
         try:
             submissions = json.loads(submissions_raw) if isinstance(submissions_raw, str) else (submissions_raw or {})
         except (TypeError, ValueError):
@@ -601,7 +606,20 @@ def admin_analytics():
     participant_count = 0
     flagged_participants = 0
     if rooms is not None:
-        for room in rooms.find({}, {"participant:": 0}):
+        from services.shared.redis_client import MEMBERS_COLLECTION
+
+        members = rooms.database[MEMBERS_COLLECTION]
+        for member in members.find({"participant": {"$exists": True}}, {"participant": 1, "subAnswered": 1}):
+            participant_count += 1
+            try:
+                participant = json.loads(member["participant"]) if isinstance(member["participant"], str) else (member["participant"] or {})
+            except (TypeError, ValueError):
+                participant = {}
+            flagged_participants += int(participant.get("fullscreenExits", 0) or 0)
+            flagged_participants += int(participant.get("copyPasteAttempts", 0) or 0)
+            submission_count += int(member.get("subAnswered") or 0)
+        # Rooms not yet moved to the per-student layout.
+        for room in rooms.find({"membersV2": {"$exists": False}}):
             for key, value in room.items():
                 if str(key).startswith("participant:"):
                     participant_count += 1

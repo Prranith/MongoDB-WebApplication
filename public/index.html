@@ -13,8 +13,6 @@
 <meta name="bingbot" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"/>
 <meta name="author" content="Prranith Swargam"/>
 <meta name="theme-color" content="#00ed64"/>
-<!-- Google AdSense site ownership verification -->
-<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4522839473874735" crossorigin="anonymous"></script>
 <link rel="canonical" href="https://codeleaf-org.vercel.app/"/>
 <link rel="icon" type="image/png" href="image.png"/>
 <link rel="apple-touch-icon" href="image.png"/>
@@ -1196,6 +1194,12 @@
           <div class="exam-lb-refresh-dot pulsing" id="lb-pulse-dot"></div>
           <span style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace" id="lb-refresh-label">auto-refresh 5s</span>
           <span style="margin-left:auto;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text3)" id="lb-max-score-label"></span>
+        </div>
+        <div class="exam-lb-pager">
+          <input type="search" id="mentor-lb-search" class="exam-lb-search" placeholder="Search name or roll no" aria-label="Search the leaderboard" oninput="ExamPortal.mentor.searchLeaderboard(this.value)">
+          <span class="exam-lb-range" id="mentor-lb-range" aria-live="polite"></span>
+          <button type="button" class="exam-btn exam-btn-secondary exam-lb-page-btn" id="mentor-lb-prev" onclick="ExamPortal.mentor.pageLeaderboard(-1)" aria-label="Previous page">&lsaquo; Prev</button>
+          <button type="button" class="exam-btn exam-btn-secondary exam-lb-page-btn" id="mentor-lb-next" onclick="ExamPortal.mentor.pageLeaderboard(1)" aria-label="Next page">Next &rsaquo;</button>
         </div>
         <div class="exam-lb-wrap">
           <table class="exam-lb-table">

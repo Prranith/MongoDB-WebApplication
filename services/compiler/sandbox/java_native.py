@@ -89,13 +89,26 @@ def _executable_copy(home: Path) -> Path:
     return target
 
 
+def server_source_digest() -> str:
+    import hashlib
+
+    return hashlib.sha256(SERVER_SOURCE.read_bytes()).hexdigest()[:16]
+
+
 def _server_classes(home: Path) -> tuple[Path, Path | None]:
-    """Return (classpath dir, CDS archive or None), compiling the server if needed."""
+    """Return (classpath dir, CDS archive or None), compiling the server if needed.
+
+    Compiled classes are only used when they were built from the current
+    source (the server enforces the bytecode verifier, so a stale build is a
+    security problem, not just a stale feature).
+    """
+    digest = server_source_digest()
     shipped = RUNTIME_DIR / "jdk-server"
-    if (shipped / "CodeLeafJavaServer.class").is_file():
+    marker = shipped / "source.sha"
+    if (shipped / "CodeLeafJavaServer.class").is_file() and marker.is_file() and marker.read_text(encoding="utf-8").strip() == digest:
         archive = shipped / "server.jsa"
         return shipped, archive if archive.is_file() else None
-    target = CACHE_ROOT / "jdk-server"
+    target = CACHE_ROOT / f"jdk-server-{digest}"
     if not (target / "CodeLeafJavaServer.class").is_file():
         target.mkdir(parents=True, exist_ok=True)
         javac = home / "bin" / ("javac.exe" if os.name == "nt" else "javac")

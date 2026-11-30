@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 
 from core.web_executor import execute as web_execute
 from services.shared.redis_client import (
-    redis_cmd, redis_one, get_room_kicked_dict, get_room_participants
+    redis_cmd, redis_one, get_kick_reason
 )
 from services.compiler.compiler_service import CompilerService
 
@@ -189,10 +189,9 @@ class SubmissionService:
             raise ValueError("Exam is not live")
 
         # Validate student is not kicked
-        kicked_raw = get_room_kicked_dict(room_id)
-        if student_id in kicked_raw:
-            reason = kicked_raw.get(student_id, "Removed by Mentor")
-            raise PermissionError(f"kicked:{reason}")
+        reason = get_kick_reason(room_id, student_id)
+        if reason is not None:
+            raise PermissionError(f"kicked:{reason or 'Removed by Mentor'}")
 
         score = 0
         now = int(time.time())
@@ -595,8 +594,6 @@ class SubmissionService:
     @staticmethod
     def finish_exam(room_id: str, student_id: str) -> bool:
         p_val = redis_one(["HGET", f"room:{room_id}", f"participant:{student_id}"])
-        if not p_val:
-            p_val = (get_room_participants(room_id) or {}).get(student_id)
         if not p_val:
             raise KeyError("Student not found")
         try:

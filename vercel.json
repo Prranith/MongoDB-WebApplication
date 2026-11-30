@@ -3,7 +3,7 @@
   "buildCommand": "python3 scripts/precompile_runtimes.py || python scripts/precompile_runtimes.py || echo '[precompile] no build-time Python; runtimes prepared at first use'",
   "functions": {
     "api/index.py": {
-      "includeFiles": "{databases/**,runtimes/**,services/compiler/sandbox/**,public/assets/**,public/site-pages/**,public/image.png,public/image1.png,public/robots.txt,public/sitemap.xml,public/ads.txt,public/admin.html,public/admin.css,public/admin.js}",
+      "includeFiles": "{databases/**,runtimes/**,services/compiler/sandbox/**,public/assets/**,public/site-pages/**,public/image.png,public/image1.png,public/robots.txt,public/sitemap.xml,public/admin.html,public/admin.css,public/admin.js}",
       "excludeFiles": "{tests/**,scratch/**,ui/**,docs/**,**/__pycache__/**,**/*.pyc,requirements-desktop.txt,runtimes/teavm/**,Codeleaf*.png,Dark*.png,Minimal*.png,mountains.jpg,*.pdf,*.ipynb}",
       "maxDuration": 60
     }

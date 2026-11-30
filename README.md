@@ -136,6 +136,34 @@ docker run --restart unless-stopped \
 
 ---
 
+### Exam rooms at scale
+
+An exam room holds up to `EXAM_MAX_STUDENTS` students (default 5000). Room
+settings live in one `rooms` document; each student is a separate document in
+`room_members` (participant record, score, submissions, kick reason), indexed
+by room and score, so no room document grows with the class size and every
+per-student request is a single indexed read. Seats are taken atomically, so
+concurrent joins never exceed the capacity; a returning student keeps their
+seat. Rooms created before this layout are migrated automatically on first
+access.
+
+- The leaderboard is built with one projected query (submitted code is never
+  loaded) and cached for 2 s per instance. Ranking: higher score first, ties
+  broken by whoever reached the score first, competition ranks (1, 2, 2, 4).
+- `GET /api/exam/room/<id>/leaderboard` is paged: `limit` (max 1000),
+  `offset`, `sort=score|roll` (natural roll order, e.g. 21A2 before 21A10)
+  and `q` (name or roll number). Responses include `total`.
+- The mentor table renders one page with search and paging; Excel export
+  walks every page. Participant panels list the latest 200 arrivals and show
+  the real total.
+- Students poll every 3 s in rooms of up to 300, rising to 15 s at 5000, with
+  jitter, to keep request volume within serverless limits.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EXAM_MAX_STUDENTS` | `5000` | seats per exam room |
+| `EXAM_MEMBERS_COLLECTION` | `room_members` | per-student collection |
+
 ## 🏗 System Architecture
 
 The application operates heavily on a **Stateless Serverless API Model** connected with a highly available key-value store (Redis via Upstash) for real-time exam tracking.

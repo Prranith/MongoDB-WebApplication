@@ -19,11 +19,8 @@ from flask_cors import CORS
 from utils.logger import setup_logging, get_logger, set_correlation_id
 
 # Initialize logging early; enable JSON logs in production-like environments
-_setup_json_logs = False
-try:
-    _setup_json_logs = bool(sys.getenv("JSON_LOGS", "0").strip() in ("1", "true", "True"))
-except Exception:
-    _setup_json_logs = False
+# (Previously sys.getenv, which does not exist, so JSON logs could never be enabled.)
+_setup_json_logs = os.getenv("JSON_LOGS", "0").strip().lower() in ("1", "true", "yes")
 
 setup_logging(level="INFO", json_logs=_setup_json_logs)
 

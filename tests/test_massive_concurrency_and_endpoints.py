@@ -391,7 +391,8 @@ class TestMassiveConcurrencyAndEndpoints(unittest.TestCase):
         print("[STRESS TEST] Testing concurrent leaderboard reads under load...")
         def leaderboard_reader():
             client = app.test_client()
-            res = client.get(f"/api/exam/room/{room_id}/leaderboard")
+            # The leaderboard is paginated (max 1000 rows per page).
+            res = client.get(f"/api/exam/room/{room_id}/leaderboard?limit=1000")
             return res.status_code, res.get_json()
 
         with ThreadPoolExecutor(max_workers=10) as executor:
@@ -401,6 +402,7 @@ class TestMassiveConcurrencyAndEndpoints(unittest.TestCase):
                 self.assertEqual(st_code, 200)
                 self.assertEqual(lb_json["status"], "ok")
                 self.assertEqual(len(lb_json["leaderboard"]), NUM_STUDENTS)
+                self.assertEqual(lb_json["total"], NUM_STUDENTS)
 
         # Verify correct scores: top student should have 30 points (10 MCQ + 20 Query)
         res_lb = self.client.get(f"/api/exam/room/{room_id}/leaderboard")

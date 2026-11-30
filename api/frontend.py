@@ -17,8 +17,6 @@ INDEX_HTML = """
 <meta name="bingbot" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"/>
 <meta name="author" content="Prranith Swargam"/>
 <meta name="theme-color" content="#00ed64"/>
-<!-- Google AdSense site ownership verification -->
-<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4522839473874735" crossorigin="anonymous"></script>
 <link rel="canonical" href="https://codeleaf-org.vercel.app/"/>
 <link rel="icon" type="image/png" href="image.png"/>
 <link rel="apple-touch-icon" href="image.png"/>
@@ -9216,6 +9214,14 @@ li.CodeMirror-hint-active {
 }
 .exam-console-hdr > div:has(> #student-console-status .exec-progress) { flex: 1 1 auto; min-width: 0; justify-content: flex-end; margin-left: 16px; }
 
+/* Leaderboard paging (rooms of up to 5000 students) */
+.exam-lb-pager { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); font: 11px 'JetBrains Mono', monospace; color: var(--text3); }
+.exam-lb-search { flex: 0 1 240px; min-width: 120px; height: 26px; padding: 0 8px; border: 1px solid var(--border2); border-radius: 4px; background: var(--bg); color: var(--text); font: inherit; }
+.exam-lb-search:focus { outline: none; border-color: var(--blue); }
+.exam-lb-range { margin-left: auto; font-variant-numeric: tabular-nums; }
+.exam-lb-page-btn { padding: 3px 10px; font-size: 11px; height: auto; }
+.exam-lb-page-btn:disabled { opacity: .4; cursor: default; }
+
 </style>
 </head>
 <body>
@@ -16149,6 +16155,12 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
           <span style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace" id="lb-refresh-label">auto-refresh 5s</span>
           <span style="margin-left:auto;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text3)" id="lb-max-score-label"></span>
         </div>
+        <div class="exam-lb-pager">
+          <input type="search" id="mentor-lb-search" class="exam-lb-search" placeholder="Search name or roll no" aria-label="Search the leaderboard" oninput="ExamPortal.mentor.searchLeaderboard(this.value)">
+          <span class="exam-lb-range" id="mentor-lb-range" aria-live="polite"></span>
+          <button type="button" class="exam-btn exam-btn-secondary exam-lb-page-btn" id="mentor-lb-prev" onclick="ExamPortal.mentor.pageLeaderboard(-1)" aria-label="Previous page">&lsaquo; Prev</button>
+          <button type="button" class="exam-btn exam-btn-secondary exam-lb-page-btn" id="mentor-lb-next" onclick="ExamPortal.mentor.pageLeaderboard(1)" aria-label="Next page">Next &rsaquo;</button>
+        </div>
         <div class="exam-lb-wrap">
           <table class="exam-lb-table">
             <thead><tr>
@@ -17451,16 +17463,47 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     };
   }
 
-  function renderParticipants(participants, bodyId, countId) {
+  // Rooms can hold thousands of students; panels list the latest arrivals and
+  // show the real total from the server.
+  const PARTICIPANT_PANEL_LIMIT = 200;
+  // Students poll the room for status changes. Large rooms poll less often
+  // (5000 students every 3 s would be ~1700 requests/s): 3 s up to 300
+  // students, rising to 15 s at 5000, with jitter so polls do not align.
+  function studentPollDelay() {
+    const count = Number((state.student && state.student.participantCount) || 0);
+    const base = count <= 300 ? 3000 : Math.min(15000, 3000 + (count - 300) * 2.5);
+    return Math.round(base * (0.85 + Math.random() * 0.3));
+  }
+  function rememberParticipantCount(res) {
+    if (res && Number.isFinite(Number(res.participantCount)) && state.student) {
+      state.student.participantCount = Number(res.participantCount);
+    }
+  }
+  const LEADERBOARD_PAGE_SIZE = 100;
+  const EXPORT_PAGE_SIZE = 1000;
+  const rollCollator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+  // "21A2" before "21A10"; students without a roll number last.
+  function compareRollNumbers(a, b) {
+    const ra = String((a && a.rollNo) || '').trim();
+    const rb = String((b && b.rollNo) || '').trim();
+    const ma = !ra || ra === '-';
+    const mb = !rb || rb === '-';
+    if (ma || mb) return ma === mb ? 0 : (ma ? 1 : -1);
+    return rollCollator.compare(ra, rb);
+  }
+
+  function renderParticipants(participants, bodyId, countId, totalCount) {
     const body = el(bodyId);
     const countEl = el(countId);
     if (!body) return;
+    const total = Number.isFinite(Number(totalCount)) && Number(totalCount) > 0 ? Number(totalCount) : (participants || []).length;
     if (!participants || participants.length === 0) {
       body.innerHTML = '<div class="exam-participants-empty">// No participants yet</div>';
-      if (countEl) countEl.textContent = '(0)';
+      if (countEl) countEl.textContent = `(${total})`;
       return;
     }
-    if (countEl) countEl.textContent = `(${participants.length})`;
+    if (countEl) countEl.textContent = `(${total})`;
+    participants = participants.slice(-PARTICIPANT_PANEL_LIMIT);
     const isMentor = bodyId === 'mentor-participants-body' && state.mentor.status !== 'waiting';
     body.innerHTML = participants.map(p => `
       <div class="exam-participant-row">
@@ -19412,9 +19455,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     async _fetchParticipants() {
       const roomId = state.mentor.roomId;
       if (!roomId) return;
-      const res = await apiCall(`/api/exam/room/${roomId}`);
+      const res = await apiCall(`/api/exam/room/${roomId}?participantsLimit=${PARTICIPANT_PANEL_LIMIT}`);
       if (res.status === 'ok') {
-        renderParticipants(res.participants || [], 'mentor-participants-body', 'mentor-participants-count');
+        renderParticipants(res.participants || [], 'mentor-participants-body', 'mentor-participants-count', res.participantCount);
       }
     },
 
@@ -19426,13 +19469,19 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.mentor.lbInterval = setInterval(mentor.fetchLeaderboard, 4000);
     },
 
+    // The leaderboard is paged on the server: each poll fetches and renders
+    // only the visible page, so rooms with thousands of students stay fast.
+    _lbView() {
+      if (!state.mentor.lb) state.mentor.lb = { offset: 0, pageSize: LEADERBOARD_PAGE_SIZE, query: '', total: 0 };
+      return state.mentor.lb;
+    },
+
     async fetchLeaderboard() {
       const roomId = state.mentor.roomId;
       if (!roomId) return;
 
       if (state.mentor.isPlayback) {
-        const maxScore = state.mentor.maxScore || 0;
-        mentor.renderLeaderboard(state.mentor.leaderboardData, maxScore);
+        mentor._renderPlaybackPage();
         return;
       }
 
@@ -19443,19 +19492,76 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         setTimeout(() => dot.classList.add('pulsing'), 50);
       }
 
-      const res = await apiCall(`/api/exam/room/${roomId}/leaderboard`);
+      const view = mentor._lbView();
+      const params = new URLSearchParams({
+        limit: String(view.pageSize),
+        offset: String(view.offset),
+        sort: state.mentor.sortMode || 'score'
+      });
+      if (view.query) params.set('q', view.query);
+      const res = await apiCall(`/api/exam/room/${roomId}/leaderboard?${params.toString()}`);
       if (res.status !== 'ok') return;
 
-      state.mentor.leaderboardData = res.leaderboard || [];
+      view.total = Number(res.total || 0);
+      if (view.offset > 0 && view.offset >= view.total) {
+        // The page emptied (filter changed, students removed): show the last one.
+        view.offset = Math.max(0, Math.floor((view.total - 1) / view.pageSize) * view.pageSize);
+        return mentor.fetchLeaderboard();
+      }
       const maxScore = res.maxScore || 0;
       const totalQ = res.totalQuestions || 0;
+      state.mentor.maxScore = maxScore;
 
       if (el('lb-max-score-label')) el('lb-max-score-label').textContent = `Max: ${maxScore} pts | ${totalQ} questions`;
 
-      mentor.renderLeaderboard(state.mentor.leaderboardData, maxScore);
+      mentor.renderLeaderboard(res.leaderboard || [], maxScore, view.offset);
+      mentor._renderLeaderboardPager();
     },
 
-    renderLeaderboard(data, maxScore) {
+    _renderPlaybackPage() {
+      const view = mentor._lbView();
+      let rows = state.mentor.leaderboardData || [];
+      if (view.query) {
+        const q = view.query.toLowerCase();
+        rows = rows.filter(r => String(r.name || '').toLowerCase().includes(q) || String(r.rollNo || '').toLowerCase().includes(q));
+      }
+      if (state.mentor.sortMode === 'roll') rows = [...rows].sort(compareRollNumbers);
+      view.total = rows.length;
+      if (view.offset >= view.total) view.offset = Math.max(0, Math.floor((view.total - 1) / view.pageSize) * view.pageSize);
+      mentor.renderLeaderboard(rows.slice(view.offset, view.offset + view.pageSize), state.mentor.maxScore || 0, view.offset);
+      mentor._renderLeaderboardPager();
+    },
+
+    _renderLeaderboardPager() {
+      const view = mentor._lbView();
+      const range = el('mentor-lb-range');
+      const start = view.total ? view.offset + 1 : 0;
+      const end = Math.min(view.offset + view.pageSize, view.total);
+      if (range) range.textContent = `${start}–${end} of ${view.total}`;
+      const prev = el('mentor-lb-prev');
+      const next = el('mentor-lb-next');
+      if (prev) prev.disabled = view.offset <= 0;
+      if (next) next.disabled = end >= view.total;
+    },
+
+    pageLeaderboard(direction) {
+      const view = mentor._lbView();
+      const last = Math.max(0, Math.floor((view.total - 1) / view.pageSize) * view.pageSize);
+      view.offset = Math.min(last, Math.max(0, view.offset + direction * view.pageSize));
+      mentor.fetchLeaderboard();
+    },
+
+    searchLeaderboard(value) {
+      clearTimeout(state.mentor.lbSearchTimer);
+      state.mentor.lbSearchTimer = setTimeout(() => {
+        const view = mentor._lbView();
+        view.query = String(value || '').trim();
+        view.offset = 0;
+        mentor.fetchLeaderboard();
+      }, 250);
+    },
+
+    renderLeaderboard(data, maxScore, startOffset = 0) {
       const tbody = el('mentor-lb-tbody');
       if (!tbody) return;
 
@@ -19464,14 +19570,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         return;
       }
 
-      let sorted = [...data];
-      if (state.mentor.sortMode === 'roll') {
-        sorted.sort((a, b) => (a.rollNo || '').localeCompare(b.rollNo || ''));
-      }
-      // (default: already sorted by score from ZREVRANGE)
+      // Rows arrive already ordered (by the server, or by _renderPlaybackPage).
+      const sorted = data;
 
       tbody.innerHTML = sorted.map((row, i) => {
-        const rank = i + 1;
+        // Score order uses the server's competition rank (ties share a rank).
+        const rank = state.mentor.sortMode !== 'roll' && row.rank ? row.rank : startOffset + i + 1;
         const rankClass = rank <= 3 ? `exam-lb-rank-${rank}` : '';
         const rowClass = rank <= 3 ? `exam-lb-row-${rank}` : '';
         const accuracy = row.answered > 0
@@ -19532,6 +19636,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.mentor.sortMode = mode;
       el('sort-btn-score').classList.toggle('active', mode === 'score');
       el('sort-btn-roll').classList.toggle('active', mode === 'roll');
+      mentor._lbView().offset = 0;
+      mentor.fetchLeaderboard();
     },
 
     async exportXLSX() {
@@ -19539,16 +19645,26 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       let maxScore = 0;
       if (state.mentor.isPlayback) {
         data = state.mentor.leaderboardData || [];
+        if (state.mentor.sortMode === 'roll') data = [...data].sort(compareRollNumbers);
         maxScore = state.mentor.maxScore || 0;
       } else {
-        // Fetch final leaderboard
-        const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/leaderboard`);
-        data = res.leaderboard || [];
-        maxScore = res.maxScore || 0;
+        // Every page of the final leaderboard (up to 1000 rows per request).
+        const sort = state.mentor.sortMode || 'score';
+        for (let offset = 0; ; offset += EXPORT_PAGE_SIZE) {
+          const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/leaderboard?limit=${EXPORT_PAGE_SIZE}&offset=${offset}&sort=${sort}`);
+          if (res.status !== 'ok') {
+            showExamAlert(`Export failed: ${res.error || 'could not load the leaderboard'}`, { title: 'Export Failed', danger: true });
+            return;
+          }
+          data = data.concat(res.leaderboard || []);
+          maxScore = res.maxScore || 0;
+          if (!res.hasMore) break;
+        }
       }
 
+      const byScore = state.mentor.sortMode !== 'roll';
       let formattedData = data.map((row, i) => ({
-        Rank: i + 1,
+        Rank: byScore && row.rank ? row.rank : i + 1,
         Name: row.name,
         'Roll No': row.rollNo,
         Branch: row.branch,
@@ -19558,11 +19674,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         Answered: row.answered,
         Correct: row.correct,
       }));
-
-      if (state.mentor.sortMode === 'roll') {
-        formattedData.sort((a, b) => (a['Roll No'] || '').localeCompare(b['Roll No'] || ''));
-        formattedData.forEach((row, i) => { row.Rank = i + 1; });
-      }
 
       if (typeof XLSX === 'undefined') {
         showExamAlert('SheetJS not loaded. Please check your internet connection.', { title: 'Export Unavailable', danger: true });
@@ -19683,82 +19794,45 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           }
           state.mentor.offlineSubmissions = offlineSubmissions;
 
-          // Generate leaderboard data offline from the archive
+          // Rebuild the leaderboard from the archive in one pass (Map lookups,
+          // not a scan per student) with the same ordering and competition
+          // ranks as the live server leaderboard.
           const leaderboardRaw = archive.leaderboard || {};
+          const participantsById = new Map(participants.map(p => [p.studentId, p]));
+          const studentIds = new Set([...Object.keys(leaderboardRaw), ...participantsById.keys()]);
+          const parseSub = value => {
+            try { return typeof value === 'string' ? JSON.parse(value) : (value || {}); } catch (e) { return {}; }
+          };
           const leaderboardData = [];
-          
-          // Construct leaderboardData exactly as backend rank list
-          for (const [sid, score] of Object.entries(leaderboardRaw)) {
-            const studentInfo = participants.find(p => p.studentId === sid) || { name: 'Unknown', rollNo: '-', branch: '-' };
-            const subsRaw = offlineSubmissions[sid] || {};
-            const answered = Object.keys(subsRaw).length;
-            const correct = Object.values(subsRaw).reduce((acc, subVal) => {
-              try {
-                const sub = typeof subVal === 'string' ? JSON.parse(subVal) : subVal;
-                return acc + (sub.score > 0 ? 1 : 0);
-              } catch(e) { return acc; }
-            }, 0);
-            
-            let lastSubTime = 0;
-            Object.values(subsRaw).forEach(subVal => {
-              try {
-                const sub = typeof subVal === 'string' ? JSON.parse(subVal) : subVal;
-                if (sub.submittedAt > lastSubTime) lastSubTime = sub.submittedAt;
-              } catch(e) {}
-            });
-
+          studentIds.forEach(sid => {
+            const info = participantsById.get(sid) || { name: 'Unknown', rollNo: '-', branch: '-' };
+            const subs = Object.values(offlineSubmissions[sid] || {}).map(parseSub);
             leaderboardData.push({
               studentId: sid,
-              name: studentInfo.name || 'Unknown',
-              rollNo: studentInfo.rollNo || '-',
-              branch: studentInfo.branch || '-',
-              totalScore: parseInt(score) || 0,
-              answered,
-              correct,
-              lastSubmission: lastSubTime,
-              fullscreenExits: Number(studentInfo.fullscreenExits || 0),
-              copyPasteAttempts: Number(studentInfo.copyPasteAttempts || 0),
-              lastFlaggedAt: Number(studentInfo.lastFlaggedAt || 0)
+              name: info.name || 'Unknown',
+              rollNo: info.rollNo || '-',
+              branch: info.branch || '-',
+              totalScore: parseInt(leaderboardRaw[sid], 10) || 0,
+              answered: subs.length,
+              correct: subs.filter(sub => Number(sub.score) > 0).length,
+              lastSubmission: subs.reduce((last, sub) => Math.max(last, Number(sub.submittedAt) || 0), 0),
+              fullscreenExits: Number(info.fullscreenExits || 0),
+              copyPasteAttempts: Number(info.copyPasteAttempts || 0),
+              lastFlaggedAt: Number(info.lastFlaggedAt || 0)
             });
-          }
-
-          // Include any participants not yet in sorted set
-          participants.forEach(p => {
-            if (!leaderboardData.some(r => r.studentId === p.studentId)) {
-              const subsRaw = offlineSubmissions[p.studentId] || {};
-              const answered = Object.keys(subsRaw).length;
-              const correct = Object.values(subsRaw).reduce((acc, subVal) => {
-                try {
-                  const sub = typeof subVal === 'string' ? JSON.parse(subVal) : subVal;
-                  return acc + (sub.score > 0 ? 1 : 0);
-                } catch(e) { return acc; }
-              }, 0);
-
-              let lastSubTime = 0;
-              Object.values(subsRaw).forEach(subVal => {
-                try {
-                  const sub = typeof subVal === 'string' ? JSON.parse(subVal) : subVal;
-                  if (sub.submittedAt > lastSubTime) lastSubTime = sub.submittedAt;
-                } catch(e) {}
-              });
-
-              leaderboardData.push({
-                studentId: p.studentId,
-                name: p.name || 'Unknown',
-                rollNo: p.rollNo || '-',
-                branch: p.branch || '-',
-                totalScore: 0,
-                answered,
-                correct,
-                lastSubmission: lastSubTime,
-                fullscreenExits: Number(p.fullscreenExits || 0),
-                copyPasteAttempts: Number(p.copyPasteAttempts || 0),
-                lastFlaggedAt: Number(p.lastFlaggedAt || 0)
-              });
-            }
           });
 
-          leaderboardData.sort((a, b) => b.totalScore - a.totalScore || a.studentId.localeCompare(b.studentId));
+          // Higher score first; equal scores: earlier final submission first.
+          const reachedAt = row => row.lastSubmission > 0 ? row.lastSubmission : Infinity;
+          leaderboardData.sort((a, b) => b.totalScore - a.totalScore
+            || reachedAt(a) - reachedAt(b)
+            || String(a.studentId).localeCompare(String(b.studentId)));
+          let previousScore = null;
+          let currentRank = 0;
+          leaderboardData.forEach((row, index) => {
+            if (row.totalScore !== previousScore) { currentRank = index + 1; previousScore = row.totalScore; }
+            row.rank = currentRank;
+          });
           state.mentor.leaderboardData = leaderboardData;
 
           // Compute maxScore
@@ -20275,7 +20349,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     _startWaitPoll(roomId) {
       clearInterval(state.student.pollInterval);
       state.student.pollInterval = setInterval(async () => {
-        const res = await apiCall(`/api/exam/room/${roomId}`);
+        const res = await apiCall(`/api/exam/room/${roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
         if (res.status === 'ok') {
           if (isStudentKicked(res.kicked, state.student.studentId)) {
             const reason = res.kicked[state.student.studentId];
@@ -20284,17 +20358,17 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             studentNS.handleKicked(reason);
             return;
           }
-          renderParticipants(res.participants || [], 'wait-participants-body', 'wait-participants-count');
+          renderParticipants(res.participants || [], 'wait-participants-body', 'wait-participants-count', res.participantCount);
           if (res.meta && res.meta.status === 'live') {
             clearInterval(state.student.pollInterval);
             await studentNS.initExam(roomId);
           }
         }
-      }, 3000);
+      }, studentPollDelay());
     },
 
     async initExam(roomId) {
-      const res = await apiCall(`/api/exam/room/${roomId}`);
+      const res = await apiCall(`/api/exam/room/${roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
       if (res.status !== 'ok') return;
       if (isStudentKicked(res.kicked, state.student.studentId)) {
         const reason = res.kicked[state.student.studentId];
@@ -20380,7 +20454,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       // Poll for exam end & kicked status using optimized status check
       clearInterval(state.student.pollInterval);
       state.student.pollInterval = setInterval(async () => {
-        const statusRes = await apiCall(`/api/exam/room/${roomId}/status`);
+        const statusRes = await apiCall(`/api/exam/room/${roomId}/status?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(statusRes);
         if (statusRes.status === 'ok') {
           if (isStudentKicked(statusRes.kicked, state.student.studentId)) {
             const reason = statusRes.kicked[state.student.studentId];
@@ -20401,7 +20475,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             await studentNS._syncUpdatedPaper(statusRes.paperVersion);
           }
         }
-      }, 3000);
+      }, studentPollDelay());
 
       // Init student editor and select first question immediately
       studentNS._initStudentEditor();
@@ -20418,7 +20492,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         studentNS.saveCurrentActiveDraft();
         await studentNS.autoSaveAllResponses();
 
-        const res = await apiCall(`/api/exam/room/${state.student.roomId}`);
+        const res = await apiCall(`/api/exam/room/${state.student.roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
         if (res.status !== 'ok') return;
         const previousQuestions = state.student.questions || [];
         const previousStatus = state.student.status || {};

@@ -390,7 +390,9 @@ def test_real_jdk_compile_errors_come_from_javac(real_jdk):
     'import java.net.*; public class Main { public static void main(String[] a) throws Exception { new Socket("127.0.0.1", 9001); } }',
     'import java.nio.file.*; public class Main { public static void main(String[] a) throws Exception { Files.readString(Path.of("/proc/1/environ")); } }',
     'public class Main { public static void main(String[] a) throws Exception { new ProcessBuilder("sh").start(); } }',
-    'public class Main { public static void main(String[] a) { ProcessHandle.current().parent().ifPresent(ProcessHandle::destroyForcibly); } }',
+    # Harmless if it ever ran, but ProcessHandle must still be rejected (it
+    # can signal other processes).
+    'public class Main { public static void main(String[] a) { System.out.println(ProcessHandle.current().pid()); } }',
     'public class Main { public static void main(String[] a) throws Exception { Class.forName("java.lang.System"); } }',
     'public class Main { public static void main(String[] a) throws Exception { javax.net.SocketFactory.getDefault().createSocket("x", 1); } }',
 ])

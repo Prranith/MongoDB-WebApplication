@@ -103,7 +103,9 @@ def build_jdk() -> None:
     if sys.platform != "linux":
         print("[jdk] skipped: the bundled JDK is built on Linux only")
         return
-    if (target / "bin" / "java").is_file() and (server_dir / "CodeLeafJavaServer.class").is_file():
+    current = hashlib.sha256(server_source.read_bytes()).hexdigest()[:16]
+    marker = server_dir / "source.sha"
+    if (target / "bin" / "java").is_file() and marker.is_file() and marker.read_text(encoding="utf-8").strip() == current:
         print("[jdk] already present")
         return
     machine = os.uname().machine.lower()
@@ -157,6 +159,8 @@ def build_jdk() -> None:
     shutil.rmtree(server_dir, ignore_errors=True)
     server_dir.mkdir(parents=True)
     subprocess.run([str(target / "bin" / "javac"), "-encoding", "UTF-8", "-d", str(server_dir), str(server_source)], check=True)
+    # The runtime only uses these classes when they match the current source.
+    (server_dir / "source.sha").write_text(hashlib.sha256(server_source.read_bytes()).hexdigest()[:16], encoding="utf-8")
     smoke = subprocess.run(
         [str(target / "bin" / "java"), "-XX:+UseSerialGC", "-cp", str(server_dir), "CodeLeafJavaServer", "--warmup-exit"],
         timeout=180,

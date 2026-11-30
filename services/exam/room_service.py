@@ -10,11 +10,20 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
+import os
+
 from services.shared.redis_client import (
     redis_cmd, redis_one, hgetall, room_key,
     get_room_participants, get_room_leaderboard_dict, get_room_kicked_dict,
-    create_room_document,
+    create_room_document, find_member, get_kick_reason, reserve_member_slot,
+    release_member_slot,
 )
+
+# Seats per exam room. Per-student data lives in its own documents, so this
+# is a product limit, not a storage one.
+MAX_STUDENTS_PER_ROOM = max(1, int(os.getenv("EXAM_MAX_STUDENTS", "5000")))
+# Students in the waiting room see the latest arrivals, not all 5000 names.
+STUDENT_PARTICIPANT_PREVIEW = 100
 
 class RoomService:
     @staticmethod
@@ -103,7 +112,34 @@ class RoomService:
         }
 
     @staticmethod
-    def get_room(room_id: str, client_mentor_id: str = "") -> dict:
+    def get_room(room_id: str, client_mentor_id: str = "", student_id: str = "") -> dict:
+        """Room bootstrap for the mentor console or a student.
+
+        Every student in a waiting room polls this every few seconds, so the
+        shared student view is cached per room for a few seconds (one build
+        serves all students on an instance); only the caller's own kick
+        status is read per request.
+        """
+        if client_mentor_id:
+            view = RoomService._build_room_view(room_id, client_mentor_id)
+        else:
+            from services.shared.cache import get_cache_manager
+
+            view = get_cache_manager(default_ttl_seconds=3).get_or_load(
+                f"exam:room-student-view:{room_id}",
+                lambda: RoomService._build_room_view(room_id, ""),
+                ttl_seconds=3,
+            )
+        view = dict(view)
+        if view.pop("_isMentor", False):
+            view["kicked"] = get_room_kicked_dict(room_id)
+        else:
+            reason = get_kick_reason(room_id, student_id) if student_id else None
+            view["kicked"] = {student_id: reason} if reason is not None else {}
+        return view
+
+    @staticmethod
+    def _build_room_view(room_id: str, client_mentor_id: str = "") -> dict:
         fields = [
             "title", "mentorId", "timed", "duration", "status", "createdAt", "startedAt", "endedAt",
             "questions", "datasets", "fullscreenMode", "blockCopyPaste", "maxFullscreenExits",
@@ -151,9 +187,17 @@ class RoomService:
             try:
                 p = json.loads(p_val) if isinstance(p_val, str) else p_val
                 p["studentId"] = sid
+                if not is_mentor:
+                    # Students see who is in the room, not account ids or
+                    # proctoring counters of other students.
+                    p = {key: p.get(key) for key in ("studentId", "name", "rollNo", "branch", "section", "joinedAt") if key in p}
                 participants.append(p)
             except Exception:
                 pass
+        participants.sort(key=lambda p: (int(p.get("joinedAt") or 0), p.get("studentId", "")))
+        participant_count = len(participants)
+        if not is_mentor and participant_count > STUDENT_PARTICIPANT_PREVIEW:
+            participants = participants[-STUDENT_PARTICIPANT_PREVIEW:]
 
         datasets_raw = json.loads(datasets_json) if datasets_json else {}
         datasets = []
@@ -165,15 +209,14 @@ class RoomService:
             except Exception:
                 pass
 
-        kicked = get_room_kicked_dict(room_id)
-
         return {
             "roomId": room_id,
             "meta": meta,
             "questions": questions,
             "participants": participants,
+            "participantCount": participant_count,
             "datasets": datasets,
-            "kicked": kicked
+            "_isMentor": is_mentor,
         }
 
     @staticmethod
@@ -207,8 +250,8 @@ class RoomService:
         raise KeyError("Question not found")
 
     @staticmethod
-    def get_room_status(room_id: str) -> dict:
-        fields = ["status", "startedAt", "endedAt", "paperVersion"]
+    def get_room_status(room_id: str, student_id: str = "", is_mentor: bool = False) -> dict:
+        fields = ["status", "startedAt", "endedAt", "paperVersion", "memberCount"]
         raw = redis_one(["HMGET", f"room:{room_id}"] + fields)
         if not raw or all(v is None for v in raw):
             raise KeyError("Room not found")
@@ -228,13 +271,19 @@ class RoomService:
             except Exception:
                 ended_at = None
 
-        kicked = get_room_kicked_dict(room_id)
+        if is_mentor:
+            kicked = get_room_kicked_dict(room_id)
+        else:
+            reason = get_kick_reason(room_id, student_id) if student_id else None
+            kicked = {student_id: reason} if reason is not None else {}
 
         return {
             "roomStatus": status,
             "startedAt": started_at,
             "endedAt": ended_at,
             "paperVersion": raw[3] or "",
+            # Seats taken; clients use it to poll less often in large rooms.
+            "participantCount": int(raw[4] or 0) if str(raw[4] or "0").isdigit() else 0,
             "kicked": kicked
         }
 
@@ -277,12 +326,15 @@ class RoomService:
         status = meta.get("status", "waiting")
         is_locked = meta.get("isLocked") == "1" or status == "ended"
 
-        participants_raw = get_room_participants(room_id)
-        kicked_raw = get_room_kicked_dict(room_id)
-        existing_student_id = None
-        
-        # 3. Strict Identity Integrity Check
+        # Only the records that can conflict are loaded: students with this
+        # roll number or this account (indexed lookups, not a full scan).
         account_id = str(account_id or "")
+        matches = find_member(room_id, roll_no=clean_roll, account_id=account_id)
+        participants_raw = {doc["sid"]: doc["participant"] for doc in matches if doc.get("participant")}
+        kicked_raw = {doc["sid"]: doc["kicked"] for doc in matches if doc.get("kicked") is not None}
+        existing_student_id = None
+
+        # 3. Strict Identity Integrity Check
         if participants_raw:
             for sid, p_val in participants_raw.items():
                 try:
@@ -331,7 +383,11 @@ class RoomService:
                 if p.get("finished"):
                     raise FileExistsError("already_submitted")
         else:
-            student_id = str(uuid.uuid4())[:8]
+            # A new seat: taken atomically so concurrent joins cannot exceed
+            # the room capacity.
+            if not reserve_member_slot(room_id, MAX_STUDENTS_PER_ROOM):
+                raise ValueError(f"This exam room is full ({MAX_STUDENTS_PER_ROOM} students).")
+            student_id = uuid.uuid4().hex[:12]
 
         now = int(time.time())
         if existing_student_id:
@@ -381,7 +437,12 @@ class RoomService:
                 ["HSET", f"room:{room_id}", f"participant:{student_id}", json.dumps(student_data), f"score:{student_id}", "0"],
                 ["EXPIRE", f"room:{room_id}", str(60 * 60 * 24 * 7)]
             ]
-        redis_cmd(pipeline)
+        try:
+            redis_cmd(pipeline)
+        except Exception:
+            if not existing_student_id:
+                release_member_slot(room_id)
+            raise
 
         return {
             "studentId": student_id,

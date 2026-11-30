@@ -59,15 +59,15 @@ def test_workspace_prefixed_content_routes_boot_the_editor_shell():
         assert 'content="noindex,follow"' in body
 
 
-def test_ads_txt_publishes_the_configured_google_seller():
+def test_no_ads_txt_is_published():
     response = app.test_client().get("/ads.txt")
-    assert response.status_code == 200
-    assert "google.com, pub-4522839473874735, DIRECT, f08c47fec0942fa0" in response.get_data(as_text=True)
+    assert "pub-4522839473874735" not in response.get_data(as_text=True)
 
 
-def test_public_pages_include_the_adsense_site_code():
+def test_no_page_loads_advertising_scripts():
     client = app.test_client()
     for path in (
+        "/",
         "/about",
         "/faq",
         "/guides/sql-playground",
@@ -77,4 +77,4 @@ def test_public_pages_include_the_adsense_site_code():
         "/contact",
     ):
         body = client.get(path).get_data(as_text=True)
-        assert 'pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4522839473874735' in body
+        assert "googlesyndication" not in body and "adsbygoogle" not in body, path

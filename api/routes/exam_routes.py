@@ -19,7 +19,10 @@ from services.leaderboard.leaderboard_service import LeaderboardService
 from services.compiler.compiler_service import CompilerService
 from services.sql.sql_service import SqlService
 from services.exam.media_service import QuestionMediaService
-from services.shared.redis_client import redis_one, get_room_participants
+from services.shared.redis_client import redis_one, get_participant
+
+# Leaderboard rows per page (rooms hold up to EXAM_MAX_STUDENTS students).
+MAX_LEADERBOARD_PAGE = 1000
 from services.shared.idempotency import get_idempotency_key_from_request, get_persistent_idempotency_handler, serialize_idempotency_body
 from services.shared.pagination import encode_cursor, decode_cursor
 from services.shared.cache import get_cache_manager
@@ -61,7 +64,7 @@ def _assert_student_account(room_id, student_id):
     account_id = str((g.get("user") or {}).get("id") or "")
     if not account_id:
         return
-    raw = get_room_participants(room_id).get(student_id)
+    raw = get_participant(room_id, student_id)  # one indexed read, not the whole room
     participant = json.loads(raw) if isinstance(raw, str) else (raw or {})
     if str(participant.get("accountId") or "") != account_id:
         raise PermissionError("This student record belongs to another account")
@@ -103,15 +106,26 @@ def api_exam_create_room():
 def api_exam_get_room(room_id: str):
     """Fetch room metadata + questions + participants."""
     mentor_id = _account_id(request.args.get("mentorId", ""))
+    student_id = str(request.args.get("studentId") or "")
     log.debug("room_get_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
     try:
-        res = RoomService.get_room(room_id, mentor_id)
+        res = RoomService.get_room(room_id, mentor_id, student_id=student_id)
+        participants = res["participants"]
+        # Large rooms: callers may ask for only the most recent arrivals; the
+        # total is always reported separately.
+        try:
+            participants_limit = int(request.args.get("participantsLimit") or 0)
+        except ValueError:
+            participants_limit = 0
+        if participants_limit > 0:
+            participants = participants[-participants_limit:]
         return _json_response({
             "status": "ok",
             "roomId": res["roomId"],
             "meta": res["meta"],
             "questions": res["questions"],
-            "participants": res["participants"],
+            "participants": participants,
+            "participantCount": res.get("participantCount", len(res["participants"])),
             "datasets": res["datasets"],
             "kicked": res["kicked"]
         })
@@ -127,13 +141,14 @@ def api_exam_get_room_status(room_id: str):
     """Lightweight status check for room metadata and kicked list."""
     log.debug("room_status_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
     try:
-        res = RoomService.get_room_status(room_id)
+        res = RoomService.get_room_status(room_id, student_id=str(request.args.get("studentId") or ""))
         return _json_response({
             "status": "ok",
             "roomStatus": res["roomStatus"],
             "startedAt": res["startedAt"],
             "endedAt": res["endedAt"],
             "paperVersion": res["paperVersion"],
+            "participantCount": res.get("participantCount", 0),
             "kicked": res["kicked"]
         })
     except KeyError as e:
@@ -657,7 +672,13 @@ def api_exam_leaderboard(room_id: str):
     """Fetch leaderboard from room."""
     log.debug("leaderboard_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
     try:
-        limit = max(1, min(int(request.args.get("limit", 100)), 100))
+        # Pages of up to 1000 rows: the mentor table shows one page, exports
+        # walk every page. The ranked list is built once per room every 2 s
+        # (one projected query) and shared by all pages and pollers.
+        limit = max(1, min(int(request.args.get("limit", 100)), MAX_LEADERBOARD_PAGE))
+        offset = max(0, int(request.args.get("offset", 0) or 0))
+        sort = request.args.get("sort", "score")
+        query = str(request.args.get("q") or "").strip().lower()
         cursor = request.args.get("cursor")
         cache = get_cache_manager(default_ttl_seconds=2)
         res = cache.get_or_load(
@@ -665,7 +686,13 @@ def api_exam_leaderboard(room_id: str):
             lambda: LeaderboardService.get_room_leaderboard(room_id),
             ttl_seconds=2,
         )
-        rows = list(res["leaderboard"])
+        rows = res["leaderboard"]
+        if query:
+            rows = [r for r in rows if query in str(r.get("name", "")).lower() or query in str(r.get("rollNo", "")).lower()]
+        if sort == "roll":
+            rows = sorted(rows, key=LeaderboardService.roll_sort_key)
+        total = len(rows)
+        rows = rows[offset:] if offset else list(rows)
         if cursor:
             try:
                 after = str(decode_cursor(cursor).get("studentId", ""))
@@ -681,6 +708,8 @@ def api_exam_leaderboard(room_id: str):
         return _json_response({
             "status": "ok",
             "leaderboard": page,
+            "total": total,
+            "offset": offset,
             "nextCursor": next_cursor,
             "hasMore": has_more,
             "maxScore": res["maxScore"],

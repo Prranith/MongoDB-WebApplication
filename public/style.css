@@ -9098,3 +9098,11 @@ li.CodeMirror-hint-active {
   .exec-progress.is-running .exec-progress-fill::after { animation: none; }
 }
 .exam-console-hdr > div:has(> #student-console-status .exec-progress) { flex: 1 1 auto; min-width: 0; justify-content: flex-end; margin-left: 16px; }
+
+/* Leaderboard paging (rooms of up to 5000 students) */
+.exam-lb-pager { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); font: 11px 'JetBrains Mono', monospace; color: var(--text3); }
+.exam-lb-search { flex: 0 1 240px; min-width: 120px; height: 26px; padding: 0 8px; border: 1px solid var(--border2); border-radius: 4px; background: var(--bg); color: var(--text); font: inherit; }
+.exam-lb-search:focus { outline: none; border-color: var(--blue); }
+.exam-lb-range { margin-left: auto; font-variant-numeric: tabular-nums; }
+.exam-lb-page-btn { padding: 3px 10px; font-size: 11px; height: auto; }
+.exam-lb-page-btn:disabled { opacity: .4; cursor: default; }

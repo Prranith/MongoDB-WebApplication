@@ -76,14 +76,225 @@ def get_exam_db():
     return _db
 
 
-def _get_room_doc(room_id: str) -> dict:
-    """Fetch room document from MongoDB Atlas."""
+
+# ── Storage layout ─────────────────────────────────────────────────────
+#
+# An exam room is one document in ``rooms`` holding room-level fields
+# (title, status, questions, datasets, ...). Per-student state lives in
+# ``room_members``: one small document per student with the participant
+# record, score, submissions and kick reason. Keeping students out of the
+# room document is what lets a room hold thousands of students: MongoDB
+# documents are capped at 16 MB, and every room read used to load every
+# student's code.
+#
+# The Redis-style helpers below keep their historical interface: callers
+# still write ``HSET room:R participant:S ...``; fields with a member prefix
+# are routed to the student's document transparently.
+
+MEMBERS_COLLECTION = os.getenv("EXAM_MEMBERS_COLLECTION", "room_members").strip() or "room_members"
+MEMBER_PREFIXES = {
+    "participant:": "participant",
+    "score:": "score",
+    "submissions:": "submissions",
+    "kicked:": "kicked",
+}
+_MIGRATED: set = set()
+_INDEXED: set = set()
+
+
+def _room_id(key: str) -> str:
+    return str(key).replace("room:", "").strip().upper()
+
+
+def _members_coll():
+    rooms = _get_rooms_coll()
+    if rooms is None:
+        return None
+    coll = rooms.database[MEMBERS_COLLECTION]
+    marker = id(coll.database)
+    if marker not in _INDEXED:
+        try:
+            coll.create_index([("room", 1), ("score", -1), ("subLast", 1)], name="room_rank")
+            coll.create_index([("room", 1), ("rollNo", 1)], name="room_roll")
+            coll.create_index([("room", 1), ("accountId", 1)], name="room_account")
+            coll.create_index([("room", 1), ("kicked", 1)], name="room_kicked")
+        except Exception as e:
+            print(f"MongoDB index warning: {e}")
+        _INDEXED.add(marker)
+    return coll
+
+
+def _split_member_field(field: str):
+    """Return (kind, student_id) for a member field, else None."""
+    for prefix, kind in MEMBER_PREFIXES.items():
+        if field.startswith(prefix):
+            return kind, field[len(prefix):]
+    return None
+
+
+def _number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _submission_summary(raw) -> dict:
+    """Answered / correct / last-submission time, stored next to the code so
+    the leaderboard never has to load submissions."""
+    try:
+        subs = json.loads(raw) if isinstance(raw, str) else (raw or {})
+    except (TypeError, ValueError):
+        subs = {}
+    answered = correct = last = 0
+    if isinstance(subs, dict):
+        answered = len(subs)
+        for value in subs.values():
+            try:
+                sub = json.loads(value) if isinstance(value, str) else value
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(sub, dict):
+                continue
+            if _number(sub.get("score", 0)) > 0:
+                correct += 1
+            submitted = _number(sub.get("submittedAt", 0))
+            if submitted > last:
+                last = submitted
+    return {"subAnswered": answered, "subCorrect": correct, "subLast": int(last)}
+
+
+def _member_set_fields(kind: str, value) -> dict:
+    """Document fields to $set for one member field write."""
+    if kind == "participant":
+        try:
+            parsed = json.loads(value) if isinstance(value, str) else (value or {})
+        except (TypeError, ValueError):
+            parsed = {}
+        if not isinstance(parsed, dict):
+            parsed = {}
+        raw = value if isinstance(value, str) else json.dumps(parsed)
+        return {
+            "participant": raw,
+            "rollNo": str(parsed.get("rollNo") or "").strip().upper(),
+            "accountId": str(parsed.get("accountId") or ""),
+            "finished": bool(parsed.get("finished")),
+        }
+    if kind == "score":
+        return {"scoreRaw": str(value), "score": _number(value)}
+    if kind == "submissions":
+        raw = value if isinstance(value, str) else json.dumps(value or {})
+        return {"submissions": raw, **_submission_summary(raw)}
+    if kind == "kicked":
+        return {"kicked": str(value)}
+    return {}
+
+
+def _member_unset_fields(kind: str) -> dict:
+    return {
+        "participant": {"participant": "", "rollNo": "", "accountId": "", "finished": ""},
+        "score": {"scoreRaw": "", "score": ""},
+        "submissions": {"submissions": "", "subAnswered": "", "subCorrect": "", "subLast": ""},
+        "kicked": {"kicked": ""},
+    }.get(kind, {})
+
+
+def _member_value(doc: dict, kind: str):
+    """Value in the historical string form callers expect."""
+    if not doc:
+        return None
+    return {
+        "participant": doc.get("participant"),
+        "score": doc.get("scoreRaw"),
+        "submissions": doc.get("submissions"),
+        "kicked": doc.get("kicked"),
+    }.get(kind)
+
+
+def _member_projection(kind: str) -> dict:
+    return {
+        "participant": {"participant": 1},
+        "score": {"scoreRaw": 1},
+        "submissions": {"submissions": 1},
+        "kicked": {"kicked": 1},
+    }.get(kind, {})
+
+
+def _ensure_migrated(room_id: str) -> None:
+    """Move a legacy room's per-student fields into ``room_members`` (once).
+
+    Rooms created before this layout stored ``participant:S``, ``score:S``,
+    ``submissions:S`` and ``kicked:S`` inside the room document. The move is
+    idempotent and never overwrites a value already written to the new
+    layout, so concurrent instances can run it safely.
+    """
+    if room_id in _MIGRATED:
+        return
+    rooms = _get_rooms_coll()
+    members = _members_coll()
+    if rooms is None or members is None:
+        return
+    try:
+        flag = rooms.find_one({"_id": room_id}, {"membersV2": 1})
+    except Exception as e:
+        print(f"MongoDB read error: {e}")
+        return
+    if flag is None:
+        return  # room does not exist (yet)
+    if flag.get("membersV2"):
+        _MIGRATED.add(room_id)
+        return
+    doc = rooms.find_one({"_id": room_id}) or {}
+    per_student: dict = {}
+    unset = {}
+    for key, value in doc.items():
+        parsed = _split_member_field(str(key))
+        if parsed:
+            kind, sid = parsed
+            per_student.setdefault(sid, {})[kind] = value
+            unset[key] = ""
+    # Very old rooms kept JSON blobs instead of per-student fields.
+    for blob, kind in (("participants", "participant"), ("leaderboard", "score"), ("kicked", "kicked")):
+        if blob not in doc:
+            continue
+        try:
+            parsed_blob = json.loads(doc[blob]) if isinstance(doc[blob], str) else doc[blob]
+        except (TypeError, ValueError):
+            parsed_blob = None
+        if isinstance(parsed_blob, list) and kind == "kicked":
+            parsed_blob = {sid: "Removed by Mentor" for sid in parsed_blob}
+        if isinstance(parsed_blob, dict):
+            for sid, value in parsed_blob.items():
+                per_student.setdefault(str(sid), {}).setdefault(kind, value)
+            unset[blob] = ""
+    for sid, fields in per_student.items():
+        member_id = f"{room_id}:{sid}"
+        members.update_one({"_id": member_id}, {"$setOnInsert": {"room": room_id, "sid": sid}}, upsert=True)
+        for kind, value in fields.items():
+            if isinstance(value, (dict, list)) and kind != "submissions":
+                value = json.dumps(value)
+            marker = {"participant": "participant", "score": "scoreRaw", "submissions": "submissions", "kicked": "kicked"}[kind]
+            members.update_one(
+                {"_id": member_id, marker: {"$exists": False}},
+                {"$set": _member_set_fields(kind, value)},
+            )
+    participant_count = sum(1 for fields in per_student.values() if "participant" in fields)
+    update = {"$set": {"membersV2": 1, "memberCount": participant_count}}
+    if unset:
+        update["$unset"] = unset
+    rooms.update_one({"_id": room_id}, update)
+    _MIGRATED.add(room_id)
+
+
+def _get_room_doc(room_id: str, fields=None) -> dict:
+    """Fetch room-level fields (only ``fields`` when given)."""
     coll = _get_rooms_coll()
     if coll is None:
         return {}
     try:
-        clean_id = room_id.replace("room:", "").strip().upper()
-        doc = coll.find_one({"_id": clean_id}) or {}
+        clean_id = _room_id(room_id)
+        projection = {str(f): 1 for f in fields} if fields else None
+        doc = coll.find_one({"_id": clean_id}, projection) or {}
         doc.pop("_id", None)
         return doc
     except Exception as e:
@@ -91,8 +302,33 @@ def _get_room_doc(room_id: str) -> dict:
         return {}
 
 
+def _get_member(room_id: str, sid: str, projection=None) -> dict:
+    _ensure_migrated(room_id)
+    members = _members_coll()
+    if members is None:
+        return {}
+    try:
+        return members.find_one({"_id": f"{room_id}:{sid}"}, projection) or {}
+    except Exception as e:
+        print(f"MongoDB member read error: {e}")
+        return {}
+
+
+def _write_members(room_id: str, sets: dict, unsets: dict) -> None:
+    members = _members_coll()
+    if members is None:
+        return
+    for sid in set(sets) | set(unsets):
+        update = {"$setOnInsert": {"room": room_id, "sid": sid}, "$set": {"updatedAt": int(time.time())}}
+        if sets.get(sid):
+            update["$set"].update(sets[sid])
+        if unsets.get(sid):
+            update["$unset"] = unsets[sid]
+        members.update_one({"_id": f"{room_id}:{sid}"}, update, upsert=True)
+
+
 def redis_cmd(commands: list) -> list | None:
-    """Execute operations atomically against MongoDB Atlas."""
+    """Execute write operations (Redis-style) against MongoDB."""
     coll = _get_rooms_coll()
     results = []
     for cmd in commands:
@@ -105,73 +341,92 @@ def redis_cmd(commands: list) -> list | None:
             if len(cmd) < 3:
                 results.append(None)
                 continue
-            key = cmd[1]
-            room_id = key.replace("room:", "").strip().upper()
-            
-            set_fields = {}
+            room_id = _room_id(cmd[1])
+            room_fields, member_sets = {}, {}
             for i in range(2, len(cmd) - 1, 2):
-                set_fields[str(cmd[i])] = cmd[i + 1]
-            
-            if set_fields and coll is not None:
-                try:
-                    coll.update_one({"_id": room_id}, {"$set": set_fields}, upsert=True)
-                    results.append(len(set_fields))
-                except Exception as e:
-                    print(f"MongoDB write error: {e}")
-                    results.append(0)
-            else:
-                results.append(0)
+                field, value = str(cmd[i]), cmd[i + 1]
+                parsed = _split_member_field(field)
+                if parsed:
+                    kind, sid = parsed
+                    member_sets.setdefault(sid, {}).update(_member_set_fields(kind, value))
+                else:
+                    room_fields[field] = value
+            written = 0
+            try:
+                if member_sets:
+                    _ensure_migrated(room_id)
+                    _write_members(room_id, member_sets, {})
+                    written += sum(1 for i in range(2, len(cmd) - 1, 2) if _split_member_field(str(cmd[i])))
+                if room_fields and coll is not None:
+                    coll.update_one({"_id": room_id}, {"$set": room_fields}, upsert=True)
+                    written += len(room_fields)
+            except Exception as e:
+                print(f"MongoDB write error: {e}")
+            results.append(written)
 
         elif op == "HDEL":
             if len(cmd) < 3:
                 results.append(None)
                 continue
-            key = cmd[1]
-            room_id = key.replace("room:", "").strip().upper()
-            unset_fields = {str(f): "" for f in cmd[2:]}
-            if unset_fields and coll is not None:
-                try:
-                    coll.update_one({"_id": room_id}, {"$unset": unset_fields})
-                    results.append(len(cmd) - 2)
-                except Exception as e:
-                    print(f"MongoDB unset error: {e}")
-                    results.append(0)
-            else:
+            room_id = _room_id(cmd[1])
+            room_unset, member_unsets = {}, {}
+            for field in cmd[2:]:
+                parsed = _split_member_field(str(field))
+                if parsed:
+                    kind, sid = parsed
+                    member_unsets.setdefault(sid, {}).update(_member_unset_fields(kind))
+                else:
+                    room_unset[str(field)] = ""
+            try:
+                if member_unsets:
+                    _ensure_migrated(room_id)
+                    members = _members_coll()
+                    if members is not None:
+                        for sid, unset in member_unsets.items():
+                            members.update_one({"_id": f"{room_id}:{sid}"}, {"$unset": unset})
+                if room_unset and coll is not None:
+                    coll.update_one({"_id": room_id}, {"$unset": room_unset})
+                results.append(len(cmd) - 2)
+            except Exception as e:
+                print(f"MongoDB unset error: {e}")
                 results.append(0)
 
         elif op == "HSETNX":
             if len(cmd) < 4:
                 results.append(None)
                 continue
-            key = cmd[1]
-            room_id = key.replace("room:", "").strip().upper()
-            field = str(cmd[2])
-            val = cmd[3]
-            doc = _get_room_doc(room_id)
-            if field not in doc and coll is not None:
-                try:
-                    coll.update_one({"_id": room_id}, {"$set": {field: val}}, upsert=True)
+            room_id = _room_id(cmd[1])
+            field, value = str(cmd[2]), cmd[3]
+            parsed = _split_member_field(field)
+            try:
+                if parsed:
+                    kind, sid = parsed
+                    if _member_value(_get_member(room_id, sid, _member_projection(kind)), kind) is not None:
+                        results.append(0)
+                        continue
+                    _write_members(room_id, {sid: _member_set_fields(kind, value)}, {})
                     results.append(1)
-                except Exception:
+                elif coll is not None:
+                    # Atomic: only the first writer of the field succeeds.
+                    res = coll.update_one({"_id": room_id, field: {"$exists": False}}, {"$set": {field: value}})
+                    if res.matched_count == 0 and coll.count_documents({"_id": room_id}, limit=1) == 0:
+                        coll.update_one({"_id": room_id}, {"$setOnInsert": {field: value}}, upsert=True)
+                        results.append(1)
+                    else:
+                        results.append(1 if res.modified_count else 0)
+                else:
                     results.append(0)
-            else:
+            except Exception:
                 results.append(0)
 
         elif op == "EXISTS":
-            room_id = cmd[1].replace("room:", "").strip().upper()
-            doc = _get_room_doc(room_id)
-            results.append(1 if bool(doc) else 0)
+            results.append(1 if room_exists(cmd[1]) else 0)
 
         elif op == "DEL":
-            room_id = cmd[1].replace("room:", "").strip().upper()
-            if coll is not None:
-                res = coll.delete_one({"_id": room_id})
-                results.append(res.deleted_count)
-            else:
-                results.append(0)
+            results.append(delete_room(cmd[1]))
 
         elif op == "EXPIRE":
-            # MongoDB Atlas documents are persistently stored
+            # MongoDB documents are persistently stored.
             results.append(1)
 
         else:
@@ -180,16 +435,40 @@ def redis_cmd(commands: list) -> list | None:
     return results
 
 
+def room_exists(room_id: str) -> bool:
+    coll = _get_rooms_coll()
+    if coll is None:
+        return False
+    try:
+        return coll.count_documents({"_id": _room_id(room_id)}, limit=1) > 0
+    except Exception:
+        return False
+
+
+def delete_room(room_id: str) -> int:
+    room_id = _room_id(room_id)
+    coll = _get_rooms_coll()
+    if coll is None:
+        return 0
+    res = coll.delete_one({"_id": room_id})
+    members = _members_coll()
+    if members is not None:
+        members.delete_many({"room": room_id})
+    _MIGRATED.discard(room_id)
+    return res.deleted_count
+
+
 def create_room_document(room_id: str, fields: dict) -> bool:
     """Atomically create a room document; return False when its ID is taken."""
     coll = _get_rooms_coll()
     if coll is None:
         raise RuntimeError("Room database is unavailable")
-    document = {"_id": room_id.strip().upper(), **fields}
+    document = {"_id": room_id.strip().upper(), **fields, "membersV2": 1, "memberCount": 0}
     try:
         coll.insert_one(document)
     except pymongo.errors.DuplicateKeyError:
         return False
+    _MIGRATED.add(document["_id"])
     return True
 
 
@@ -201,13 +480,9 @@ def update_participant_if_not_finished(room_id: str, student_id: str, participan
     "already_finished" is a successful idempotent replay; "updated" is the
     first writer; "missing" lets the route return the normal 404.
     """
-    coll = _get_rooms_coll()
-    if coll is None:
-        return "missing"
-    room_key = room_id.replace("room:", "").strip().upper()
-    field = f"participant:{student_id}"
-    current = coll.find_one({"_id": room_key}, {field: 1}) or {}
-    raw = current.get(field)
+    room_id = _room_id(room_id)
+    current = _get_member(room_id, student_id, {"participant": 1})
+    raw = current.get("participant")
     if raw is None:
         return "missing"
     try:
@@ -216,133 +491,164 @@ def update_participant_if_not_finished(room_id: str, student_id: str, participan
         parsed = {}
     if parsed.get("finished"):
         return "already_finished"
-    result = coll.update_one(
-        {"_id": room_key, field: raw},
-        {"$set": {field: json.dumps(participant)}},
+    members = _members_coll()
+    result = members.update_one(
+        {"_id": f"{room_id}:{student_id}", "participant": raw},
+        {"$set": {**_member_set_fields("participant", json.dumps(participant)), "updatedAt": int(time.time())}},
     )
     return "updated" if result.modified_count else "already_finished"
 
 
 def redis_one(command: list):
-    """Execute a single operation against MongoDB Atlas."""
+    """Execute a single (Redis-style) read or write against MongoDB."""
     if not command or not isinstance(command, list):
         return None
 
     op = command[0].upper()
-    if op == "HGET":
-        room_id = command[1].replace("room:", "").strip().upper()
-        field = str(command[2])
-        doc = _get_room_doc(room_id)
-        return doc.get(field)
-
-    elif op == "HMGET":
-        room_id = command[1].replace("room:", "").strip().upper()
+    if op in {"HGET", "HMGET", "HEXISTS"}:
+        room_id = _room_id(command[1])
         fields = [str(f) for f in command[2:]]
-        doc = _get_room_doc(room_id)
-        return [doc.get(f) for f in fields]
+        room_fields = [f for f in fields if not _split_member_field(f)]
+        room_doc = _get_room_doc(room_id, room_fields) if room_fields else {}
+        member_cache: dict = {}
+        values = []
+        for field in fields:
+            parsed = _split_member_field(field)
+            if parsed:
+                kind, sid = parsed
+                if sid not in member_cache:
+                    member_cache[sid] = _get_member(room_id, sid, {"participant": 1, "scoreRaw": 1, "submissions": 1, "kicked": 1}) if len(fields) > 1 else _get_member(room_id, sid, _member_projection(kind))
+                values.append(_member_value(member_cache[sid], kind))
+            else:
+                values.append(room_doc.get(field))
+        if op == "HGET":
+            return values[0] if values else None
+        if op == "HEXISTS":
+            return 1 if values and values[0] is not None else 0
+        return values
 
-    elif op == "HGETALL":
-        room_id = command[1].replace("room:", "").strip().upper()
-        return _get_room_doc(room_id)
+    if op == "HGETALL":
+        return _get_room_doc(_room_id(command[1]))
 
-    elif op == "EXISTS":
-        room_id = command[1].replace("room:", "").strip().upper()
-        doc = _get_room_doc(room_id)
-        return 1 if bool(doc) else 0
+    if op == "EXISTS":
+        return 1 if room_exists(command[1]) else 0
 
-    elif op == "HEXISTS":
-        room_id = command[1].replace("room:", "").strip().upper()
-        field = str(command[2])
-        doc = _get_room_doc(room_id)
-        return 1 if field in doc else 0
+    if op == "DEL":
+        return delete_room(command[1])
 
-    elif op == "DEL":
-        room_id = command[1].replace("room:", "").strip().upper()
-        coll = _get_rooms_coll()
-        if coll is not None:
-            res = coll.delete_one({"_id": room_id})
-            return res.deleted_count
-        return 0
-
-    else:
-        res = redis_cmd([command])
-        return res[0] if res else None
+    res = redis_cmd([command])
+    return res[0] if res else None
 
 
 def hgetall(key: str) -> dict:
-    """Fetch all fields for a key from MongoDB Atlas."""
-    room_id = key.replace("room:", "").strip().upper()
-    return _get_room_doc(room_id)
+    """Room-level fields of a room (per-student data is not included)."""
+    return _get_room_doc(_room_id(key))
 
 
 def room_key(room_id: str) -> str:
     return f"room:{room_id}"
 
 
-def get_room_participants(room_id: str) -> dict:
-    """Fetch participants dictionary from MongoDB Atlas."""
-    all_data = _get_room_doc(room_id)
-    participants = {}
-    if all_data:
-        for k, v in all_data.items():
-            if k.startswith("participant:"):
-                sid = k[len("participant:"):]
-                participants[sid] = v
-    if participants:
-        return participants
+# ── Per-student queries ─────────────────────────────────────────────────
 
-    legacy_json = all_data.get("participants")
-    if legacy_json:
-        try:
-            return json.loads(legacy_json) if isinstance(legacy_json, str) else legacy_json
-        except Exception:
-            pass
-    return {}
+def _members_query(room_id: str, query: dict, projection: dict):
+    room_id = _room_id(room_id)
+    _ensure_migrated(room_id)
+    members = _members_coll()
+    if members is None:
+        return []
+    try:
+        return list(members.find({"room": room_id, **query}, projection))
+    except Exception as e:
+        print(f"MongoDB member query error: {e}")
+        return []
+
+
+def get_room_participants(room_id: str) -> dict:
+    """{studentId: participant JSON} for every student in the room."""
+    docs = _members_query(room_id, {"participant": {"$exists": True}}, {"sid": 1, "participant": 1})
+    return {doc["sid"]: doc["participant"] for doc in docs}
 
 
 def get_room_leaderboard_dict(room_id: str) -> dict:
-    """Fetch leaderboard dictionary from MongoDB Atlas."""
-    all_data = _get_room_doc(room_id)
-    leaderboard = {}
-    if all_data:
-        for k, v in all_data.items():
-            if k.startswith("score:"):
-                sid = k[len("score:"):]
-                try:
-                    leaderboard[sid] = float(v) if "." in str(v) else int(v)
-                except Exception:
-                    leaderboard[sid] = 0
-    if leaderboard:
-        return leaderboard
-
-    legacy_json = all_data.get("leaderboard")
-    if legacy_json:
+    """{studentId: score} for students that have a score."""
+    docs = _members_query(room_id, {"scoreRaw": {"$exists": True}}, {"sid": 1, "scoreRaw": 1})
+    out = {}
+    for doc in docs:
+        raw = doc.get("scoreRaw")
         try:
-            return json.loads(legacy_json) if isinstance(legacy_json, str) else legacy_json
-        except Exception:
-            pass
-    return {}
+            out[doc["sid"]] = float(raw) if "." in str(raw) else int(raw)
+        except (TypeError, ValueError):
+            out[doc["sid"]] = 0
+    return out
 
 
 def get_room_kicked_dict(room_id: str) -> dict:
-    """Fetch kicked dictionary from MongoDB Atlas."""
-    all_data = _get_room_doc(room_id)
-    kicked = {}
-    if all_data:
-        for k, v in all_data.items():
-            if k.startswith("kicked:"):
-                sid = k[len("kicked:"):]
-                kicked[sid] = v
-    if kicked:
-        return kicked
+    """{studentId: reason} for removed or blocked students."""
+    docs = _members_query(room_id, {"kicked": {"$exists": True}}, {"sid": 1, "kicked": 1})
+    return {doc["sid"]: doc["kicked"] for doc in docs}
 
-    legacy_json = all_data.get("kicked")
-    if legacy_json:
-        try:
-            parsed = json.loads(legacy_json) if isinstance(legacy_json, str) else legacy_json
-            if isinstance(parsed, list):
-                return {sid: "Removed by Mentor" for sid in parsed}
-            return parsed
-        except Exception:
-            pass
-    return {}
+
+def get_participant(room_id: str, student_id: str):
+    """One student's participant JSON (single indexed read)."""
+    return _get_member(_room_id(room_id), str(student_id), {"participant": 1}).get("participant")
+
+
+def get_kick_reason(room_id: str, student_id: str):
+    """The student's kick/block reason, or None (single indexed read)."""
+    return _get_member(_room_id(room_id), str(student_id), {"kicked": 1}).get("kicked")
+
+
+def find_member(room_id: str, *, roll_no: str = "", account_id: str = "") -> list:
+    """Students matching a roll number or account (indexed lookups)."""
+    found = {}
+    projection = {"sid": 1, "participant": 1, "kicked": 1}
+    if roll_no:
+        for doc in _members_query(room_id, {"rollNo": str(roll_no).strip().upper()}, projection):
+            found[doc["sid"]] = doc
+    if account_id:
+        for doc in _members_query(room_id, {"accountId": str(account_id)}, projection):
+            found[doc["sid"]] = doc
+    return list(found.values())
+
+
+def count_members(room_id: str) -> int:
+    room_id = _room_id(room_id)
+    _ensure_migrated(room_id)
+    members = _members_coll()
+    if members is None:
+        return 0
+    return members.count_documents({"room": room_id, "participant": {"$exists": True}})
+
+
+def reserve_member_slot(room_id: str, capacity: int) -> bool:
+    """Atomically take one of the room's ``capacity`` seats."""
+    room_id = _room_id(room_id)
+    _ensure_migrated(room_id)
+    coll = _get_rooms_coll()
+    if coll is None:
+        return False
+    if coll.find_one({"_id": room_id, "memberCount": {"$exists": False}}, {"_id": 1}):
+        coll.update_one({"_id": room_id, "memberCount": {"$exists": False}}, {"$set": {"memberCount": count_members(room_id)}})
+    res = coll.update_one({"_id": room_id, "memberCount": {"$lt": int(capacity)}}, {"$inc": {"memberCount": 1}})
+    return res.modified_count == 1
+
+
+def release_member_slot(room_id: str) -> None:
+    coll = _get_rooms_coll()
+    if coll is not None:
+        coll.update_one({"_id": _room_id(room_id), "memberCount": {"$gt": 0}}, {"$inc": {"memberCount": -1}})
+
+
+def kicked_member_rows(room_id: str) -> list:
+    """Records of removed or blocked students only (uses the room_kicked index)."""
+    return _members_query(room_id, {"kicked": {"$exists": True}}, {"sid": 1, "participant": 1, "kicked": 1})
+
+
+def list_member_rows(room_id: str, include_submissions: bool = False) -> list:
+    """Compact per-student rows for leaderboards and archives (one query)."""
+    projection = {"sid": 1, "participant": 1, "score": 1, "scoreRaw": 1, "kicked": 1,
+                  "subAnswered": 1, "subCorrect": 1, "subLast": 1}
+    if include_submissions:
+        projection["submissions"] = 1
+    return _members_query(room_id, {}, projection)

@@ -7,7 +7,8 @@ ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
 from services.shared.redis_client import (
-    redis_one, get_room_participants, get_room_leaderboard_dict, get_room_kicked_dict
+    redis_one, get_room_participants, get_room_leaderboard_dict, get_room_kicked_dict,
+    list_member_rows,
 )
 
 class LeaderboardService:
@@ -50,73 +51,69 @@ class LeaderboardService:
                 pass
         return answered, correct, last_sub_time
 
+    @staticmethod
+    def roll_sort_key(row: dict):
+        """Natural roll-number order: "21A2" before "21A10"."""
+        import re
+
+        roll = str(row.get("rollNo") or "").strip()
+        if not roll or roll == "-":
+            return ([(2, "")], str(row.get("studentId") or ""))  # missing roll numbers last
+        parts = re.split(r"(\d+)", roll.upper())
+        return ([(0, int(p)) if p.isdigit() else (1, p) for p in parts if p], str(row.get("studentId") or ""))
+
+    @staticmethod
+    def _rank_key(row: dict):
+        """Higher score first; on equal scores, whoever reached it first
+        (earliest last submission); then a stable id tie-break."""
+        last = row.get("lastSubmission") or 0
+        return (-row["totalScore"], last if last > 0 else float("inf"), row["studentId"])
+
     @classmethod
     def get_room_leaderboard(cls, room_id: str) -> dict:
-        leaderboard_raw = get_room_leaderboard_dict(room_id)
-        participants_raw = get_room_participants(room_id)
-        kicked_raw = get_room_kicked_dict(room_id)
-
+        # One projected query: participant record, score, kick reason and
+        # precomputed submission counters. Submitted code is never loaded.
         ranked = []
-        for sid, score in leaderboard_raw.items():
-            try:
-                total_score = float(score)
-            except Exception:
-                total_score = 0.0
-
-            p_val = participants_raw.get(sid)
+        for doc in list_member_rows(room_id):
+            raw_participant = doc.get("participant")
+            if raw_participant is None and doc.get("scoreRaw") is None:
+                continue  # e.g. a kick record for a student who never joined
             student_info = {"name": "Unknown", "rollNo": "-", "branch": "-", "joinedAt": 0}
-            if p_val:
+            if raw_participant:
                 try:
-                    student_info = json.loads(p_val) if isinstance(p_val, str) else p_val
+                    parsed = json.loads(raw_participant) if isinstance(raw_participant, str) else raw_participant
+                    if isinstance(parsed, dict):
+                        student_info = parsed
                 except Exception:
                     pass
-
-            subs_json = redis_one(["HGET", f"room:{room_id}", f"submissions:{sid}"])
-            subs_raw = json.loads(subs_json) if subs_json else {}
-            answered, correct, last_sub_time = cls._extract_sub_metrics(subs_raw)
-
+            try:
+                total_score = float(doc.get("score") or 0)
+            except (TypeError, ValueError):
+                total_score = 0.0
+            kicked = doc.get("kicked")
             ranked.append({
-                "studentId": sid,
+                "studentId": doc["sid"],
                 "name": student_info.get("name", "Unknown"),
                 "rollNo": student_info.get("rollNo", "-"),
                 "branch": student_info.get("branch", "-"),
                 "totalScore": int(total_score),
-                "answered": answered,
-                "correct": correct,
-                "lastSubmission": last_sub_time,
+                "answered": int(doc.get("subAnswered") or 0),
+                "correct": int(doc.get("subCorrect") or 0),
+                "lastSubmission": int(doc.get("subLast") or 0),
                 "joinedAt": int(student_info.get("joinedAt", 0) or 0),
-                "isBlocked": sid in kicked_raw,
-                "blockReason": kicked_raw.get(sid, ""),
+                "isBlocked": kicked is not None,
+                "blockReason": kicked or "",
                 **cls._proctoring_metrics(student_info),
             })
 
-        for sid, p_val in participants_raw.items():
-            if not any(r["studentId"] == sid for r in ranked):
-                student_info = {"name": "Unknown", "rollNo": "-", "branch": "-", "joinedAt": 0}
-                if p_val:
-                    try:
-                        student_info = json.loads(p_val) if isinstance(p_val, str) else p_val
-                    except Exception:
-                        pass
-                subs_json = redis_one(["HGET", f"room:{room_id}", f"submissions:{sid}"])
-                subs_raw = json.loads(subs_json) if subs_json else {}
-                answered, correct, last_sub_time = cls._extract_sub_metrics(subs_raw)
-                ranked.append({
-                    "studentId": sid,
-                    "name": student_info.get("name", "Unknown"),
-                    "rollNo": student_info.get("rollNo", "-"),
-                    "branch": student_info.get("branch", "-"),
-                    "totalScore": 0,
-                    "answered": answered,
-                    "correct": correct,
-                    "lastSubmission": last_sub_time,
-                    "joinedAt": int(student_info.get("joinedAt", 0) or 0),
-                    "isBlocked": sid in kicked_raw,
-                    "blockReason": kicked_raw.get(sid, ""),
-                    **cls._proctoring_metrics(student_info),
-                })
-
-        ranked.sort(key=lambda r: (-r["totalScore"], r["studentId"]))
+        ranked.sort(key=cls._rank_key)
+        # Competition ranking: equal scores share a rank (1, 2, 2, 4).
+        previous_score = None
+        for position, row in enumerate(ranked, start=1):
+            if row["totalScore"] != previous_score:
+                rank = position
+                previous_score = row["totalScore"]
+            row["rank"] = rank
 
         questions_json = redis_one(["HGET", f"room:{room_id}", "questions"])
         max_score = 0
@@ -208,20 +205,21 @@ class LeaderboardService:
         leaderboard = get_room_leaderboard_dict(room_id)
 
         submissions = {}
-        for sid in participants_raw.keys():
-            subs_json = redis_one(["HGET", f"room:{room_id}", f"submissions:{sid}"])
-            if subs_json:
-                try:
-                    raw_subs = json.loads(subs_json)
-                    parsed_subs = {}
-                    for qid, sub_val in raw_subs.items():
-                        try:
-                            parsed_subs[qid] = json.loads(sub_val) if isinstance(sub_val, str) else sub_val
-                        except Exception:
-                            parsed_subs[qid] = sub_val
-                    submissions[sid] = parsed_subs
-                except Exception:
-                    pass
+        for doc in list_member_rows(room_id, include_submissions=True):
+            subs_json = doc.get("submissions")
+            if doc["sid"] not in participants_raw or not subs_json:
+                continue
+            try:
+                raw_subs = json.loads(subs_json) if isinstance(subs_json, str) else subs_json
+                parsed_subs = {}
+                for qid, sub_val in raw_subs.items():
+                    try:
+                        parsed_subs[qid] = json.loads(sub_val) if isinstance(sub_val, str) else sub_val
+                    except Exception:
+                        parsed_subs[qid] = sub_val
+                submissions[doc["sid"]] = parsed_subs
+            except Exception:
+                pass
 
         return {
             "roomId": room_id,

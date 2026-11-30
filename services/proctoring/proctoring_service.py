@@ -7,15 +7,13 @@ ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
 from services.shared.redis_client import (
-    redis_cmd, redis_one, get_room_participants, get_room_kicked_dict
+    redis_cmd, redis_one, kicked_member_rows
 )
 
 class ProctoringService:
     @staticmethod
     def record_violation(room_id: str, student_id: str, violation_type: str) -> dict:
         p_val = redis_one(["HGET", f"room:{room_id}", f"participant:{student_id}"])
-        if not p_val:
-            p_val = (get_room_participants(room_id) or {}).get(student_id)
         if not p_val:
             raise KeyError("Student not found")
 
@@ -89,8 +87,6 @@ class ProctoringService:
     @staticmethod
     def self_kick(room_id: str, student_id: str, reason: str = "Terminated: Proctoring Rules Violation") -> bool:
         p_val = redis_one(["HGET", f"room:{room_id}", f"participant:{student_id}"])
-        if not p_val:
-            p_val = (get_room_participants(room_id) or {}).get(student_id)
         if p_val:
             try:
                 p = json.loads(p_val) if isinstance(p_val, str) else p_val
@@ -144,8 +140,6 @@ class ProctoringService:
                     pass
 
         p_val = redis_one(["HGET", f"room:{room_id}", f"participant:{student_id}"])
-        if not p_val:
-            p_val = (get_room_participants(room_id) or {}).get(student_id)
         if p_val:
             try:
                 p = json.loads(p_val) if isinstance(p_val, str) else p_val
@@ -172,12 +166,10 @@ class ProctoringService:
         if not raw_mentor or raw_mentor != mentor_id:
             raise PermissionError("Unauthorized")
 
-        kicked_raw = get_room_kicked_dict(room_id)
-        participants_raw = get_room_participants(room_id)
-
         kicked_students = []
-        for sid, reason in kicked_raw.items():
-            p_val = participants_raw.get(sid)
+        # Only the kicked students' records are read (indexed query).
+        for doc in kicked_member_rows(room_id):
+            sid, reason, p_val = doc["sid"], doc.get("kicked"), doc.get("participant")
             if p_val:
                 try:
                     p = json.loads(p_val) if isinstance(p_val, str) else p_val
