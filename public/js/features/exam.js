@@ -149,7 +149,7 @@ const ExamPortal = (() => {
       toggle.setAttribute('title', 'Collapse execution log');
       toggle.textContent = '⌃';
     }
-    updateStudentExecutionCard(`Starting ${String(language || 'program').toUpperCase()} on-device execution…`, { mode: 'local' });
+    updateStudentExecutionCard(`Starting ${String(language || 'program').toUpperCase()} execution on the CodeLeaf server…`, { mode: 'remote' });
   }
 
   function finishStudentExecutionCard() {
@@ -196,7 +196,6 @@ const ExamPortal = (() => {
     execution.stopped = true;
     state.student.executionStopped = true;
     execution.controller.abort();
-    if (typeof ClientExecution !== 'undefined' && ClientExecution.stop) ClientExecution.stop();
     setStudentRunButton(false);
     const status = el('student-console-status');
     if (status) {
@@ -346,53 +345,11 @@ const ExamPortal = (() => {
     return `${imports.join('\n')}\n\n${normalizedDriver.trim()}\n\n${normalizedEditorial.trim()}\n`;
   }
 
-// Mentor-side expected-output generation follows the same policy as normal
-// coding runs: use the student's browser runtime first, and send the complete
-// generation request to the exam API only if the browser
-// runtime is unavailable or produces an error. The server still freezes and
-// stores the final outputs, so this optimization never changes grading rules.
+// Mentor-side expected-output generation runs on the exam API (built-in
+// Vercel runtime first, then Piston/Paiza). The server freezes and stores
+// the final outputs.
 async function generateCodingOutputsWithFallback(language, editorialCode, inputs, templateType, driverCode, onProgress) {
   const normalized = String(language || '').toLowerCase();
-  const canRunLocally = typeof ClientExecution !== 'undefined' && ClientExecution.supports(normalized);
-  const source = normalized === 'java'
-    ? assembleJavaExecutionSource(editorialCode, driverCode, templateType)
-    : (templateType === 'solve_function' && driverCode
-      ? `${editorialCode}\n\n${driverCode}`
-      : editorialCode);
-  let localFailure = '';
-
-  if (canRunLocally) {
-    onProgress?.(`Preparing ${normalized.toUpperCase()} browser runtime…`);
-    const outputs = [];
-    for (let index = 0; index < inputs.length; index += 1) {
-      onProgress?.(`Compiling test case ${index + 1}/${inputs.length} on this device…`);
-      const result = await ClientExecution.run(normalized, source, inputs[index] || '', {
-        timeoutMs: normalized === 'java' || normalized === 'c' || normalized === 'cpp' ? 60000 : 30000,
-        fileName: normalized === 'java' ? 'Main.java' : `main.${normalized}`,
-        // Forward the runtime's real worker events into the Test Cases log.
-        // This keeps the mentor informed about actual setup/compile/run work
-        // instead of displaying a guessed list of static phases.
-        onProgress: progress => {
-          if (progress && progress.detail) onProgress?.(progress.detail);
-        }
-      });
-      if (isExecutionFailure(result)) {
-        localFailure = String(result?.stderr || 'The browser runtime could not generate the expected output.');
-        break;
-      }
-      outputs.push(String(result.stdout || ''));
-      onProgress?.(`Test case ${index + 1}/${inputs.length} completed on this device.`);
-    }
-    if (!localFailure && outputs.length === inputs.length) {
-      onProgress?.('All expected outputs generated on this device.');
-      return { status: 'ok', outputs, executionOrigin: 'local' };
-    }
-    onProgress?.(`On-device generation failed${localFailure ? `: ${localFailure.slice(0, 160)}` : ''}`);
-    onProgress?.('Submitting the test cases to the exam API…');
-  } else {
-    onProgress?.('Browser runtime unavailable; submitting the test cases to the exam API…');
-  }
-
   onProgress?.('The exam API is compiling and running the test cases…');
   const remote = await apiCall(`/api/exam/room/${state.mentor.roomId}/generate_test_cases`, 'POST', {
     language: normalized,
@@ -403,7 +360,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   });
   if (remote.status === 'ok' && remote.outputs) {
     onProgress?.('Server-side expected-output generation completed.');
-    return { ...remote, executionOrigin: 'remote', localFailure };
+    return { ...remote, executionOrigin: 'remote' };
   }
   onProgress?.(`Remote output generation failed: ${remote.error || 'unknown error'}`);
   return remote;
@@ -3332,52 +3289,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     }
   }; // end mentor namespace
 
-  // Execute a coding submission against the exam fixtures without sending
-  // source code to the API. Hidden expected outputs never enter this
-  // function; only stdin fixtures are needed to produce a local transcript.
-  async function executeCodingCasesLocally(question, studentCode, cases, onProgress) {
-    const language = String(question.language || 'python').toLowerCase().trim();
-    const runtimeTimeout = ['java', 'c', 'cpp'].includes(language) ? 120000 : 60000;
-    const driver = (question.templates && question.templates[language])
-      ? question.templates[language].driverCode || ''
-      : '';
-    const source = language === 'java'
-      ? assembleJavaExecutionSource(studentCode, driver, question.templateType)
-      : (question.templateType === 'solve_function' && driver
-        ? `${studentCode}\n\n${driver}`
-        : studentCode);
-    if (typeof ClientExecution === 'undefined') {
-      throw new Error(`Browser runtime module is not loaded for ${language}.`);
-    }
-    if (!ClientExecution.supports(language)) {
-      throw new Error(`No browser runtime is available for ${language}.`);
-    }
-
-    const results = [];
-    for (let index = 0; index < cases.length; index += 1) {
-      const testCase = cases[index] || {};
-      onProgress?.(`Running ${language.toUpperCase()} case ${index + 1}/${cases.length} on this device…`);
-      const result = await ClientExecution.run(language, source, String(testCase.input || ''), {
-        timeoutMs: runtimeTimeout,
-        fileName: language === 'java' ? 'Main.java' : `main.${language}`,
-        onProgress: progress => {
-          if (progress && progress.detail) onProgress?.(progress.detail);
-        }
-      });
-      if (!result) throw new Error(`The ${language} browser runtime did not return a result.`);
-      if (isExecutionFailure(result)) {
-        const detail = String(result.stderr || `exit code ${result.code}`).trim();
-        throw new Error(`${language.toUpperCase()} case ${index + 1} failed: ${detail.slice(0, 800)}`);
-      }
-      results.push({
-        stdout: result.stdout || '',
-        stderr: result.stderr || '',
-        code: result.code === undefined ? 1 : result.code,
-      });
-    }
-    return results;
-  }
-
   // ── STUDENT NAMESPACE ──────────────────────────────────────────────────────
   const studentNS = {
 
@@ -4368,7 +4279,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
         setStudentRunButton(true);
         startStudentExecutionCard(q.language);
-        setExamExecutionOrigin('local');
+        setExamExecutionOrigin('remote');
         el('student-console-status').style.color = 'var(--text3)';
         const codingLanguage = String(q.language || 'python').toLowerCase().trim();
 
@@ -4382,189 +4293,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           }
         }
 
-        // Run Python in the same isolated browser worker runtime used by the
-        // compiled languages. This avoids Skulpt's exam-specific input and
-        // execution-limit behaviour while keeping Python on-device.
-        if (codingLanguage === 'python' && typeof ClientExecution !== 'undefined' && ClientExecution.supports('python')) {
-          const runLocalCases = async () => {
-            const results = [];
-            for (const inp of stdins) {
-              const res = await ClientExecution.run('python', codeToExecute, inp, {
-                timeoutMs: 60000,
-                signal: execution.controller.signal,
-                onProgress: progress => {
-                  if (progress && progress.detail) {
-                    console.info('[CodeLeaf exam]', progress.detail);
-                    updateStudentExecutionCard(progress.detail, { mode: 'local' });
-                  }
-                }
-              });
-              if (!res) throw new Error('The Python browser runtime returned no result.');
-              if (res.aborted || studentExecutionStopped(execution)) return { aborted: true };
-              results.push({
-                stdout: res.stdout || '',
-                stderr: res.stderr || '',
-                code: res.code,
-                executionFailure: res.executionFailure === true,
-                output: res.stdout || res.stderr || ''
-              });
-            }
-            return results;
-          };
-
-          await runLocalCases().then(async results => {
-            if (results?.aborted || studentExecutionStopped(execution)) return;
-            let finalResults = results;
-            let usedRemoteFallback = false;
-            const localFailed = results.some(isExecutionFailure);
-            if (localFailed && stdins.length > 0) {
-              usedRemoteFallback = true;
-              const failedResult = results.find(isExecutionFailure);
-              const reason = failedResult?.stderr || `on-device Python exited with code ${failedResult?.code ?? 'unknown'}`;
-              setExamExecutionOrigin('remote', true, `On-device execution failed: ${reason}`);
-              updateStudentExecutionCard(`Remote fallback started: ${reason}`, { mode: 'remote', kind: 'error' });
-              const fallback = await apiCall(`/api/exam/room/${state.student.roomId}/run`, 'POST', {
-                studentId: state.student.studentId,
-                questionId: q.id,
-                language: q.language,
-                code: query,
-                stdins
-              }, { signal: execution.controller.signal });
-              if (studentExecutionStopped(execution)) return;
-              if (fallback.status === 'ok' && fallback.results) {
-                finalResults = fallback.results;
-                updateStudentExecutionCard('Server-side execution completed.', { mode: 'remote', kind: 'done' });
-              } else {
-                updateStudentExecutionCard(`Server-side execution failed: ${fallback.error || 'unknown error'}`, { mode: 'remote', kind: 'error' });
-              }
-            }
-            el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
-            el('student-run-btn').disabled = false;
-
-            state.student.runResults = state.student.runResults || {};
-            sampleCases.forEach((tc, i) => {
-              state.student.runResults[`${q.id}-case-${i}`] = finalResults[i];
-            });
-
-            if (hasCustomInput) {
-              setExamExecutionOrigin('remote');
-              const customResult = await apiCall(`/api/exam/room/${state.student.roomId}/question/${q.id}/custom-verify`, 'POST', {
-                studentId: state.student.studentId,
-                language: q.language,
-                code: query,
-                stdin: customInputVal
-              }, { signal: execution.controller.signal });
-              if (studentExecutionStopped(execution)) return;
-              if (customResult.status === 'ok' && customResult.results && customResult.results[0]) {
-                state.student.runResults[`${q.id}-custom`] = {
-                  ...customResult.results[0],
-                  customVerdict: customResult.verdict,
-                  expectedOutput: customResult.expectedOutput || ''
-                };
-              }
-            } else {
-              setExamExecutionOrigin(usedRemoteFallback ? 'remote' : 'local', false);
-            }
-
-            finishStudentExecutionCard();
-            studentNS.initConsoleTabs();
-            const tabId = state.student.activeConsoleTab || 'case-0';
-            studentNS.selectConsoleTab(tabId);
-          });
-          return;
-        }
-
-        // C/C++ sample runs can use the same browser-side WebAssembly
-        // compiler as the normal workspace. Submission/grading still uses
-        // the authoritative server path below, so local execution cannot
-        // affect the exam verdict.
-        let localFailureReason = '';
-        if (['c', 'cpp', 'java'].includes(codingLanguage) &&
-            typeof ClientExecution !== 'undefined' && ClientExecution.supports(codingLanguage)) {
-          const localResults = [];
-          let localRuntimeAvailable = true;
-          for (const inp of stdins) {
-            const local = await ClientExecution.run(codingLanguage, codeToExecute, inp, {
-              timeoutMs: 120000,
-              signal: execution.controller.signal,
-              onProgress: progress => {
-                if (progress && progress.detail) {
-                  console.info('[CodeLeaf exam]', progress.detail);
-                  updateStudentExecutionCard(progress.detail, { mode: 'local' });
-                }
-              }
-            });
-            if (local?.aborted || studentExecutionStopped(execution)) return;
-            if (!local) {
-              localRuntimeAvailable = false;
-              localFailureReason = 'The browser runtime returned no result.';
-              break;
-            }
-            if (Number(local.code) !== 0 || String(local.stderr || '').trim()) {
-              localFailureReason = String(local.stderr || `on-device ${codingLanguage.toUpperCase()} exited with code ${local.code}`).trim();
-            }
-            localResults.push({
-              stdout: local.stdout || '',
-              stderr: local.stderr || '',
-              code: local.code,
-              output: local.stdout || local.stderr || ''
-            });
-          }
-
-          const localExecutionFailed = localResults.some(shouldFallbackToRemote);
-          const localCompilationFailed = localResults.some(result => (
-            isExecutionFailure(result) && !shouldFallbackToRemote(result)
-          ));
-          if (localRuntimeAvailable && !localExecutionFailed) {
-            el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
-            el('student-run-btn').disabled = false;
-            setExamExecutionOrigin('local', false);
-            state.student.runResults = state.student.runResults || {};
-            sampleCases.forEach((tc, i) => {
-              state.student.runResults[`${q.id}-case-${i}`] = localResults[i];
-            });
-            if (hasCustomInput) {
-              setExamExecutionOrigin('remote');
-              const customResult = await apiCall(`/api/exam/room/${state.student.roomId}/question/${q.id}/custom-verify`, 'POST', {
-                studentId: state.student.studentId,
-                language: q.language,
-                code: query,
-                stdin: customInputVal
-              }, { signal: execution.controller.signal });
-              if (studentExecutionStopped(execution)) return;
-              if (customResult.status === 'ok' && customResult.results && customResult.results[0]) {
-                state.student.runResults[`${q.id}-custom`] = {
-                  ...customResult.results[0],
-                  customVerdict: customResult.verdict,
-                  expectedOutput: customResult.expectedOutput || ''
-                };
-              }
-            }
-            studentNS.initConsoleTabs();
-            const tabId = state.student.activeConsoleTab || 'case-0';
-            studentNS.selectConsoleTab(tabId);
-            finishStudentExecutionCard();
-            return;
-          }
-
-          // Preserve user-authored syntax/type/compile diagnostics locally.
-          // Only browser-runtime or unsupported-module failures should use
-          // the remote worker.
-          if (localRuntimeAvailable && localCompilationFailed && !localExecutionFailed) {
-            el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
-            el('student-run-btn').disabled = false;
-            setExamExecutionOrigin('local', false);
-            state.student.runResults = state.student.runResults || {};
-            sampleCases.forEach((tc, i) => {
-              if (localResults[i]) state.student.runResults[`${q.id}-case-${i}`] = localResults[i];
-            });
-            studentNS.initConsoleTabs();
-            studentNS.selectConsoleTab(state.student.activeConsoleTab || 'case-0');
-            finishStudentExecutionCard();
-            return;
-          }
-        }
-
         if (stdins.length === 0 && !hasCustomInput) {
           el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
           el('student-run-btn').disabled = false;
@@ -4573,16 +4301,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           return;
         }
 
-        console.warn('[CodeLeaf exam] On-device run unavailable or failed; using remote fallback.', {
-          language: codingLanguage || q.language,
-          sampleCount: stdins.length,
-          runtimeAvailable: typeof ClientExecution !== 'undefined' && ClientExecution.supports(codingLanguage)
-        });
-        const fallbackReason = typeof ClientExecution === 'undefined'
-          ? 'Browser execution runtime was not loaded.'
-          : (localFailureReason || `On-device ${codingLanguage.toUpperCase() || 'code'} runtime failed or timed out.`);
-        setExamExecutionOrigin('remote', true, `On-device execution failed: ${fallbackReason}`);
-        updateStudentExecutionCard(`Remote fallback started: ${fallbackReason}`, { mode: 'remote', kind: 'error' });
+        updateStudentExecutionCard('Running program on the exam server…', { mode: 'remote', kind: 'active' });
         const res = await apiCall(`/api/exam/room/${state.student.roomId}/run`, 'POST', {
           studentId: state.student.studentId,
           questionId: q.id,
@@ -4810,63 +4529,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         body.code = cm ? cm.getValue() : '';
         body.language = q.language;
 
-        // Official coding submissions use the browser runtime first. The
-        // server receives only the execution transcript and compares it with
-        // its private frozen answers; it does not execute the editorial code
-        // or call an external provider for a healthy local run.
-        try {
-          if (submitBtn) submitBtn.textContent = 'Running locally...';
-          startStudentExecutionCard(q.language);
-          setExamExecutionOrigin('local');
-          console.info('[CodeLeaf exam] Starting on-device grading transcript.', {
-            questionId: q.id,
-            language: q.language,
-            sourceLength: body.code.length
-          });
-          const gradingInputs = await apiCall(
-            `/api/exam/room/${state.student.roomId}/question/${q.id}/grading-inputs`,
-            'POST',
-            { studentId: state.student.studentId }
-          );
-          if (gradingInputs.status !== 'ok' || !Array.isArray(gradingInputs.cases)) {
-            throw new Error(gradingInputs.error || 'Unable to prepare grading inputs.');
-          }
-          const localResults = await executeCodingCasesLocally(
-            q,
-            body.code,
-            gradingInputs.cases,
-            detail => updateStudentExecutionCard(detail, { mode: 'local' })
-          );
-          const localFailed = localResults.some(isExecutionFailure);
-          if (!localFailed && localResults.length === gradingInputs.cases.length) {
-            body.clientResults = localResults;
-            body.clientExecution = 'on-device';
-            console.info('[CodeLeaf exam] On-device grading transcript complete.', {
-              questionId: q.id,
-              cases: localResults.length
-            });
-          } else {
-            body.clientExecution = 'remote-fallback';
-            setExamExecutionOrigin('remote', true, 'On-device grading returned an incomplete or failed transcript.');
-            console.warn('[CodeLeaf exam] On-device grading returned an incomplete/failed transcript.', {
-              questionId: q.id,
-              expectedCases: gradingInputs.cases.length,
-              actualResults: localResults.length,
-              failed: localFailed
-            });
-          }
-        } catch (localError) {
-          // The API executes grading cases directly when the browser cannot
-          // produce a complete local transcript.
-          body.clientExecution = 'remote-fallback';
-          body.clientExecutionError = String(localError.message || localError).slice(0, 500);
-          setExamExecutionOrigin('remote', true, `On-device grading failed: ${body.clientExecutionError}`);
-          console.error('[CodeLeaf exam] On-device grading failed; server-side execution will be used.', {
-            questionId: q.id,
-            language: q.language,
-            error: body.clientExecutionError
-          });
-        }
+        // The server compiles and grades the submission against its private
+        // test cases; the browser never receives hidden inputs or outputs.
+        if (submitBtn) submitBtn.textContent = 'Grading on server...';
+        startStudentExecutionCard(q.language);
+        setExamExecutionOrigin('remote');
       } else {
         const cm = state.student.examEditor;
         body.query = cm ? cm.getValue() : '';

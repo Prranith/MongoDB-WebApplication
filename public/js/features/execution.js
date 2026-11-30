@@ -43,7 +43,6 @@ function stopWorkspaceExecution() {
   if (!execution) return false;
   execution.stopped = true;
   execution.controller.abort();
-  if (typeof ClientExecution !== 'undefined' && ClientExecution.stop) ClientExecution.stop();
   stopExecutionProgress();
   setWorkspaceRunButton(false);
   const status = document.getElementById('console-status');
@@ -902,65 +901,6 @@ function toggleFavHistory(id, event) {
   }
 }
 
-function runPythonLocally(code, stdin, onFinish) {
-  let stdout = '';
-  let stderr = '';
-  const stdinLines = stdin.split('\n');
-  let stdinIndex = 0;
-  
-  function builtinRead(x) {
-    if (Sk.builtinFiles === undefined || Sk.builtinFiles["files"][x] === undefined)
-      throw "File not found: '" + x + "'";
-    return Sk.builtinFiles["files"][x];
-  }
-  
-  Sk.configure({
-    output: function(text) {
-      stdout += text;
-    },
-    read: builtinRead,
-    inputfun: function(prompt) {
-      if (stdinIndex < stdinLines.length) {
-        return stdinLines[stdinIndex++];
-      }
-      return '';
-    },
-    timeoutMsg: function() {
-      return "Timeout: Infinite loop or execution took too long.";
-    }
-  });
-  
-  Sk.execLimit = 5000; // 5s execution limit
-  
-  const start = performance.now();
-  const myPromise = Sk.misceval.asyncToPromise(function() {
-    return Sk.importMainWithBody("<stdin>", false, code, true);
-  });
-  
-  myPromise.then(
-    function(module) {
-      const duration = (performance.now() - start).toFixed(2);
-      onFinish({
-        status: 'ok',
-        code: 0,
-        stdout: stdout,
-        stderr: '',
-        duration: duration
-      });
-    },
-    function(err) {
-      const duration = (performance.now() - start).toFixed(2);
-      onFinish({
-        status: 'ok',
-        code: 1,
-        stdout: stdout,
-        stderr: err.toString(),
-        duration: duration
-      });
-    }
-  );
-}
-
 let executionProgressTimer = null;
 let executionCliLines = [];
 
@@ -999,7 +939,7 @@ function setExecutionOrigin(origin, language, running, detail) {
   const label = isLocal ? 'Local execution' : 'Remote execution';
   const message = detail || (isLocal
     ? 'CodeLeaf is executing this program on your device.'
-    : 'CodeLeaf is executing this program on a dedicated CodeLeaf execution worker.');
+    : 'CodeLeaf is executing this program on the CodeLeaf server.');
   const statEl = document.getElementById('console-status');
   const stateClass = isLocal ? 'execution-origin-local' : 'execution-origin-remote';
 
@@ -1057,7 +997,7 @@ async function runPlaygroundCode(language, code, stdin) {
   if (outView) outView.innerHTML = '';
   const logView = document.getElementById('execution-log-output');
   if (logView) logView.innerHTML = '';
-  appendExecutionCli('[codeleaf] Selecting the safest available execution runtime…');
+  appendExecutionCli('[codeleaf] Sending the program to the CodeLeaf execution service…');
 
   const runBtn = workspaceRunButton();
   setWorkspaceRunButton(true);
@@ -1099,6 +1039,8 @@ async function runPlaygroundCode(language, code, stdin) {
         outView.scrollTop = outView.scrollHeight;
       }
       if (fallbackNotice) appendExecutionCli(`[codeleaf] [fallback] ${fallbackNotice}`);
+      const engineLabels = { 'codeleaf-vercel': 'CodeLeaf built-in runtime', piston: 'Piston (external fallback)', paiza: 'Paiza (external fallback)', quickjs: 'CodeLeaf JavaScript sandbox' };
+      if (d.engine && engineLabels[d.engine]) appendExecutionCli(`[codeleaf] Executed by: ${engineLabels[d.engine]}`);
 
       saveToHistory(`${language.toUpperCase()} Code Run`, isError ? 'error' : 'ok', 0, duration);
     } else {
@@ -1110,51 +1052,8 @@ async function runPlaygroundCode(language, code, stdin) {
     }
   };
 
-  // Normal workspace Python, C, C++ and Java runs use browser WebAssembly workers.
-  // Exams intentionally use their server-side authoritative path in exam.js.
-  if (typeof ClientExecution !== 'undefined' && ClientExecution.supports(language)) {
-    setExecutionOrigin('local', language, true);
-    const clientTimeout = language === 'java' || language === 'c' || language === 'cpp' ? 60000 : 8000;
-    const clientResult = await ClientExecution.run(language, code, stdin, {
-      timeoutMs: clientTimeout,
-      fileName: S.activeFile || 'Main.java',
-      strictJavaFilename: language === 'java',
-      signal: execution.controller.signal,
-      onProgress: updateExecutionProgress
-    });
-    if (workspaceExecutionStopped(execution)) return;
-    if (clientResult) {
-      const shouldFallbackToRemote = clientResult.runtime === 'codeleaf-browser'
-        || clientResult.executionFailure === true
-        || clientResult.fallbackEligible === true;
-      if (!shouldFallbackToRemote) {
-        clientResult.executionOrigin = 'local';
-        handleOutput(clientResult, clientResult.duration);
-        return;
-      }
-      const localFailure = clientResult.stderr || 'The browser runtime could not execute this program.';
-      setExecutionOrigin('remote', language, true, 'On-device runtime unavailable; switching to the execution service.');
-      updateExecutionProgress({ detail: 'Submitting program to the execution service…' });
-      try {
-        const start = performance.now();
-        const d = await fetchAPI('/api/sandbox/run', {
-          method: 'POST',
-          body: JSON.stringify({ language, code, stdin, filename: S.activeFile || '' }),
-          signal: execution.controller.signal
-        });
-        if (workspaceExecutionStopped(execution)) return;
-        updateExecutionProgress({ detail: 'Execution service completed the run.' });
-        d.executionOrigin = 'remote';
-        handleOutput(d, (performance.now() - start).toFixed(2), `On-device attempt: ${localFailure}`);
-        return;
-      } catch (err) {
-        if (workspaceExecutionStopped(execution)) return;
-        handleOutput({ status: 'ok', code: 1, stderr: `On-device attempt failed: ${localFailure}\nExecution service request failed: ${err.message || err}`, executionOrigin: 'remote' }, 0, localFailure);
-        return;
-      }
-    }
-  }
-
+  // All languages run on the CodeLeaf server: the built-in Vercel runtime
+  // first, then Piston/Paiza when a program needs something it lacks.
   try {
     setExecutionOrigin('remote', language, true);
     const start = performance.now();

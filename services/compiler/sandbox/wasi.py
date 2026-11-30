@@ -1,0 +1,336 @@
+"""Shared wasmtime infrastructure for the in-function code sandbox.
+
+Untrusted programs (CPython, clang, wasm-ld and the user's compiled C/C++)
+run as WebAssembly modules under wasmtime's WASI implementation. A guest can
+only see the directories explicitly preopened for it, receives only the
+environment variables passed here, has no sockets, and is stopped by an
+epoch deadline (time), a store limit (memory) and an output cap.
+"""
+
+from __future__ import annotations
+
+import atexit
+import errno
+import hashlib
+import os
+import platform
+import shutil
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable, Optional
+
+ROOT = Path(__file__).resolve().parents[3]
+RUNTIME_DIR = Path(os.getenv("CODELEAF_RUNTIME_DIR") or (ROOT / "runtimes"))
+CACHE_ROOT = Path(os.getenv("CODELEAF_RUNTIME_CACHE") or (Path(tempfile.gettempdir()) / "codeleaf-runtimes"))
+TICK_SECONDS = 0.01
+
+
+class SandboxUnavailable(RuntimeError):
+    """The in-function runtime cannot run this request; use the fallback chain."""
+
+
+@dataclass
+class WasiResult:
+    exit_code: int
+    stdout: bytes
+    stderr: bytes
+    timed_out: bool = False
+    trap: str = ""
+    output_truncated: bool = False
+    duration: float = 0.0
+
+
+@dataclass
+class _State:
+    engine: object = None
+    linker: object = None
+    modules: dict = field(default_factory=dict)
+
+
+_state = _State()
+_engine_lock = threading.Lock()
+_module_locks: dict[str, threading.Lock] = {}
+_module_locks_guard = threading.Lock()
+_extract_lock = threading.Lock()
+_run_slots = threading.BoundedSemaphore(max(1, int(os.getenv("CODELEAF_SANDBOX_CONCURRENCY", "4"))))
+
+
+def _wasmtime():
+    try:
+        import wasmtime  # noqa: WPS433 - optional heavy dependency
+    except Exception as exc:  # pragma: no cover - depends on deployment
+        raise SandboxUnavailable(f"wasmtime is not installed: {exc}") from exc
+    return wasmtime
+
+
+def wasmtime_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("wasmtime")
+    except Exception:
+        return "unknown"
+
+
+def make_config():
+    """Engine configuration. Precompiled artifacts must use the same settings."""
+    wasmtime = _wasmtime()
+    config = wasmtime.Config()
+    config.epoch_interruption = True
+    config.parallel_compilation = True
+    return config
+
+
+def engine():
+    if _state.engine is not None:
+        return _state.engine
+    with _engine_lock:
+        if _state.engine is None:
+            wasmtime = _wasmtime()
+            eng = wasmtime.Engine(make_config())
+            linker = wasmtime.Linker(eng)
+            linker.define_wasi()
+
+            def tick():
+                while _state.engine is not None:
+                    time.sleep(TICK_SECONDS)
+                    try:
+                        eng.increment_epoch()
+                    except Exception:
+                        return
+
+            _state.linker = linker
+            _state.engine = eng
+            threading.Thread(target=tick, name="codeleaf-wasm-epoch", daemon=True).start()
+            atexit.register(_shutdown)
+    return _state.engine
+
+
+def _shutdown() -> None:
+    """Release wasmtime objects before interpreter teardown frees ctypes."""
+    modules, _state.modules = _state.modules, {}
+    for module in modules.values():
+        try:
+            module.close()
+        except Exception:
+            pass
+    linker, _state.linker = _state.linker, None
+    if linker is not None:
+        try:
+            linker.close()
+        except Exception:
+            pass
+    _state.engine = None
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()[:16]
+
+
+def cache_key(name: str, source: Path) -> str:
+    return f"{name}-wasmtime{wasmtime_version()}-{platform.system().lower()}-{platform.machine().lower()}-{_file_digest(source)}"
+
+
+def load_module(name: str, source: Path, read_bytes: Callable[[], bytes]):
+    """Return a compiled module, using the shipped or /tmp artifact cache.
+
+    Compiling clang with Cranelift takes several seconds, so each compiled
+    module is serialized once per instance. A module that cannot be
+    deserialized (different wasmtime build or CPU) is simply recompiled.
+    """
+    cached = _state.modules.get(name)
+    if cached is not None:
+        return cached
+    with _module_locks_guard:
+        lock = _module_locks.setdefault(name, threading.Lock())
+    with lock:
+        cached = _state.modules.get(name)
+        if cached is not None:
+            return cached
+        wasmtime = _wasmtime()
+        eng = engine()
+        if not source.is_file():
+            raise SandboxUnavailable(f"runtime asset is missing: {source.name}")
+        key = cache_key(name, source)
+        candidates = [RUNTIME_DIR / "precompiled" / f"{key}.cwasm", CACHE_ROOT / "modules" / f"{key}.cwasm"]
+        module = None
+        for candidate in candidates:
+            if candidate.is_file():
+                try:
+                    module = wasmtime.Module.deserialize_file(eng, str(candidate))
+                    break
+                except Exception:
+                    if candidate.parent == CACHE_ROOT / "modules":
+                        candidate.unlink(missing_ok=True)
+        if module is None:
+            try:
+                module = wasmtime.Module(eng, read_bytes())
+            except Exception as exc:
+                raise SandboxUnavailable(f"could not compile {name} runtime: {exc}") from exc
+            target = CACHE_ROOT / "modules" / f"{key}.cwasm"
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                partial = target.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+                partial.write_bytes(module.serialize())
+                os.replace(partial, target)
+            except OSError:
+                pass  # The cache is an optimization; a read-only /tmp is fine.
+        _state.modules[name] = module
+        return module
+
+
+def compile_module(wasm: bytes):
+    """Compile a small user-produced module (for example a linked C program)."""
+    wasmtime = _wasmtime()
+    return wasmtime.Module(engine(), wasm)
+
+
+def extract_once(name: str, source: Path, extract: Callable[[Path, Path], None]) -> Path:
+    """Extract an archive into the runtime cache exactly once per instance."""
+    if not source.is_file():
+        raise SandboxUnavailable(f"runtime asset is missing: {source.name}")
+    target = CACHE_ROOT / f"{name}-{_file_digest(source)}"
+    marker = target / ".complete"
+    if marker.is_file():
+        return target
+    with _extract_lock:
+        if marker.is_file():
+            return target
+        staging = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=str(_ensure_dir(CACHE_ROOT))))
+        try:
+            extract(source, staging)
+            (staging / ".complete").write_text("ok", encoding="utf-8")
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            os.replace(staging, target)
+        except Exception as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise SandboxUnavailable(f"could not unpack {source.name}: {exc}") from exc
+    return target
+
+
+def _ensure_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def new_workdir(prefix: str) -> Path:
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=str(_ensure_dir(CACHE_ROOT / "work"))))
+
+
+def _capture(buffer: bytearray, limit: int, flags: dict) -> Callable[[bytes], int]:
+    def write(data: bytes) -> int:
+        room = limit - len(buffer)
+        if room <= 0:
+            flags["truncated"] = True
+            return -errno.EIO
+        buffer.extend(data[:room])
+        if len(data) > room:
+            flags["truncated"] = True
+            return -errno.EIO
+        return len(data)
+
+    return write
+
+
+def run_wasi(
+    module,
+    argv: list[str],
+    *,
+    preopens: Iterable[tuple[Path, str, bool]] = (),
+    stdin: bytes = b"",
+    env: Optional[dict[str, str]] = None,
+    timeout: float = 10.0,
+    memory_limit: int = 256 << 20,
+    output_limit: int = 1 << 20,
+    workdir: Optional[Path] = None,
+) -> WasiResult:
+    """Run a WASI command module to completion inside a fresh store."""
+    wasmtime = _wasmtime()
+    eng = engine()
+    own_dir = workdir is None
+    scratch = new_workdir("run-") if own_dir else workdir
+    stdin_path = scratch / f".stdin-{threading.get_ident()}-{time.monotonic_ns()}"
+    stdin_path.write_bytes(stdin or b"")
+    stdout, stderr = bytearray(), bytearray()
+    flags = {"truncated": False}
+    wasi = wasmtime.WasiConfig()
+    wasi.argv = list(argv)
+    wasi.env = list((env or {}).items())
+    for host, guest, writable in preopens:
+        wasi.preopen_dir(str(host), guest, bool(writable))
+    wasi.stdin_file = str(stdin_path)
+    wasi.stdout_custom = _capture(stdout, output_limit, flags)
+    wasi.stderr_custom = _capture(stderr, output_limit, flags)
+
+    exit_code = 0
+    timed_out = False
+    trap = ""
+    started = time.monotonic()
+    with _run_slots:
+        store = wasmtime.Store(eng)
+        try:
+            store.set_wasi(wasi)
+            store.set_limits(memory_size=memory_limit, table_elements=1 << 20, instances=4, tables=8, memories=2)
+            store.set_epoch_deadline(max(1, int(timeout / TICK_SECONDS)))
+            instance = _state.linker.instantiate(store, module)
+            instance.exports(store)["_start"](store)
+        except wasmtime.ExitTrap as exc:
+            exit_code = int(exc.code)
+        except wasmtime.Trap as exc:
+            message = str(exc)
+            code = getattr(exc, "trap_code", None)
+            if code == getattr(wasmtime.TrapCode, "INTERRUPT", object()) or "interrupt" in message.lower():
+                timed_out = True
+                exit_code = 124
+            else:
+                exit_code = 134
+                trap = _trap_summary(message)
+        except wasmtime.WasmtimeError as exc:
+            message = str(exc)
+            if "interrupt" in message.lower():
+                timed_out = True
+                exit_code = 124
+            else:
+                exit_code = 134
+                trap = _trap_summary(message)
+        finally:
+            store.close()
+            wasi = None
+            stdin_path.unlink(missing_ok=True)
+            if own_dir:
+                shutil.rmtree(scratch, ignore_errors=True)
+    return WasiResult(
+        exit_code=exit_code,
+        stdout=bytes(stdout),
+        stderr=bytes(stderr),
+        timed_out=timed_out,
+        trap=trap,
+        output_truncated=flags["truncated"],
+        duration=time.monotonic() - started,
+    )
+
+
+def _trap_summary(message: str) -> str:
+    lowered = message.lower()
+    for marker, text in (
+        ("call stack exhausted", "stack overflow"),
+        ("stack overflow", "stack overflow"),
+        ("out of bounds memory access", "invalid memory access (segmentation fault)"),
+        ("unreachable", "program aborted"),
+        ("integer divide by zero", "integer division by zero"),
+        ("integer overflow", "integer overflow"),
+        ("indirect call", "invalid function call"),
+        ("memory", "memory limit exceeded"),
+    ):
+        if marker in lowered:
+            return text
+    first = message.strip().splitlines()[0] if message.strip() else "runtime error"
+    return first[:200]

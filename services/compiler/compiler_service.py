@@ -1,9 +1,6 @@
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -142,137 +139,125 @@ class CompilerService:
             parts.append(driver_body)
         return "\n\n".join(parts)
 
-    @classmethod
     @staticmethod
-    def _result(stdout="", stderr="", code=0):
+    def _result(stdout="", stderr="", code=0, engine=""):
         stdout = str(stdout or "")
         stderr = str(stderr or "")
-        return {
+        result = {
             "stdout": stdout,
             "stderr": stderr,
             "code": int(code or 0),
             "output": stdout if stdout else stderr,
         }
+        if engine:
+            result["engine"] = engine
+        return result
 
-    @classmethod
-    def run_local_code(cls, language: str, code: str, stdin: str = "", filename: str = "", strict_java_filename: bool = False):
-        """Compile and run code inside the process handling the execution request.
-
-        This method deliberately has no network execution fallback. The
-        process must have the requested language toolchain installed.
-        """
-        language = str(language or "").strip().lower()
-        if language not in {"python", "c", "cpp", "java"}:
-            return cls._result(stderr=f"Unsupported language: {language}", code=1)
-
-        timeout = max(1, int(os.getenv("CODE_EXECUTION_TIMEOUT_SECONDS", "8")))
-        source = str(code or "")
-        stdin = str(stdin or "")
-        with tempfile.TemporaryDirectory(prefix="codeleaf-exec-") as temp_dir:
-            root = Path(temp_dir)
-            if language == "python":
-                source_path = root / "main.py"
-                compile_cmd = None
-                run_cmd = [sys.executable, str(source_path)]
-            elif language == "c":
-                source_path = root / "main.c"
-                binary_path = root / "main"
-                compile_cmd = [shutil.which("gcc") or "gcc", "-std=c11", "-O2", "-pipe", str(source_path), "-o", str(binary_path)]
-                run_cmd = [str(binary_path)]
-            elif language == "cpp":
-                source_path = root / "main.cpp"
-                binary_path = root / "main"
-                compile_cmd = [shutil.which("g++") or "g++", "-std=c++17", "-O2", "-pipe", str(source_path), "-o", str(binary_path)]
-                run_cmd = [str(binary_path)]
-            else:
-                supplied_name = Path(str(filename or "")).name
-                if strict_java_filename:
-                    if not supplied_name or supplied_name.lower() == ".java" or not supplied_name.lower().endswith(".java"):
-                        return cls._result(stderr="Java playground code must be run from a .java file. Rename the file to match the public class name.", code=1)
-                    file_stem = Path(supplied_name).stem
-                    if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", file_stem):
-                        return cls._result(stderr=f"Invalid Java filename '{supplied_name}'. Use a valid Java class filename such as Solution.java.", code=1)
-                    public_declaration = re.search(
-                        r"\bpublic\s+(?:abstract\s+|final\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)",
-                        re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL),
-                    )
-                    if public_declaration and public_declaration.group(1) != file_stem:
-                        return cls._result(
-                            stderr=f"Java filename/class mismatch: public class {public_declaration.group(1)} must be saved as {public_declaration.group(1)}.java, or change the public class to {file_stem}.",
-                            code=1,
-                        )
-                    if public_declaration:
-                        entry_class = public_declaration.group(1)
-                    else:
-                        # Do not assume the filename is the class name. That
-                        # would turn a clear source error into a confusing
-                        # runtime failure (and historically caused Main.java
-                        # style rewrites). Require the runnable class to match
-                        # the submitted Java filename as well.
-                        entry_class = cls._java_entry_class(source, "")
-                        if not entry_class:
-                            return cls._result(stderr="No Java class declaration was found in the submitted source.", code=1)
-                        if entry_class != file_stem:
-                            return cls._result(
-                                stderr=f"Java filename/class mismatch: class {entry_class} must be saved as {entry_class}.java, or change the class to {file_stem}.",
-                                code=1,
-                            )
-                    source_path = root / supplied_name
-                else:
-                    entry_class = cls._java_entry_class(source, filename)
-                    source_path = root / f"{entry_class}.java"
-                if not entry_class:
-                    return cls._result(stderr="No Java class declaration was found in the submitted source.", code=1)
-                compile_cmd = [shutil.which("javac") or "javac", "-encoding", "UTF-8", str(source_path)]
-                run_cmd = [shutil.which("java") or "java", "-cp", str(root), entry_class]
-
-            source_path.write_text(source, encoding="utf-8")
-            safe_env = {
-                "PATH": os.getenv("PATH", ""),
-                "LANG": "C.UTF-8",
-                "LC_ALL": "C.UTF-8",
-                "HOME": str(root),
-                # GCC/G++ use TMP/TEMP/TMPDIR for intermediate files. Some
-                # Windows hosts inherit C:\\Windows as the temp directory,
-                # which causes permission errors when the worker compiles C.
-                # Keep all compiler intermediates inside this writable job
-                # directory instead.
-                "TMP": str(root),
-                "TEMP": str(root),
-                "TMPDIR": str(root),
-            }
-            try:
-                if compile_cmd:
-                    compiled = subprocess.run(
-                        compile_cmd, input="", capture_output=True, text=True,
-                        cwd=root, env=safe_env, timeout=timeout,
-                    )
-                    if compiled.returncode != 0:
-                        return cls._result(compiled.stdout, compiled.stderr, compiled.returncode)
-                ran = subprocess.run(
-                    run_cmd, input=stdin, capture_output=True, text=True,
-                    cwd=root, env=safe_env, timeout=timeout,
-                )
-                return cls._result(ran.stdout, ran.stderr, ran.returncode)
-            except subprocess.TimeoutExpired as exc:
-                output = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
-                return cls._result(output, f"Execution timed out after {timeout} seconds.", 124)
-            except FileNotFoundError as exc:
-                return cls._result(stderr=f"Worker runtime is unavailable: {exc.filename}", code=127)
-            except OSError as exc:
-                return cls._result(stderr=f"Worker execution failed: {exc}", code=1)
+    # ── Execution chain: Vercel sandbox -> Piston -> Paiza ─────────────────
 
     @classmethod
     def run_piston_code(cls, language: str, code: str, stdin: str = "", filename: str = "", strict_java_filename: bool = False):
-        """Execute code through Piston, falling back to Paiza when unavailable."""
-        if str(language or "").strip().lower() in {"javascript", "js"}:
+        """Execute one program run.
+
+        The historical name is kept because routes, the queue worker and the
+        exam services call it. Execution happens in the Vercel function first;
+        Piston and then Paiza are used only when the built-in runtime cannot
+        run the program.
+        """
+        return cls.execute_batch(language, code, [stdin], filename, strict_java_filename)[0]
+
+    @classmethod
+    def execute_batch(cls, language: str, code: str, stdins, filename: str = "", strict_java_filename: bool = False) -> list:
+        """Run one program against several stdin values; compile only once."""
+        language = str(language or "").strip().lower()
+        if language == "c++":
+            language = "cpp"
+        stdins = [str(item or "") for item in (stdins if isinstance(stdins, (list, tuple)) else [stdins])]
+        if not stdins:
+            return []
+        source = str(code or "")
+
+        if language in {"javascript", "js"}:
             from services.compiler.javascript_service import JavaScriptService
 
-            return JavaScriptService.run_code(code, stdin)
-        result = cls.run_piston_api(language, code, stdin, filename, strict_java_filename)
-        if result is not None:
+            return [JavaScriptService.run_code(source, stdin) for stdin in stdins]
+        if language not in {"python", "c", "cpp", "java"}:
+            return [cls._result(stderr=f"Unsupported language: {language}", code=1) for _ in stdins]
+
+        validation_error = cls._validate_java_filename(source, filename, strict_java_filename) if language == "java" else None
+        if validation_error:
+            return [dict(validation_error) for _ in stdins]
+
+        from services.compiler import sandbox
+
+        sandbox_results = None
+        fallback_reason = ""
+        if sandbox.enabled():
+            started = time.monotonic()
+            try:
+                entry_class = cls._java_entry_class(source, filename) if language == "java" else ""
+                outcome = sandbox.run(language, source, stdins, entry_class=entry_class)
+                if outcome.fallback_reason:
+                    fallback_reason = outcome.fallback_reason
+                else:
+                    log.info(
+                        "code_execution_completed",
+                        engine=sandbox.ENGINE,
+                        language=language,
+                        cases=len(stdins),
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                    )
+                    return outcome.results
+                sandbox_results = outcome.results or None
+            except sandbox.SandboxUnavailable as exc:
+                fallback_reason = f"built-in runtime unavailable: {exc}"
+            except Exception as exc:  # never let a runtime bug fail the request
+                fallback_reason = f"built-in runtime error: {type(exc).__name__}"
+                log.error("sandbox_execution_failed", language=language, error=str(exc)[:500])
+        else:
+            fallback_reason = "built-in runtime disabled"
+
+        log.info("code_execution_fallback", language=language, reason=fallback_reason, cases=len(stdins))
+        if os.getenv("CODELEAF_REMOTE_FALLBACK", "1").strip().lower() in {"0", "false", "off", "no"}:
+            remote = [None] * len(stdins)
+        else:
+            remote = cls._run_remote_batch(language, source, stdins, filename, strict_java_filename)
+
+        results = []
+        for index, item in enumerate(remote):
+            if item is not None:
+                results.append(item)
+            elif sandbox_results and index < len(sandbox_results) and sandbox_results[index]:
+                results.append(sandbox_results[index])
+            else:
+                results.append(cls._result(
+                    stderr=(
+                        f"This program could not be run: {fallback_reason}, and the external execution "
+                        "services (Piston, Paiza) are unavailable right now. Please try again shortly."
+                    ),
+                    code=1,
+                    engine="unavailable",
+                ))
+        return results
+
+    @classmethod
+    def _run_remote_batch(cls, language, code, stdins, filename, strict_java_filename) -> list:
+        def one(stdin):
+            result = cls.run_piston_api(language, code, stdin, filename, strict_java_filename)
+            if result is not None:
+                result.setdefault("engine", "piston")
+                return result
+            result = cls._paiza(language, code, stdin, filename, strict_java_filename)
+            if result is not None:
+                result.setdefault("engine", "paiza")
             return result
-        return cls.run_paiza_api(language, code, stdin, filename, strict_java_filename)
+
+        if len(stdins) == 1:
+            return [one(stdins[0])]
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(len(stdins), 4)) as pool:
+            return list(pool.map(one, stdins))
 
     @classmethod
     def _validate_java_filename(cls, code: str, filename: str, strict_java_filename: bool):
@@ -308,6 +293,18 @@ class CompilerService:
             return cls._result(stderr=message, code=1)
         return None
 
+    # ── External providers ────────────────────────────────────────────────
+
+    @staticmethod
+    def _provider_available(name: str) -> bool:
+        return time.monotonic() >= _PROVIDER_COOLDOWN.get(name, 0.0)
+
+    @staticmethod
+    def _provider_failed(name: str, seconds: float = 60.0) -> None:
+        # Skip a provider that is down or rate-limiting for a short while, so
+        # each remaining test case does not wait for the same timeout again.
+        _PROVIDER_COOLDOWN[name] = time.monotonic() + seconds
+
     @classmethod
     def run_piston_api(
         cls,
@@ -325,6 +322,8 @@ class CompilerService:
         validation_error = cls._validate_java_filename(code, filename, strict_java_filename)
         if validation_error:
             return validation_error
+        if not cls._provider_available("piston"):
+            return None
 
         if piston_language == "java":
             entry_class = cls._java_entry_class(code, filename)
@@ -341,15 +340,20 @@ class CompilerService:
             source_filename = {"python": "main.py", "cpp": "main.cpp", "c": "main.c"}[piston_language]
             files = [{"name": source_filename, "content": str(code or "")}]
 
+        url = os.getenv("PISTON_API_URL", "https://emkc.org/api/v2/piston/execute")
+        headers = {}
+        if os.getenv("PISTON_API_KEY"):
+            headers["Authorization"] = os.getenv("PISTON_API_KEY")
         try:
             response = requests.post(
-                "https://emkc.org/api/v2/piston/execute",
+                url,
                 json={
                     "language": piston_language,
                     "version": "*",
                     "files": files,
                     "stdin": str(stdin or ""),
                 },
+                headers=headers or None,
                 timeout=8,
             )
             if response.status_code != 200:
@@ -358,6 +362,8 @@ class CompilerService:
                     language=piston_language,
                     status_code=response.status_code,
                 )
+                if response.status_code in {401, 403, 429} or response.status_code >= 500:
+                    cls._provider_failed("piston")
                 return None
             result = response.json()
         except (requests.RequestException, ValueError) as exc:
@@ -366,6 +372,7 @@ class CompilerService:
                 language=piston_language,
                 error_type=type(exc).__name__,
             )
+            cls._provider_failed("piston", 30.0)
             return None
 
         if not isinstance(result, dict) or "run" not in result:
@@ -377,11 +384,11 @@ class CompilerService:
             return None
         if compile_result and compile_result.get("code", 0) != 0:
             stderr = compile_result.get("stderr") or compile_result.get("output") or ""
-            return cls._result(stderr=stderr, code=compile_result.get("code", 1))
+            return cls._result(stderr=stderr, code=compile_result.get("code", 1), engine="piston")
 
         stdout = run_result.get("stdout") or ""
         stderr = run_result.get("stderr") or ""
-        return cls._result(stdout=stdout, stderr=stderr, code=run_result.get("code", 0))
+        return cls._result(stdout=stdout, stderr=stderr, code=run_result.get("code", 0), engine="piston")
 
     @classmethod
     def run_paiza_api(
@@ -392,6 +399,21 @@ class CompilerService:
         filename: str = "",
         strict_java_filename: bool = False,
     ):
+        result = cls._paiza(language, code, stdin, filename, strict_java_filename)
+        if result is None:
+            return cls._result(stderr="External execution services failed: Paiza is unavailable.", code=1)
+        return result
+
+    @classmethod
+    def _paiza(
+        cls,
+        language: str,
+        code: str,
+        stdin: str = "",
+        filename: str = "",
+        strict_java_filename: bool = False,
+    ):
+        """Run on Paiza; return None when the service itself is unavailable."""
         lang_map = {"python": "python3", "cpp": "cpp", "c": "c", "java": "java"}
         paiza_language = lang_map.get(str(language or "").strip().lower())
         if not paiza_language:
@@ -400,6 +422,8 @@ class CompilerService:
         validation_error = cls._validate_java_filename(code, filename, strict_java_filename)
         if validation_error:
             return validation_error
+        if not cls._provider_available("paiza"):
+            return None
         source = str(code or "")
         if paiza_language == "java":
             entry_class = cls._java_entry_class(source, filename)
@@ -419,17 +443,18 @@ class CompilerService:
                 timeout=8,
             )
             if create_response.status_code != 200:
-                return cls._result(
-                    stderr=f"Paiza could not create an execution session (HTTP {create_response.status_code}).",
-                    code=1,
-                )
+                log.warning("paiza_execution_unavailable", status_code=create_response.status_code)
+                cls._provider_failed("paiza")
+                return None
             create_result = create_response.json()
         except (requests.RequestException, ValueError) as exc:
-            return cls._result(stderr=f"External execution services failed: {exc}", code=1)
+            log.warning("paiza_execution_unavailable", error_type=type(exc).__name__)
+            cls._provider_failed("paiza", 30.0)
+            return None
 
         run_id = create_result.get("id") if isinstance(create_result, dict) else None
         if not run_id:
-            return cls._result(stderr="Paiza did not return an execution session ID.", code=1)
+            return None
 
         details_url = "https://api.paiza.io/runners/get_details"
         for attempt in range(10):
@@ -453,7 +478,7 @@ class CompilerService:
             if status == "running":
                 continue
             if status != "completed":
-                return cls._result(stderr=f"Paiza execution status: {status}", code=1)
+                return None
 
             stderr = details.get("build_stderr") or ""
             runtime_stderr = details.get("stderr") or ""
@@ -466,9 +491,13 @@ class CompilerService:
                 exit_code = 1
             if details.get("build_result") == "failure" and exit_code == 0:
                 exit_code = 1
-            return cls._result(stdout=details.get("stdout") or "", stderr=stderr, code=exit_code)
+            return cls._result(stdout=details.get("stdout") or "", stderr=stderr, code=exit_code, engine="paiza")
 
         return cls._result(
             stderr="Program compilation or execution timed out while waiting for Paiza.",
             code=1,
+            engine="paiza",
         )
+
+
+_PROVIDER_COOLDOWN: dict = {}

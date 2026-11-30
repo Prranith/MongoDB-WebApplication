@@ -1,12 +1,17 @@
 FROM python:3.12-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential default-jdk-headless \
+    && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# pythonmonkey's pminit dependency runs npm during installation; this image
+# has no npm and does not need pminit's JS modules, so install it without deps.
+RUN grep -v '^pythonmonkey' requirements.txt > /tmp/requirements.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.txt \
+    && pip install --no-cache-dir --no-deps pythonmonkey==1.5.1 \
+    && pip install --no-cache-dir aiohttp
 COPY . .
 
 ENV PYTHONUNBUFFERED=1

@@ -1,3 +1,5 @@
+import importlib.util
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -5,9 +7,18 @@ from services.exam.room_service import RoomService
 from services.submission.submission_service import SubmissionService
 from services.leaderboard.leaderboard_service import LeaderboardService
 from services.proctoring.proctoring_service import ProctoringService
+from services.compiler import compiler_service
 from services.compiler.compiler_service import CompilerService
 
+HAS_JAVA_RUNTIME = importlib.util.find_spec("pythonmonkey") is not None
+# Provider tests exercise Piston/Paiza directly, without the built-in runtime.
+REMOTE_ONLY = {"CODELEAF_SANDBOX": "0"}
+
+
 class TestServices(unittest.TestCase):
+    def setUp(self):
+        compiler_service._PROVIDER_COOLDOWN.clear()
+
     def test_normalize_values(self):
         doc1 = {"_id": "123", "score": 100.0, "details": {"active": True, "$oid": "xyz"}}
         doc2 = {"score": 100, "details": {"active": True}}
@@ -52,15 +63,16 @@ class TestServices(unittest.TestCase):
         self.assertEqual(CompilerService._java_entry_class("System.out.println(1);"), "")
 
     def test_java_playground_rejects_public_class_filename_mismatch(self):
-        result = CompilerService.run_local_code(
+        result = CompilerService.run_piston_code(
             "java", "public class Test { public static void main(String[] args) {} }",
             filename="solution.java", strict_java_filename=True,
         )
         self.assertNotEqual(result["code"], 0)
         self.assertIn("filename/class mismatch", result["stderr"])
 
+    @unittest.skipUnless(HAS_JAVA_RUNTIME, "pythonmonkey is not installed")
     def test_java_playground_uses_submitted_filename(self):
-        result = CompilerService.run_local_code(
+        result = CompilerService.run_piston_code(
             "java", "public class Solution { public static void main(String[] args) { System.out.print(\"OK\"); } }",
             filename="Solution.java", strict_java_filename=True,
         )
@@ -68,6 +80,7 @@ class TestServices(unittest.TestCase):
         self.assertEqual(result["stdout"], "OK")
 
     @patch("services.compiler.compiler_service.requests.post")
+    @patch.dict(os.environ, REMOTE_ONLY)
     def test_code_execution_uses_piston_external_api(self, post):
         response = MagicMock(status_code=200)
         response.json.return_value = {
@@ -90,6 +103,7 @@ class TestServices(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"]["stdin"], "")
 
     @patch("services.compiler.compiler_service.requests.post")
+    @patch.dict(os.environ, REMOTE_ONLY)
     def test_code_execution_sends_all_playground_languages_to_piston(self, post):
         response = MagicMock(status_code=200)
         response.json.return_value = {
@@ -110,6 +124,7 @@ class TestServices(unittest.TestCase):
 
     @patch("services.compiler.compiler_service.requests.get")
     @patch("services.compiler.compiler_service.requests.post")
+    @patch.dict(os.environ, REMOTE_ONLY)
     def test_code_execution_falls_back_from_piston_to_paiza(self, post, get):
         piston_unavailable = MagicMock(status_code=503)
         paiza_created = MagicMock(status_code=200)

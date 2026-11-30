@@ -51,6 +51,16 @@ if _cors_origins:
 else:
     CORS(app, supports_credentials=True)
 
+# Prepare the built-in code runtimes (CPython/Clang WebAssembly) in a
+# background thread so the first run on a fresh instance is fast.
+if "pytest" not in sys.modules:
+    try:
+        from services.compiler import sandbox as _sandbox
+
+        _sandbox.prewarm()
+    except Exception as _prewarm_error:  # execution falls back to Piston/Paiza
+        log.warning("sandbox_prewarm_failed", error=str(_prewarm_error))
+
 # Import blueprints from the modular routes folder
 from api.routes.static_routes import static_bp
 from api.routes.database_routes import database_bp
