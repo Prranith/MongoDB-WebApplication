@@ -21,6 +21,21 @@ def run_timeout() -> float:
     return env_float("CODE_EXECUTION_TIMEOUT_SECONDS", 10.0)
 
 
+def batch_deadline() -> float:
+    """Monotonic time after which no further test case is started.
+
+    Vercel stops a request after 60 s; the built-in runtime keeps well inside
+    that so the Piston/Paiza fallback still has time when it is needed.
+    """
+    import time
+
+    return time.monotonic() + env_float("CODE_BATCH_BUDGET_SECONDS", 35.0)
+
+
+def budget_exhausted_result() -> dict:
+    return make_result("", "Not run: this request's execution time budget was used up by earlier test cases.", 124)
+
+
 def output_limit() -> int:
     try:
         return max(4096, int(os.getenv("CODE_EXECUTION_OUTPUT_LIMIT_BYTES", str(1 << 20))))

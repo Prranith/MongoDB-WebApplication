@@ -219,6 +219,28 @@ def test_cpp_compile_error_is_reported_locally():
     assert "error:" in result["stderr"]
 
 
+@needs_wasmtime
+def test_slow_cold_compile_does_not_block_the_request(tmp_path):
+    import time
+    import wasmtime
+    from services.compiler.sandbox import wasi
+
+    source = tmp_path / "tiny.wasm"
+    source.write_bytes(wasmtime.wat2wasm("(module)"))
+
+    def slow_read():
+        time.sleep(1.5)
+        return source.read_bytes()
+
+    name = f"tiny-{time.monotonic_ns()}"
+    started = time.monotonic()
+    with pytest.raises(sandbox.SandboxUnavailable, match="still being prepared"):
+        wasi.load_module(name, source, slow_read, wait=0.1)
+    assert time.monotonic() - started < 1.0
+    # The background compile finishes and later requests use it.
+    assert wasi.load_module(name, source, slow_read, wait=5) is not None
+
+
 # ── Fallback chain ──────────────────────────────────────────────────────
 
 def test_unavailable_builtin_runtime_uses_piston_then_paiza():

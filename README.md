@@ -57,8 +57,11 @@ test case exceeds its time limit. The runtime files are in `runtimes/`; see
 | `CODELEAF_REMOTE_FALLBACK` | `1` | `0` disables Piston/Paiza |
 | `CODELEAF_SANDBOX_PREWARM` | `python` | runtimes to prepare at startup: `python`, `c`, `all`, `none` |
 | `CODE_EXECUTION_TIMEOUT_SECONDS` | `10` | wall time per test case |
-| `CODE_COMPILE_TIMEOUT_SECONDS` | `30` | compile/link budget |
-| `CODE_BATCH_BUDGET_SECONDS` | `50` | total Java time per request |
+| `CODE_COMPILE_TIMEOUT_SECONDS` | `25` | compile + link budget |
+| `CODE_BATCH_BUDGET_SECONDS` | `35` | built-in runtime time per request; later test cases are not started |
+| `CODE_REQUEST_BUDGET_SECONDS` | `55` | whole request including Piston/Paiza (Vercel stops at 60) |
+| `CODELEAF_PYTHON_WARMUP_WAIT_SECONDS` | `20` | how long a request waits for a cold Python runtime |
+| `CODELEAF_CLANG_WARMUP_WAIT_SECONDS` | `8` | how long a request waits for a cold Clang runtime |
 | `CODE_EXECUTION_OUTPUT_LIMIT_BYTES` | `1048576` | stdout+stderr cap per run |
 | `PISTON_API_URL` / `PISTON_API_KEY` | public emkc URL / none | self-hosted or whitelisted Piston |
 
@@ -66,9 +69,11 @@ The public emkc.org Piston API has been whitelist-only since 15 Feb 2026, so
 without `PISTON_API_URL` (or a whitelisted key) the fallback goes straight to
 Paiza. A provider that returns an error is skipped for 60 seconds.
 
-The first C/C++ run on a fresh instance compiles Clang for wasmtime and
-takes noticeably longer; the result is cached in `/tmp` for that instance.
-Set `CODELEAF_SANDBOX_PREWARM=all` to do this in the background at startup.
+A fresh instance must compile the CPython and Clang WebAssembly for wasmtime
+(Clang can take most of a minute on one vCPU). This happens in a background
+thread: until it finishes, requests on that instance use Piston/Paiza instead
+of waiting, and the compiled result is cached in `/tmp` for the instance.
+Set `CODELEAF_SANDBOX_PREWARM=all` to start Clang at startup as well.
 
 For local development without npm, install PythonMonkey with
 `pip install --no-deps pythonmonkey==1.5.1 aiohttp`.
