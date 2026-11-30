@@ -13,9 +13,10 @@ import re
 import shutil
 import tarfile
 import threading
+import time
 from pathlib import Path
 
-from .common import SandboxOutcome, decode, env_float, join_err, limit_notes, make_result, output_limit, run_timeout
+from .common import SandboxOutcome, batch_deadline, budget_exhausted_result, decode, env_float, join_err, limit_notes, make_result, output_limit, run_timeout
 from .wasi import RUNTIME_DIR, SandboxUnavailable, compile_module, extract_once, load_module, new_workdir, run_wasi
 
 CLANG_DIR = RUNTIME_DIR / "clang"
@@ -46,15 +47,26 @@ def _extract_sysroot(source: Path, target: Path) -> None:
             archive.extractall(target)
 
 
-def _tools():
+def _tools(wait=None):
+    """Load clang and wasm-ld; ``wait`` bounds how long a request blocks."""
+    read_clang = lambda: gzip.decompress(CLANG_ASSET.read_bytes())  # noqa: E731
+    read_lld = lambda: gzip.decompress(LLD_ASSET.read_bytes())  # noqa: E731
+    # Start both compiles before waiting so they run in parallel.
+    for name, asset, reader in (("clang", CLANG_ASSET, read_clang), ("lld", LLD_ASSET, read_lld)):
+        try:
+            load_module(name, asset, reader, wait=0)
+        except SandboxUnavailable:
+            pass
     sysroot = extract_once("clang-sysroot", SYSROOT_ASSET, _extract_sysroot)
-    clang = load_module("clang", CLANG_ASSET, lambda: gzip.decompress(CLANG_ASSET.read_bytes()))
-    lld = load_module("lld", LLD_ASSET, lambda: gzip.decompress(LLD_ASSET.read_bytes()))
+    deadline = None if wait is None else time.monotonic() + wait
+    remaining = lambda: None if deadline is None else max(0.0, deadline - time.monotonic())  # noqa: E731
+    clang = load_module("clang", CLANG_ASSET, read_clang, wait=remaining())
+    lld = load_module("lld", LLD_ASSET, read_lld, wait=remaining())
     return clang, lld, sysroot
 
 
 def prewarm() -> None:
-    _tools()
+    _tools(wait=None)
 
 
 def _clean(text: str) -> str:
@@ -90,7 +102,8 @@ def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path) ->
         "-x", "c" if is_c else "c++", f"/work/{source_name}",
     ]
     mounts = [(sysroot, "/", False), (work, "/work", True)]
-    budget = env_float("CODE_COMPILE_TIMEOUT_SECONDS", 30.0)
+    build_deadline = time.monotonic() + env_float("CODE_COMPILE_TIMEOUT_SECONDS", 25.0)
+    budget = max(1.0, build_deadline - time.monotonic())
     with _build_slots:
         compiled = run_wasi(clang, cc1, preopens=mounts, timeout=budget, memory_limit=TOOL_MEMORY_LIMIT, output_limit=256 << 10, workdir=work)
         diagnostics = _clean(decode(compiled.stderr) + decode(compiled.stdout))
@@ -108,7 +121,7 @@ def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path) ->
         if not is_c:
             link += ["-lc++", "-lc++abi"]
         link += ["-lm", f"-L{RESOURCE_DIR}/lib/wasi", "-lclang_rt.builtins-wasm32", "-o", "/work/main.wasm"]
-        linked = run_wasi(lld, link, preopens=mounts, timeout=budget, memory_limit=TOOL_MEMORY_LIMIT, output_limit=256 << 10, workdir=work)
+        linked = run_wasi(lld, link, preopens=mounts, timeout=max(1.0, build_deadline - time.monotonic()), memory_limit=TOOL_MEMORY_LIMIT, output_limit=256 << 10, workdir=work)
     link_diagnostics = _clean(decode(linked.stderr) + decode(linked.stdout))
     wasm_path = work / "main.wasm"
     if linked.exit_code != 0 or not wasm_path.is_file():
@@ -121,7 +134,7 @@ def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path) ->
 
 def run(language: str, code: str, stdins: list[str]) -> SandboxOutcome:
     language = "c" if language == "c" else "cpp"
-    clang, lld, sysroot = _tools()
+    clang, lld, sysroot = _tools(wait=env_float("CODELEAF_CLANG_WARMUP_WAIT_SECONDS", 8.0))
     work = new_workdir(f"{language}-")
     try:
         wasm, diagnostics, reason = _compile(language, code, work, clang, lld, sysroot)
@@ -138,7 +151,11 @@ def run(language: str, code: str, stdins: list[str]) -> SandboxOutcome:
         timeout = run_timeout()
         limit = output_limit()
         results = []
+        deadline = batch_deadline()
         for stdin in stdins:
+            if time.monotonic() >= deadline:
+                results.append(budget_exhausted_result())
+                continue
             raw = run_wasi(
                 program,
                 ["main"],

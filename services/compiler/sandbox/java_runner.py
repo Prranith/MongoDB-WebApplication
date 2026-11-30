@@ -133,8 +133,8 @@ def run(code: str, stdins: list[str], entry_class: str) -> SandboxOutcome:
         return SandboxOutcome(fallback_reason=prepared.fallback_reason)
 
     timeout = run_timeout()
-    startup_budget = env_float("CODE_COMPILE_TIMEOUT_SECONDS", 30.0)
-    batch_deadline = time.monotonic() + env_float("CODE_BATCH_BUDGET_SECONDS", 50.0)
+    startup_budget = env_float("CODE_COMPILE_TIMEOUT_SECONDS", 25.0)
+    batch_deadline = time.monotonic() + env_float("CODE_BATCH_BUDGET_SECONDS", 35.0)
     results: list = [None] * len(stdins)
     pending = list(range(len(stdins)))
 

@@ -138,26 +138,49 @@ def cache_key(name: str, source: Path) -> str:
     return f"{name}-wasmtime{wasmtime_version()}-{platform.system().lower()}-{platform.machine().lower()}-{_file_digest(source)}"
 
 
-def load_module(name: str, source: Path, read_bytes: Callable[[], bytes]):
-    """Return a compiled module, using the shipped or /tmp artifact cache.
+_module_jobs: dict[str, threading.Thread] = {}
+_module_errors: dict[str, str] = {}
 
-    Compiling clang with Cranelift takes several seconds, so each compiled
-    module is serialized once per instance. A module that cannot be
-    deserialized (different wasmtime build or CPU) is simply recompiled.
+
+def load_module(name: str, source: Path, read_bytes: Callable[[], bytes], wait: Optional[float] = None):
+    """Return a compiled module, compiling it in the background if needed.
+
+    Compiling clang with Cranelift can take most of a minute on a one-vCPU
+    serverless instance, which would exceed the request time limit. The
+    compile therefore runs in a background thread; a request waits at most
+    ``wait`` seconds and otherwise raises :class:`SandboxUnavailable`, so the
+    caller falls back to Piston/Paiza while this instance finishes warming
+    up. Compiled modules are serialized to /tmp so later cold loads only
+    deserialize them.
     """
     cached = _state.modules.get(name)
     if cached is not None:
         return cached
+    if not source.is_file():
+        raise SandboxUnavailable(f"runtime asset is missing: {source.name}")
     with _module_locks_guard:
-        lock = _module_locks.setdefault(name, threading.Lock())
-    with lock:
-        cached = _state.modules.get(name)
-        if cached is not None:
-            return cached
+        job = _module_jobs.get(name)
+        if job is None or (not job.is_alive() and name not in _state.modules):
+            _module_errors.pop(name, None)
+            job = threading.Thread(
+                target=_compile_job, args=(name, source, read_bytes),
+                name=f"codeleaf-compile-{name}", daemon=True,
+            )
+            _module_jobs[name] = job
+            job.start()
+    job.join(timeout=None if wait is None else max(0.0, wait))
+    module = _state.modules.get(name)
+    if module is not None:
+        return module
+    if name in _module_errors:
+        raise SandboxUnavailable(_module_errors[name])
+    raise SandboxUnavailable(f"the {name} runtime is still being prepared on this server instance")
+
+
+def _compile_job(name: str, source: Path, read_bytes: Callable[[], bytes]) -> None:
+    try:
         wasmtime = _wasmtime()
         eng = engine()
-        if not source.is_file():
-            raise SandboxUnavailable(f"runtime asset is missing: {source.name}")
         key = cache_key(name, source)
         candidates = [RUNTIME_DIR / "precompiled" / f"{key}.cwasm", CACHE_ROOT / "modules" / f"{key}.cwasm"]
         module = None
@@ -170,10 +193,7 @@ def load_module(name: str, source: Path, read_bytes: Callable[[], bytes]):
                     if candidate.parent == CACHE_ROOT / "modules":
                         candidate.unlink(missing_ok=True)
         if module is None:
-            try:
-                module = wasmtime.Module(eng, read_bytes())
-            except Exception as exc:
-                raise SandboxUnavailable(f"could not compile {name} runtime: {exc}") from exc
+            module = wasmtime.Module(eng, read_bytes())
             target = CACHE_ROOT / "modules" / f"{key}.cwasm"
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -183,7 +203,8 @@ def load_module(name: str, source: Path, read_bytes: Callable[[], bytes]):
             except OSError:
                 pass  # The cache is an optimization; a read-only /tmp is fine.
         _state.modules[name] = module
-        return module
+    except Exception as exc:
+        _module_errors[name] = f"could not prepare the {name} runtime: {exc}"
 
 
 def compile_module(wasm: bytes):

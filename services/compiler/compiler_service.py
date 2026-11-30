@@ -190,6 +190,9 @@ class CompilerService:
 
         from services.compiler import sandbox
 
+        # Vercel ends a request at 60 s; everything below, including the
+        # external fallback, must finish before this deadline.
+        request_deadline = time.monotonic() + float(os.getenv("CODE_REQUEST_BUDGET_SECONDS", "55"))
         sandbox_results = None
         fallback_reason = ""
         if sandbox.enabled():
@@ -221,7 +224,7 @@ class CompilerService:
         if os.getenv("CODELEAF_REMOTE_FALLBACK", "1").strip().lower() in {"0", "false", "off", "no"}:
             remote = [None] * len(stdins)
         else:
-            remote = cls._run_remote_batch(language, source, stdins, filename, strict_java_filename)
+            remote = cls._run_remote_batch(language, source, stdins, filename, strict_java_filename, request_deadline)
 
         results = []
         for index, item in enumerate(remote):
@@ -241,13 +244,13 @@ class CompilerService:
         return results
 
     @classmethod
-    def _run_remote_batch(cls, language, code, stdins, filename, strict_java_filename) -> list:
+    def _run_remote_batch(cls, language, code, stdins, filename, strict_java_filename, deadline=None) -> list:
         def one(stdin):
-            result = cls.run_piston_api(language, code, stdin, filename, strict_java_filename)
+            result = cls.run_piston_api(language, code, stdin, filename, strict_java_filename, deadline=deadline)
             if result is not None:
                 result.setdefault("engine", "piston")
                 return result
-            result = cls._paiza(language, code, stdin, filename, strict_java_filename)
+            result = cls._paiza(language, code, stdin, filename, strict_java_filename, deadline=deadline)
             if result is not None:
                 result.setdefault("engine", "paiza")
             return result
@@ -300,6 +303,12 @@ class CompilerService:
         return time.monotonic() >= _PROVIDER_COOLDOWN.get(name, 0.0)
 
     @staticmethod
+    def _time_left(deadline, cap: float) -> float:
+        if deadline is None:
+            return cap
+        return min(cap, deadline - time.monotonic())
+
+    @staticmethod
     def _provider_failed(name: str, seconds: float = 60.0) -> None:
         # Skip a provider that is down or rate-limiting for a short while, so
         # each remaining test case does not wait for the same timeout again.
@@ -313,6 +322,7 @@ class CompilerService:
         stdin: str = "",
         filename: str = "",
         strict_java_filename: bool = False,
+        deadline=None,
     ):
         lang_map = {"python": "python", "cpp": "cpp", "c": "c", "java": "java"}
         piston_language = lang_map.get(str(language or "").strip().lower())
@@ -323,6 +333,9 @@ class CompilerService:
         if validation_error:
             return validation_error
         if not cls._provider_available("piston"):
+            return None
+        piston_timeout = cls._time_left(deadline, 8.0)
+        if piston_timeout < 2.0:
             return None
 
         if piston_language == "java":
@@ -354,7 +367,7 @@ class CompilerService:
                     "stdin": str(stdin or ""),
                 },
                 headers=headers or None,
-                timeout=8,
+                timeout=piston_timeout,
             )
             if response.status_code != 200:
                 log.warning(
@@ -412,6 +425,7 @@ class CompilerService:
         stdin: str = "",
         filename: str = "",
         strict_java_filename: bool = False,
+        deadline=None,
     ):
         """Run on Paiza; return None when the service itself is unavailable."""
         lang_map = {"python": "python3", "cpp": "cpp", "c": "c", "java": "java"}
@@ -423,6 +437,8 @@ class CompilerService:
         if validation_error:
             return validation_error
         if not cls._provider_available("paiza"):
+            return None
+        if cls._time_left(deadline, 8.0) < 3.0:
             return None
         source = str(code or "")
         if paiza_language == "java":
@@ -440,7 +456,7 @@ class CompilerService:
                     "input": str(stdin or ""),
                     "api_key": "guest",
                 },
-                timeout=8,
+                timeout=max(1.0, cls._time_left(deadline, 8.0)),
             )
             if create_response.status_code != 200:
                 log.warning("paiza_execution_unavailable", status_code=create_response.status_code)
@@ -460,11 +476,14 @@ class CompilerService:
         for attempt in range(10):
             if attempt:
                 time.sleep(1)
+            wait = cls._time_left(deadline, 8.0)
+            if wait < 1.0:
+                break
             try:
                 details_response = requests.get(
                     details_url,
                     params={"id": run_id, "api_key": "guest"},
-                    timeout=8,
+                    timeout=wait,
                 )
                 if details_response.status_code != 200:
                     continue

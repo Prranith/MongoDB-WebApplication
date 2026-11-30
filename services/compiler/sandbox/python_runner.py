@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 import shutil
 import sys
+import time
 import zipfile
 from pathlib import Path
 
-from .common import SandboxOutcome, decode, join_err, limit_notes, make_result, output_limit, run_timeout
+from .common import SandboxOutcome, batch_deadline, budget_exhausted_result, decode, env_float, join_err, limit_notes, make_result, output_limit, run_timeout
 from .wasi import RUNTIME_DIR, extract_once, load_module, new_workdir, run_wasi
 
 PYTHON_ARCHIVE = RUNTIME_DIR / "python" / "python-3.14.9-wasi_sdk-24.zip"
@@ -36,7 +37,7 @@ def _extract(source: Path, target: Path) -> None:
         archive.extractall(target)
 
 
-def _prepare():
+def _prepare(wait=None):
     home = extract_once("python-3.14.9", PYTHON_ARCHIVE, _extract)
     wasm = home / "python.wasm"
     lib = home / "lib"
@@ -44,12 +45,12 @@ def _prepare():
         from .wasi import SandboxUnavailable
 
         raise SandboxUnavailable("python runtime archive is incomplete")
-    module = load_module("python", wasm, wasm.read_bytes)
+    module = load_module("python", wasm, wasm.read_bytes, wait=wait)
     return module, lib
 
 
 def prewarm() -> None:
-    _prepare()
+    _prepare(wait=None)
 
 
 def _needs_fallback(stderr: str) -> str | None:
@@ -66,14 +67,18 @@ def _needs_fallback(stderr: str) -> str | None:
 
 
 def run(code: str, stdins: list[str]) -> SandboxOutcome:
-    module, lib = _prepare()
+    module, lib = _prepare(wait=env_float("CODELEAF_PYTHON_WARMUP_WAIT_SECONDS", 20.0))
     timeout = run_timeout()
     limit = output_limit()
     work = new_workdir("py-")
     try:
         (work / "main.py").write_text(str(code or ""), encoding="utf-8")
         results = []
+        deadline = batch_deadline()
         for stdin in stdins:
+            if time.monotonic() >= deadline:
+                results.append(budget_exhausted_result())
+                continue
             raw = run_wasi(
                 module,
                 ["python", "-X", "utf8", "-B", "/work/main.py"],
