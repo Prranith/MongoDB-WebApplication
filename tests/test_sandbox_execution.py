@@ -383,3 +383,36 @@ def test_real_jdk_compile_errors_come_from_javac(real_jdk):
         result = CompilerService.run_piston_code("java", 'public class Main { public static void main(String[] a) { int x = "s"; } }')
     assert result["code"] == 1
     assert "Main.java:1: error: incompatible types" in result["stderr"]
+
+
+@needs_jdk
+@pytest.mark.parametrize("source", [
+    'import java.net.*; public class Main { public static void main(String[] a) throws Exception { new Socket("127.0.0.1", 9001); } }',
+    'import java.nio.file.*; public class Main { public static void main(String[] a) throws Exception { Files.readString(Path.of("/proc/1/environ")); } }',
+    'public class Main { public static void main(String[] a) throws Exception { new ProcessBuilder("sh").start(); } }',
+    'public class Main { public static void main(String[] a) { ProcessHandle.current().parent().ifPresent(ProcessHandle::destroyForcibly); } }',
+    'public class Main { public static void main(String[] a) throws Exception { Class.forName("java.lang.System"); } }',
+    'public class Main { public static void main(String[] a) throws Exception { javax.net.SocketFactory.getDefault().createSocket("x", 1); } }',
+])
+def test_real_jdk_verifier_blocks_programs_that_reach_outside(real_jdk, source):
+    from services.compiler.sandbox import java_native
+
+    outcome = java_native.run(source, [""], "Main.java")
+    assert outcome.fallback_reason and "not allowed" in outcome.fallback_reason
+
+
+@needs_jdk
+def test_real_jdk_verifier_allows_ordinary_programs(real_jdk):
+    from services.compiler.sandbox import java_native
+
+    source = (
+        "import java.io.*; import java.util.*; import java.util.stream.*;\n"
+        "public class Main { record P(int x) {} public static void main(String[] a) throws IOException {\n"
+        "  BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n"
+        "  try { throw new FileNotFoundException(\"nf\"); } catch (IOException e) { System.out.print(e.getMessage() + \" \"); }\n"
+        "  System.out.println(Stream.of(1, 2).map(x -> new P(x)).collect(Collectors.toList()) + br.readLine());\n"
+        "} }"
+    )
+    outcome = java_native.run(source, ["!"], "Main.java")
+    assert outcome.fallback_reason is None
+    assert outcome.results[0]["stdout"] == "nf [P[x=1], P[x=2]]!\n"

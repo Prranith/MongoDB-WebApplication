@@ -35,9 +35,10 @@ Every Python, C, C++ and Java request follows one chain
      program also runs under wasmtime
    - Java: a real OpenJDK (Temurin LTS, trimmed with jlink during the build) in
      warm server JVMs: javac compiles in memory and test cases run in the warm
-     JVM with a fresh class loader each, under a Linux seccomp filter (no
-     sockets, no new processes, no signals/ptrace to other processes). If no
-     JDK is bundled, javac + TeaVM (Wasm GC) in SpiderMonkey is used instead
+     JVM with a fresh class loader each. A bytecode verifier rejects programs
+     that reference network, file, process, reflection, class-loader, native
+     or deserialization APIs (they use the fallback). Where the host allows it
+     (not on Vercel, which refuses seccomp), a seccomp filter is added too
 2. **Piston**, only when the built-in runtime cannot run the program
 3. **Paiza**, when Piston is unavailable
 
