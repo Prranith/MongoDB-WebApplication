@@ -4591,10 +4591,30 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
 
         if (stdins.length === 0 && !hasCustomInput) {
-          el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
-          el('student-run-btn').disabled = false;
-          studentNS.initConsoleTabs();
-          studentNS.selectConsoleTab('custom');
+          // No sample cases and no custom input: still run the program (with
+          // empty stdin) and show its output in the Custom Input tab.
+          const plainProgress = startExamProgress(`Sending ${String(q.language || 'program').toUpperCase()} to the exam server`);
+          const plain = await apiStream(`/api/exam/room/${state.student.roomId}/run`, {
+            studentId: state.student.studentId,
+            questionId: q.id,
+            language: q.language,
+            code: query,
+            stdins: [customInputVal]
+          }, { signal: execution.controller.signal, onProgress: plainProgress.onProgress });
+          if (studentExecutionStopped(execution)) return;
+          setStudentRunButton(false);
+          state.student.runResults = state.student.runResults || {};
+          if (plain.status === 'ok' && plain.results && plain.results[0]) {
+            state.student.runResults[`${q.id}-custom`] = plain.results[0];
+            state.student.hasRunOnce = true;
+            plainProgress.finish('done', 'Execution finished');
+            studentNS.initConsoleTabs();
+            studentNS.selectConsoleTab('custom');
+          } else {
+            plainProgress.finish(plain.aborted ? 'stopped' : 'error', plain.aborted ? 'Execution stopped' : 'Execution failed');
+            if (!plain.aborted) showExamAlert('Failed to run: ' + (plain.error || 'Unknown error'), { title: 'Run Failed', danger: true });
+          }
+          finishStudentExecutionCard();
           return;
         }
 

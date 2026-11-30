@@ -9282,6 +9282,43 @@ li.CodeMirror-hint-active {
 #exam-student-exam-panel #student-execution-card { display: none !important; }
 #exam-student-exam-panel .exam-student-footer { position: relative; z-index: 2; flex-shrink: 0; }
 
+/* ── Exam editor: compact toolbar and console header ─────────────────────── */
+#exam-student-exam-panel .exam-toolbar { height: 34px; min-height: 34px; padding: 0 8px; gap: 6px; }
+#exam-student-exam-panel .exam-toolbar .tbtn { height: 24px; padding: 0 10px; font-size: 11.5px; gap: 5px; border-radius: 4px; }
+#exam-student-exam-panel .exam-toolbar .tbtn svg { width: 11px; height: 11px; }
+#exam-student-exam-panel .exam-toolbar .tb-sep { height: 16px; margin: 0 2px; }
+#exam-student-exam-panel #student-lang-selector-wrap { margin-right: 4px !important; gap: 4px !important; }
+#exam-student-exam-panel #student-lang-select { height: 24px; padding: 0 6px !important; }
+#exam-student-exam-panel #editor-settings-btn { height: 24px !important; padding: 0 6px !important; }
+
+#exam-student-exam-panel .exam-console-hdr { height: 28px !important; min-height: 28px; padding: 0 4px 0 6px !important; gap: 6px; container-type: inline-size; container-name: examconsole; }
+#exam-student-exam-panel #student-console-title-text { font-size: 11px !important; line-height: 28px !important; white-space: nowrap; }
+#exam-student-exam-panel #student-console-tabs-bar { margin-left: 4px !important; height: 100%; gap: 2px !important; flex-shrink: 0; align-items: center; }
+#exam-student-exam-panel #student-console-tabs-bar > * { height: 22px; padding: 0 8px !important; font-size: 11px; white-space: nowrap; border-radius: 3px; }
+#exam-student-exam-panel .exam-console-hdr > div:last-child { flex: 1 1 auto; min-width: 0; justify-content: flex-end; margin-left: 6px !important; gap: 4px !important; }
+#exam-student-exam-panel #student-console-status { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#exam-student-exam-panel .exam-console-hdr .console-close-btn { width: 20px; height: 20px; flex-shrink: 0; }
+#exam-student-exam-panel #student-pane-left-title,
+#exam-student-exam-panel #student-pane-right-title { padding: 3px 10px !important; font-size: 10.5px !important; }
+#exam-student-exam-panel #student-console-panes-box textarea,
+#exam-student-exam-panel .exam-console-pane { padding: 6px 10px !important; }
+
+/* The status bar follows the console's width as the panels are resized:
+   the bar flexes first, then the label, stage badge and timer drop away. */
+#exam-student-exam-panel .exam-console-hdr .exec-progress { max-width: none; gap: 6px; }
+#exam-student-exam-panel .exam-console-hdr .exec-progress-track { flex: 1 1 60px; min-width: 30px; max-width: none; }
+#exam-student-exam-panel .exam-console-hdr .exec-progress-label { min-width: 0; flex: 0 1 auto; }
+@container examconsole (max-width: 560px) {
+  #exam-student-exam-panel .exec-progress-label { display: none; }
+}
+@container examconsole (max-width: 400px) {
+  #exam-student-exam-panel .exec-progress-stage,
+  #exam-student-exam-panel .exec-progress-time { display: none; }
+}
+@container examconsole (max-width: 300px) {
+  #exam-student-exam-panel #student-console-title-text { display: none; }
+}
+
 </style>
 </head>
 <body>
@@ -16447,7 +16484,7 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
   <div class="exam-progress-track" aria-hidden="true"><div id="student-progress-fill"></div></div>
   <div class="exam-notice-bar">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>
-    <span>Do not refresh your screen, Site will auto-refresh, Else Test will be cancelled</span>
+    <span>Your answers are saved automatically. If the page reloads, the test resumes where you left off.</span>
     <button onclick="this.parentElement.style.display='none'" class="exam-notice-close" title="Dismiss notice">&times;</button>
   </div>
 
@@ -16575,7 +16612,7 @@ db.collection.find({})</textarea>
         </div>
 
         <!-- Student side-by-side output console -->
-        <div class="exam-student-console" id="student-console-panel" style="display:flex;flex-direction:column;height:240px">
+        <div class="exam-student-console" id="student-console-panel" style="display:flex;flex-direction:column;height:200px">
           <div class="exam-console-hdr" style="display:flex;align-items:center;padding:0 12px;height:34px;background:var(--bg3);border-bottom:1px solid var(--border);flex-shrink:0">
             <span style="font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;line-height:34px" id="student-console-title-text">Query Output Comparison</span>
             <!-- LeetCode Style testcase tabs -->
@@ -21458,10 +21495,30 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
 
         if (stdins.length === 0 && !hasCustomInput) {
-          el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
-          el('student-run-btn').disabled = false;
-          studentNS.initConsoleTabs();
-          studentNS.selectConsoleTab('custom');
+          // No sample cases and no custom input: still run the program (with
+          // empty stdin) and show its output in the Custom Input tab.
+          const plainProgress = startExamProgress(`Sending ${String(q.language || 'program').toUpperCase()} to the exam server`);
+          const plain = await apiStream(`/api/exam/room/${state.student.roomId}/run`, {
+            studentId: state.student.studentId,
+            questionId: q.id,
+            language: q.language,
+            code: query,
+            stdins: [customInputVal]
+          }, { signal: execution.controller.signal, onProgress: plainProgress.onProgress });
+          if (studentExecutionStopped(execution)) return;
+          setStudentRunButton(false);
+          state.student.runResults = state.student.runResults || {};
+          if (plain.status === 'ok' && plain.results && plain.results[0]) {
+            state.student.runResults[`${q.id}-custom`] = plain.results[0];
+            state.student.hasRunOnce = true;
+            plainProgress.finish('done', 'Execution finished');
+            studentNS.initConsoleTabs();
+            studentNS.selectConsoleTab('custom');
+          } else {
+            plainProgress.finish(plain.aborted ? 'stopped' : 'error', plain.aborted ? 'Execution stopped' : 'Execution failed');
+            if (!plain.aborted) showExamAlert('Failed to run: ' + (plain.error || 'Unknown error'), { title: 'Run Failed', danger: true });
+          }
+          finishStudentExecutionCard();
           return;
         }
 
