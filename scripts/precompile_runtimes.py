@@ -64,6 +64,26 @@ def ensure_wasmtime() -> None:
     sys.path.insert(0, str(target))
 
 
+# Written to runtimes/build-report.json and shown by GET /api/sandbox/health,
+# because Vercel build logs are not readable from the deployed app.
+REPORT: dict = {"steps": {}, "python": sys.version.split()[0], "platform": sys.platform}
+
+
+def record(step: str, status: str, **details) -> None:
+    REPORT["steps"][step] = {"status": status, **details}
+
+
+def write_report() -> None:
+    try:
+        REPORT["sizesMB"] = {
+            child.name: round(_size_mb(child), 1) for child in (ROOT / "runtimes").iterdir() if child.name != "build-report.json"
+        }
+        REPORT["finishedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        (ROOT / "runtimes" / "build-report.json").write_text(json.dumps(REPORT, indent=1), encoding="utf-8")
+    except Exception as exc:
+        print(f"[report] could not write build report: {exc}")
+
+
 JDK_FEATURE = os.getenv("CODELEAF_JDK_VERSION", "25")  # current LTS
 # javac plus what exam programs use; java.xml/java.sql/java.desktop are left out
 # to stay inside the function size limit (programs importing them fall back).
@@ -144,15 +164,20 @@ def build_jdk() -> None:
         raise RuntimeError(f"Java server smoke test failed (exit {smoke.returncode})")
     size = sum(p.stat().st_size for p in target.rglob("*") if p.is_file()) // (1 << 20)
     print(f"[jdk] ready: {size} MB in {time.monotonic() - started:.1f}s")
+    record("jdk", "ok", release=release.get("release_name"), sizeMB=size, seconds=round(time.monotonic() - started, 1))
 
 
 def main(selected: list[str]) -> int:
+    import atexit
+
+    atexit.register(write_report)
     started = time.monotonic()
     if not selected or "jdk" in selected:
         try:
             build_jdk()
         except Exception as exc:  # Java then uses the WebAssembly runtime
             print(f"[jdk] skipped: {type(exc).__name__}: {exc}")
+            record("jdk", "failed", error=f"{type(exc).__name__}: {exc}"[:500])
         selected = [name for name in selected if name != "jdk"]
         if not selected and sys.argv[1:] == ["jdk"]:
             enforce_budget()
@@ -211,8 +236,12 @@ def main(selected: list[str]) -> int:
                 for future in futures:
                     print(future.result())
     except Exception as exc:  # never fail the deployment over an optimization
+        import traceback
+
         print(f"[precompile] skipped: {type(exc).__name__}: {exc}")
+        record("precompile", "failed", error=f"{type(exc).__name__}: {exc}"[:500], trace=traceback.format_exc()[-1500:])
         return 0
+    record("precompile", "ok", seconds=round(time.monotonic() - started, 1))
     print(f"[precompile] done in {time.monotonic() - started:.1f}s")
     enforce_budget()
     report_sizes()
@@ -245,6 +274,7 @@ def enforce_budget() -> None:
             path.unlink(missing_ok=True)
         if paths:
             print(f"[size] over the {RUNTIME_BUDGET_MB:.0f} MB budget: removed {label}")
+            REPORT.setdefault("removedForSize", []).append(label)
     if bundled_runtime_mb() > RUNTIME_BUDGET_MB:
         print(f"[size] WARNING: runtimes still {bundled_runtime_mb():.0f} MB (budget {RUNTIME_BUDGET_MB:.0f} MB)")
 

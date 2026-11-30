@@ -62,7 +62,9 @@ def _environment() -> dict:
         "cpus": os.cpu_count(),
         "wasmtime": wasi.wasmtime_version(),
         "pythonmonkey": importlib.util.find_spec("pythonmonkey") is not None,
-        "precompiled": sorted(p.name for p in precompiled.glob("*.cwasm")) if precompiled.is_dir() else [],
+        "precompiled": sorted(p.name for p in precompiled.iterdir()) if precompiled.is_dir() else [],
+        "buildReport": _build_report(),
+        "seccomp": _seccomp_check(),
         "loadedModules": sorted(name for name in ("python", "clang", "lld") if wasi.is_loaded(name)),
         "jdk": _jdk_release(),
         "vercelRegion": os.getenv("VERCEL_REGION", ""),
@@ -73,6 +75,34 @@ def _environment() -> dict:
     except OSError:
         pass
     return info
+
+
+def _build_report():
+    from services.compiler.sandbox import wasi
+    import json
+
+    path = wasi.RUNTIME_DIR / "build-report.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _seccomp_check() -> dict:
+    """Run the sandbox launcher on /bin/true and report exactly what happened."""
+    if sys.platform != "linux":
+        return {"supported": False, "reason": "not Linux"}
+    import subprocess
+    from services.compiler.sandbox import java_native
+
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-S", str(java_native.SECCOMP_LAUNCHER), "/bin/true"],
+            capture_output=True, text=True, timeout=20,
+        )
+        return {"exit": done.returncode, "stderr": done.stderr.strip()[-400:]}
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"[:300]}
 
 
 def _jdk_release() -> str:
@@ -115,7 +145,7 @@ def _probe(language: str, wait: bool) -> dict:
     saved = {key: os.environ.get(key) for key in keys}
     if wait:
         for key in keys:
-            os.environ[key] = "45"
+            os.environ[key] = "40" if len(_PROBES) and request.args.get("lang", "").count(",") == 0 else "12"
     started = time.monotonic()
     try:
         entry = CompilerService._java_entry_class(code, "") if language == "java" else ""

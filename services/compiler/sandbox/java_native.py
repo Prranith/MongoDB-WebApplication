@@ -151,9 +151,11 @@ class _Server:
         env = {"PATH": str(home / "bin"), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HOME": str(self.workdir), "TMPDIR": str(self.workdir)}
         if os.name == "nt":
             env.update({key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ})
+        self.stderr_path = self.workdir / "server.stderr"
+        self._stderr = open(self.stderr_path, "wb")
         self.process = subprocess.Popen(
             command,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr,
             cwd=str(self.workdir), env=env,
             start_new_session=os.name != "nt",
         )
@@ -175,11 +177,19 @@ class _Server:
             if line == "READY":
                 return
             if line is None or line == "timeout":
-                self.kill()
                 code = self.process.poll()
+                detail = self.stderr_tail()
+                self.kill()
                 if code == 97:
-                    raise SandboxUnavailable("the Linux sandbox (seccomp) could not be installed")
-                raise SandboxUnavailable("the Java server did not start" + (" in time" if line == "timeout" else f" (exit {code})"))
+                    raise SandboxUnavailable(f"the Linux sandbox (seccomp) could not be installed: {detail}")
+                raise SandboxUnavailable("the Java server did not start" + (" in time" if line == "timeout" else f" (exit {code})") + (f": {detail}" if detail else ""))
+
+    def stderr_tail(self) -> str:
+        try:
+            self._stderr.flush()
+            return self.stderr_path.read_bytes()[-600:].decode("utf-8", "replace").strip()
+        except OSError:
+            return ""
 
     def read(self, timeout: float):
         try:
@@ -207,6 +217,10 @@ class _Server:
                 pass
         try:
             self.process.wait(timeout=5)
+        except Exception:
+            pass
+        try:
+            self._stderr.close()
         except Exception:
             pass
         shutil.rmtree(self.workdir, ignore_errors=True)
