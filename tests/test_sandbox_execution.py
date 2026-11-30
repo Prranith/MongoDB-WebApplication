@@ -17,6 +17,34 @@ RUN_CLANG = os.getenv("CODELEAF_TEST_CLANG") == "1"
 
 needs_wasmtime = pytest.mark.skipif(not HAS_WASMTIME, reason="wasmtime is not installed")
 needs_java = pytest.mark.skipif(not HAS_JAVA_RUNTIME, reason="pythonmonkey is not installed")
+
+
+def _local_jdk():
+    import shutil
+    from pathlib import Path
+
+    for home in (os.getenv("CODELEAF_JDK_HOME"), os.getenv("JAVA_HOME")):
+        if home and (Path(home) / "bin").is_dir():
+            return home
+    java = shutil.which("java")
+    return str(Path(java).resolve().parent.parent) if java else None
+
+
+LOCAL_JDK = _local_jdk()
+needs_jdk = pytest.mark.skipif(not LOCAL_JDK, reason="no local JDK")
+
+
+@pytest.fixture
+def teavm_only():
+    """The TeaVM tests exercise the WebAssembly Java runtime explicitly."""
+    with patch.dict(os.environ, {"CODELEAF_JAVA_ENGINE": "teavm"}):
+        yield
+
+
+@pytest.fixture
+def real_jdk(tmp_path):
+    with patch.dict(os.environ, {"CODELEAF_JDK_HOME": LOCAL_JDK, "CODELEAF_JAVA_ENGINE": "auto"}):
+        yield
 needs_clang = pytest.mark.skipif(not (HAS_WASMTIME and RUN_CLANG), reason="set CODELEAF_TEST_CLANG=1 to run clang tests")
 
 
@@ -103,7 +131,7 @@ public class Solution {
 
 
 @needs_java
-def test_java_scanner_and_printf_run_in_function():
+def test_java_scanner_and_printf_run_in_function(teavm_only):
     with _no_network():
         results = CompilerService.execute_batch("java", JAVA_SCANNER, ["3\n1 2 3\n", "2\n10 5\n"], "Solution.java", True)
     assert [r["stdout"] for r in results] == [
@@ -114,7 +142,7 @@ def test_java_scanner_and_printf_run_in_function():
 
 
 @needs_java
-def test_java_buffered_io_exit_code_and_exceptions():
+def test_java_buffered_io_exit_code_and_exceptions(teavm_only):
     code = """
 import java.io.*;
 public class Main {
@@ -137,7 +165,7 @@ public class Main {
 
 
 @needs_java
-def test_java_syntax_error_is_reported_by_builtin_javac():
+def test_java_syntax_error_is_reported_by_builtin_javac(teavm_only):
     with _no_network():
         result = CompilerService.run_piston_code("java", "public class Main { public static void main(String[] a) { int x = ; } }")
     assert result["code"] == 1
@@ -145,7 +173,7 @@ def test_java_syntax_error_is_reported_by_builtin_javac():
 
 
 @needs_java
-def test_java_missing_class_library_api_falls_back_to_piston():
+def test_java_missing_class_library_api_falls_back_to_piston(teavm_only):
     response = MagicMock(status_code=200)
     response.json.return_value = {"compile": {"code": 0}, "run": {"stdout": "x\n", "stderr": "", "code": 0}}
     code = 'public class Main { public static void main(String[] a) { try { throw new RuntimeException("x"); } catch (Exception e) { System.out.println(e.getMessage()); } } }'
@@ -157,7 +185,7 @@ def test_java_missing_class_library_api_falls_back_to_piston():
 
 
 @needs_java
-def test_java_infinite_loop_is_killed_per_case():
+def test_java_infinite_loop_is_killed_per_case(teavm_only):
     code = "public class Main { public static void main(String[] a) { long i = 0; while (a.length >= 0) i++; } }"
     with patch.dict(os.environ, {"CODE_EXECUTION_TIMEOUT_SECONDS": "1"}), _no_network():
         results = CompilerService.execute_batch("java", code, ["", ""])
@@ -300,3 +328,58 @@ def test_run_route_without_stream_header_returns_plain_json():
         response = handler.test_client().post("/api/sandbox/run", json={"language": "python", "code": "print(1)"})
     assert response.mimetype == "application/json"
     assert response.get_json()["stdout"] == "x"
+
+
+
+# ── Java on the real JDK (warm server) ─────────────────────────────────
+
+@needs_jdk
+def test_real_jdk_runs_full_java_without_fallback(real_jdk):
+    code = """
+import java.util.*;
+public class Main {
+  enum Color { RED, GREEN }
+  static class Bad extends Exception { Bad(String m) { super(m); } }
+  public static void main(String[] args) throws Exception {
+    Scanner sc = new Scanner(System.in);
+    int a = sc.nextInt(), b = sc.nextInt();
+    Map<String, Integer> m = new TreeMap<>();
+    m.put("x", a); m.put("y", b);
+    for (Map.Entry<String, Integer> e : m.entrySet()) System.out.print(e.getKey() + e.getValue() + " ");
+    try { System.out.println(a / b); } catch (ArithmeticException e) { System.out.println("div0 " + e.getMessage()); }
+    try { throw new Bad("custom"); } catch (Bad e) { System.out.println(e.getMessage() + " " + Color.valueOf("GREEN").ordinal()); }
+  }
+}
+"""
+    with _no_network():
+        first, second = CompilerService.execute_batch("java", code, ["6 3\n", "6 0\n"])
+    assert first["stdout"] == "x6 y3 2\ncustom 1\n"
+    assert second["stdout"] == "x6 y0 div0 / by zero\ncustom 1\n"
+    assert first["engine"] == sandbox.ENGINE
+
+
+@needs_jdk
+def test_real_jdk_reports_exit_codes_timeouts_and_uncaught_exceptions(real_jdk):
+    code = """
+public class Main { public static void main(String[] a) {
+  int n = new java.util.Scanner(System.in).nextInt();
+  if (n == 1) System.exit(5);
+  if (n == 2) { while (true) {} }
+  if (n == 3) { String s = null; s.length(); }
+  System.out.println("ok " + n);
+} }
+"""
+    with patch.dict(os.environ, {"CODE_EXECUTION_TIMEOUT_SECONDS": "1"}), _no_network():
+        exited, looped, crashed, fine = CompilerService.execute_batch("java", code, ["1", "2", "3", "4"])
+    assert exited["code"] == 5
+    assert looped["code"] == 124 and "Time limit exceeded" in looped["stderr"]
+    assert crashed["code"] == 1 and "java.lang.NullPointerException" in crashed["stderr"]
+    assert fine["stdout"] == "ok 4\n" and fine["code"] == 0
+
+
+@needs_jdk
+def test_real_jdk_compile_errors_come_from_javac(real_jdk):
+    with _no_network():
+        result = CompilerService.run_piston_code("java", 'public class Main { public static void main(String[] a) { int x = "s"; } }')
+    assert result["code"] == 1
+    assert "Main.java:1: error: incompatible types" in result["stderr"]

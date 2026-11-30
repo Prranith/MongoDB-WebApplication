@@ -142,6 +142,14 @@ def is_loaded(name: str) -> bool:
     return name in _state.modules
 
 
+def has_precompiled(name: str, source: Path) -> bool:
+    """True when a build-time artifact exists for this module (cheap to load)."""
+    try:
+        return (RUNTIME_DIR / "precompiled" / f"{cache_key(name, source)}.cwasm").is_file()
+    except Exception:
+        return False
+
+
 _module_jobs: dict[str, threading.Thread] = {}
 _module_errors: dict[str, str] = {}
 

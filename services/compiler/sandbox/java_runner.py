@@ -126,6 +126,19 @@ class _Child:
 
 
 def run(code: str, stdins: list[str], entry_class: str) -> SandboxOutcome:
+    """Real JDK first (full Java semantics); TeaVM only when no JDK is bundled."""
+    from . import java_native
+
+    if java_native.available() and os.getenv("CODELEAF_JAVA_ENGINE", "auto") != "teavm":
+        file_name = f"{java_source._public_type(str(code or '')) or entry_class or 'Main'}.java"
+        try:
+            return java_native.run(code, stdins, file_name)
+        except SandboxUnavailable as exc:
+            report(8, "Real JDK unavailable on this instance — using the WebAssembly Java runtime", str(exc), "prepare")
+    return _run_teavm(code, stdins, entry_class)
+
+
+def _run_teavm(code: str, stdins: list[str], entry_class: str) -> SandboxOutcome:
     if not available():
         raise SandboxUnavailable("Java runtime assets are missing")
     prepared = java_source.prepare(code, entry_class)

@@ -47,22 +47,45 @@ def run(language: str, code: str, stdins: list[str], entry_class: str = "") -> S
 def prewarm(languages: str | None = None) -> threading.Thread | None:
     """Compile runtime modules in the background so first requests are fast.
 
-    Controlled by ``CODELEAF_SANDBOX_PREWARM`` (comma-separated languages,
-    default ``python``; ``all`` also prepares clang, ``none`` disables it).
+    Controlled by ``CODELEAF_SANDBOX_PREWARM``: ``auto`` (default: Python,
+    plus Clang when precompiled modules were shipped), ``all``, ``none`` or a
+    comma-separated list of languages.
     """
     if not enabled():
         return None
-    wanted = (languages if languages is not None else os.getenv("CODELEAF_SANDBOX_PREWARM", "python")).lower()
+    wanted = (languages if languages is not None else os.getenv("CODELEAF_SANDBOX_PREWARM", "auto")).lower()
     if wanted in {"", "0", "none", "off"}:
         return None
-    targets = {"python", "c"} if wanted == "all" else {part.strip() for part in wanted.split(",")}
+    def choose_targets() -> set:
+        if wanted != "auto":
+            return {"python", "c"} if wanted == "all" else {part.strip() for part in wanted.split(",")}
+        # Python always; Clang only when the build shipped precompiled modules,
+        # so a cold start never spends a CPU-minute compiling it speculatively.
+        targets = {"python"}
+        try:
+            from . import clang_runner
+            from .wasi import has_precompiled
+
+            if has_precompiled("clang", clang_runner.CLANG_ASSET) and has_precompiled("lld", clang_runner.LLD_ASSET):
+                targets.add("c")
+        except Exception:
+            pass
+        return targets
 
     def warm():
+        targets = choose_targets()
         if "python" in targets:
             try:
                 from . import python_runner
 
                 python_runner.prewarm()
+            except Exception:
+                pass
+        if "java" in targets or wanted == "auto":
+            try:
+                from . import java_native
+
+                java_native.prewarm()
             except Exception:
                 pass
         if targets & {"c", "cpp"}:

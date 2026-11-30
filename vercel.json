@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "python3 scripts/precompile_runtimes.py",
   "functions": {
     "api/index.py": {
       "includeFiles": "{databases/**,runtimes/**,services/compiler/sandbox/**,public/assets/**,public/site-pages/**,public/image.png,public/image1.png,public/robots.txt,public/sitemap.xml,public/ads.txt,public/admin.html,public/admin.css,public/admin.js}",

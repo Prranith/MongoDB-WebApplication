@@ -49,3 +49,8 @@ scratch/devserver.log
 
 .vercel
 .env*
+
+# Built during the Vercel build by scripts/precompile_runtimes.py
+runtimes/precompiled/
+runtimes/jdk/
+runtimes/jdk-server/

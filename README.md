@@ -33,7 +33,11 @@ Every Python, C, C++ and Java request follows one chain
    - Python: CPython 3.14 (WASI build) under wasmtime
    - C / C++: Clang 22 + wasm-ld (WebAssembly) under wasmtime; the compiled
      program also runs under wasmtime
-   - Java: javac + TeaVM (Wasm GC) inside SpiderMonkey, in a child process
+   - Java: a real OpenJDK (Temurin LTS, trimmed with jlink during the build) in
+     warm server JVMs: javac compiles in memory and test cases run in the warm
+     JVM with a fresh class loader each, under a Linux seccomp filter (no
+     sockets, no new processes, no signals/ptrace to other processes). If no
+     JDK is bundled, javac + TeaVM (Wasm GC) in SpiderMonkey is used instead
 2. **Piston**, only when the built-in runtime cannot run the program
 3. **Paiza**, when Piston is unavailable
 
@@ -55,10 +59,12 @@ test case exceeds its time limit. The runtime files are in `runtimes/`; see
 |---|---|---|
 | `CODELEAF_SANDBOX` | `1` | `0` sends everything to Piston/Paiza |
 | `CODELEAF_REMOTE_FALLBACK` | `1` | `0` disables Piston/Paiza |
-| `CODELEAF_SANDBOX_PREWARM` | `python` | runtimes to prepare at startup: `python`, `c`, `all`, `none` |
+| `CODELEAF_SANDBOX_PREWARM` | `auto` | runtimes to prepare at startup: `auto` (Python, plus Clang when precompiled), `python`, `c`, `all`, `none` |
 | `CODE_EXECUTION_TIMEOUT_SECONDS` | `10` | wall time per test case |
 | `CODE_COMPILE_TIMEOUT_SECONDS` | `25` | compile + link budget |
 | `CODE_BATCH_BUDGET_SECONDS` | `35` | built-in runtime time per request; later test cases are not started |
+| `CODELEAF_JAVA_SERVERS` | `2` | warm Java server JVMs per instance |
+| `CODELEAF_JAVA_ENGINE` | `auto` | `teavm` forces the WebAssembly Java runtime |
 | `CODE_REQUEST_BUDGET_SECONDS` | `55` | whole request including Piston/Paiza (Vercel stops at 60) |
 | `CODELEAF_PYTHON_WARMUP_WAIT_SECONDS` | `20` | how long a request waits for a cold Python runtime |
 | `CODELEAF_CLANG_WARMUP_WAIT_SECONDS` | `8` | how long a request waits for a cold Clang runtime |
@@ -69,11 +75,18 @@ The public emkc.org Piston API has been whitelist-only since 15 Feb 2026, so
 without `PISTON_API_URL` (or a whitelisted key) the fallback goes straight to
 Paiza. A provider that returns an error is skipped for 60 seconds.
 
-A fresh instance must compile the CPython and Clang WebAssembly for wasmtime
-(Clang can take most of a minute on one vCPU). This happens in a background
-thread: until it finishes, requests on that instance use Piston/Paiza instead
-of waiting, and the compiled result is cached in `/tmp` for the instance.
-Set `CODELEAF_SANDBOX_PREWARM=all` to start Clang at startup as well.
+The Vercel build runs `scripts/precompile_runtimes.py` (`buildCommand` in
+`vercel.json`), which compiles the CPython, Clang and wasm-ld WebAssembly for
+the Linux x86-64 functions and ships them in `runtimes/precompiled/`. A cold
+instance then only memory-maps them instead of spending up to a minute of CPU
+compiling Clang. If an artifact is missing or unusable on a host, that
+instance compiles the module in a background thread; until it is ready,
+requests use Piston/Paiza instead of waiting, and the progress bar says so.
+
+`GET /api/sandbox/health` (public; constant probe programs only) reports, per
+language, whether the built-in runtime works on that instance, how long it took,
+which Java engine ran, and the result of a Java sandbox self-test. Add
+`?wait=1` to let it wait for a runtime that is still being prepared.
 
 For local development without npm, install PythonMonkey with
 `pip install --no-deps pythonmonkey==1.5.1 aiohttp`.

@@ -237,7 +237,7 @@ class CompilerService:
         log.info("code_execution_fallback", language=language, reason=fallback_reason, cases=len(stdins))
         current = progress.current()
         fallback_floor = max(40.0, current.percent if current else 0.0)
-        progress.report(fallback_floor, "Switching to the external execution service", fallback_reason, "fallback")
+        progress.report(fallback_floor, _fallback_label(label, fallback_reason), fallback_reason, "fallback")
         if os.getenv("CODELEAF_REMOTE_FALLBACK", "1").strip().lower() in {"0", "false", "off", "no"}:
             remote = [None] * len(stdins)
         else:
@@ -285,7 +285,8 @@ class CompilerService:
                 result.setdefault("engine", "paiza")
             return result
 
-        progress.report(floor + 2, f"Sending {_case_text(0, total, plural=True)} to Piston / Paiza", "waiting for the external service", "remote")
+        providers = " / ".join(name.capitalize() for name in ("piston", "paiza") if cls._provider_available(name)) or "the external service"
+        progress.report(floor + 2, f"Sending {_case_text(0, total, plural=True)} to {providers}", "waiting for the external service", "remote")
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
         results = [None] * total
@@ -572,6 +573,17 @@ def _case_text(index: int, total: int, plural: bool = False) -> str:
     if plural:
         return f"{total} test case{'s' if total != 1 else ''}"
     return "the program" if total == 1 else f"test case {index + 1}/{total}"
+
+
+def _fallback_label(language_label: str, reason: str) -> str:
+    text = str(reason or "").lower()
+    if "still being prepared" in text:
+        return f"{language_label} compiler is warming up on this server — using the external service for this run"
+    if "not available in the built-in runtime" in text or "does not provide" in text or "does not support" in text or "does not ship" in text:
+        return f"This program needs a feature the built-in {language_label} runtime lacks — using the external service"
+    if "unavailable" in text or "error" in text:
+        return f"Built-in {language_label} runtime unavailable — using the external service"
+    return "Switching to the external execution service"
 
 
 def _elapsed(started: float) -> str:

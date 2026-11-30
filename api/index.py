@@ -68,6 +68,7 @@ from api.routes.file_routes import file_bp
 from api.routes.analytics_routes import analytics_bp
 from api.routes.exam_routes import exam_bp
 from api.routes.meeting_routes import meeting_bp
+from api.routes.sandbox_health_routes import sandbox_health_bp
 from api.routes.sql_routes import sql_bp
 from api.routes.ai_routes import ai_bp
 from api.routes.auth_routes import auth_bp
@@ -80,6 +81,7 @@ app.register_blueprint(file_bp)
 app.register_blueprint(analytics_bp)
 app.register_blueprint(exam_bp)
 app.register_blueprint(meeting_bp)
+app.register_blueprint(sandbox_health_bp)
 app.register_blueprint(sql_bp)
 app.register_blueprint(ai_bp)
 app.register_blueprint(auth_bp)
@@ -118,6 +120,8 @@ def _before_request():
             request.path.startswith("/api/auth/")
             or request.path.startswith("/api/admin/")
             or request.path.startswith("/api/analytics")
+            # Constant probe programs only; see sandbox_health_routes.py.
+            or request.path == "/api/sandbox/health"
             or public_readonly_practice
         )
         is_admin_api = request.path.startswith("/api/admin/")
