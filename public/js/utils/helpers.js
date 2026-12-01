@@ -114,3 +114,60 @@ function applySettings() {
     ExamPortal.student.applySharedEditorSettings();
   }
 }
+
+// ── Room IDs (exams and meetings) ──────────────────────────────────────────
+// Zoom-style: 11 digits shown as "123 4567 8901", stored without spaces.
+// Legacy IDs (MNG-4X9, MTG-1A2B3C4D) are still accepted until they expire.
+window.CodeLeafRoomIds = (function () {
+  const MODERN = /^[1-9]\d{10}$/;
+  const LEGACY = /^(MNG-[A-Z0-9]{3}|MTG-[A-Z0-9]{4,12})$/;
+
+  function normalize(value) {
+    let text = String(value || '').trim().toUpperCase();
+    if (text.startsWith('ROOM:')) text = text.slice(5);
+    return /^[\d\s\-.]+$/.test(text) ? text.replace(/\D/g, '') : text;
+  }
+
+  function format(value) {
+    const id = normalize(value);
+    return MODERN.test(id) ? `${id.slice(0, 3)} ${id.slice(3, 7)} ${id.slice(7)}` : id;
+  }
+
+  function isValid(value) {
+    const id = normalize(value);
+    return MODERN.test(id) || LEGACY.test(id);
+  }
+
+  // Groups digits as they are typed; legacy IDs are only upper-cased.
+  function formatInput(input) {
+    if (!input) return;
+    const raw = String(input.value || '');
+    if (/[A-Za-z]/.test(raw)) {
+      input.value = raw.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
+      return;
+    }
+    const digits = raw.replace(/\D/g, '').slice(0, 11);
+    input.value = digits.slice(0, 3) + (digits.length > 3 ? ' ' + digits.slice(3, 7) : '') + (digits.length > 7 ? ' ' + digits.slice(7) : '');
+  }
+
+  function inviteUrl(value) {
+    return `${window.location.origin}/j/${encodeURIComponent(normalize(value))}`;
+  }
+
+  // Ask the server to reserve a free ID while streaming its search, so the
+  // create form can show "Creating room…" until the ID is locked in.
+  // Resolves to { roomId, display, token } or null (e.g. not signed in).
+  async function reserve(url, onStep) {
+    try {
+      const { data } = await ExecProgress.stream(url, {}, {
+        onProgress: event => { if (onStep) onStep(event); }
+      });
+      if (data && data.status === 'ok' && data.roomId) {
+        return { roomId: normalize(data.roomId), display: data.display || format(data.roomId), token: data.token || '' };
+      }
+    } catch (_) { /* the server still assigns an ID at creation */ }
+    return null;
+  }
+
+  return { normalize, format, isValid, formatInput, inviteUrl, reserve };
+})();

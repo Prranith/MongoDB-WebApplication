@@ -27,10 +27,19 @@ from services.shared.idempotency import get_idempotency_key_from_request, get_pe
 from services.shared.pagination import encode_cursor, decode_cursor
 from services.shared.cache import get_cache_manager
 from utils.logger import get_logger, bind_component
-from api.routes.progress_stream import progress_stream
+from api.routes.progress_stream import progress_stream, reserve_room_id_streamed
 
 exam_bp = Blueprint("exam_bp", __name__)
 log = bind_component(get_logger(__name__), "exam_api")
+
+
+@exam_bp.url_value_preprocessor
+def _normalize_room_id(endpoint, values):
+    """Accept room IDs as typed or shared ("123 4567 8901") in every URL."""
+    if values and "room_id" in values:
+        from services.shared import room_ids
+
+        values["room_id"] = room_ids.normalize(values["room_id"])
 
 # Expose the worker execution helper for backwards compatibility.
 run_piston_code = CompilerService.run_piston_code
@@ -54,6 +63,36 @@ def _json_response(payload, status=200):
     return jsonify(payload), status
 
 
+def _public_base_url() -> str:
+    """Origin used in emailed links (the deployment the mentor is using)."""
+    import os
+
+    configured = (os.getenv("PUBLIC_APP_URL") or "").strip().rstrip("/")
+    if configured:
+        return configured
+    root = request.host_url.rstrip("/")
+    host = request.host.split(":")[0]
+    if root.startswith("http://") and host not in {"localhost", "127.0.0.1"}:
+        root = "https://" + root[len("http://"):]  # Vercel terminates TLS in front of the app
+    return root
+
+
+def _mail_mentor(room_id: str, kind: str, body: dict, force: bool = False) -> dict:
+    """Email the exam details to the signed-in mentor (never fails the request)."""
+    from services.notifications.exam_mail import send_exam_email
+
+    user = g.get("user") or {}
+    if not user.get("email"):
+        return {"sent": False, "reason": "not_signed_in"}
+    result = send_exam_email(
+        room_id, kind, user=user, base_url=_public_base_url(),
+        tz_offset=body.get("tzOffsetMinutes"), tz_label=str(body.get("tzLabel") or ""), force=force,
+    )
+    if result.get("reason") == "error":
+        log.warning("mentor_mail_failed", room_id=room_id, kind=kind, error=result.get("error"))
+    return result
+
+
 def _account_id(fallback=""):
     """Use the server session identity; fallback is only for local legacy mode."""
     return str((g.get("user") or {}).get("id") or fallback or "")
@@ -70,11 +109,12 @@ def _assert_student_account(room_id, student_id):
         raise PermissionError("This student record belongs to another account")
 
 
-@exam_bp.route("/api/exam/new-room-id", methods=["GET"])
+@exam_bp.route("/api/exam/new-room-id", methods=["GET", "POST"])
+@progress_stream
 def api_exam_new_room_id():
-    """An exam room ID that is free right now, shown on the create form."""
+    """Reserve a free Zoom-style exam room ID for the create form (streams progress)."""
     try:
-        return _json_response({"status": "ok", "roomId": RoomService._gen_room_id()})
+        return _json_response(reserve_room_id_streamed(RoomService.reserve_room_id))
     except Exception as e:
         return _json_response({"status": "error", "error": str(e)}, status=503)
 
@@ -102,13 +142,18 @@ def api_exam_create_room():
         res = RoomService.create_room(
             title, mentor_id, timed, duration, fullscreen_mode, block_copypaste, max_exits, max_copy_paste_attempts,
             requested_room_id=str(body.get("roomId") or ""),
+            reservation_token=str(body.get("roomIdToken") or ""),
+            scheduled_start_at=body.get("scheduledStartAt") or 0,
         )
         return _json_response({
             "status": "ok",
             "roomId": res["roomId"],
             "mentorId": res["mentorId"],
-            "title": res["title"]
+            "title": res["title"],
+            "scheduledStartAt": res.get("scheduledStartAt"),
         })
+    except ValueError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=400)
     except Exception as e:
         log.error("room_create_failed", error=str(e), correlation_id=g.get("correlation_id"))
         return _json_response({"status": "error", "error": str(e)}, status=503)
@@ -165,6 +210,9 @@ def api_exam_get_room_status(room_id: str):
             "participantCount": res.get("participantCount", 0),
             # A reloaded exam page shows the thank-you screen instead of the paper.
             "finished": bool(res.get("finished")),
+            "scheduledStartAt": res.get("scheduledStartAt"),
+            "scheduleReady": bool(res.get("scheduleReady")),
+            "serverTime": res.get("serverTime"),
             "kicked": res["kicked"]
         })
     except KeyError as e:
@@ -247,7 +295,7 @@ def api_exam_start_room(room_id: str):
     mentor_id = _account_id(body.get("mentorId", ""))
     try:
         started_at = RoomService.start_room(room_id, mentor_id)
-        return _json_response({"status": "ok", "startedAt": started_at})
+        return _json_response({"status": "ok", "startedAt": started_at, "mail": _mail_mentor(room_id, "started", body)})
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
     except PermissionError as e:
@@ -255,6 +303,85 @@ def api_exam_start_room(room_id: str):
     except Exception as e:
         log.error("room_start_failed", room_id=room_id, error=str(e), correlation_id=g.get("correlation_id"))
         return _json_response({"status": "error", "error": str(e)}, status=500)
+
+
+@exam_bp.route("/api/exam/room/<room_id>/schedule", methods=["POST"])
+def api_exam_schedule_room(room_id: str):
+    """Mentor sets, changes or clears the automatic start time."""
+    body = request.get_json(force=True, silent=True) or {}
+    mentor_id = _account_id(body.get("mentorId", ""))
+    try:
+        res = RoomService.set_schedule(room_id, mentor_id, body.get("scheduledStartAt"), ready=bool(body.get("ready")))
+        # Confirming an automatic start mails the mentor the details to forward.
+        mail = _mail_mentor(room_id, "scheduled", body) if res.get("scheduledStartAt") and res.get("scheduleReady") else None
+        return _json_response({"status": "ok", **res, "mail": mail})
+    except KeyError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=404)
+    except PermissionError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=403)
+    except ValueError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=400)
+    except Exception as e:
+        log.error("room_schedule_failed", room_id=room_id, error=str(e), correlation_id=g.get("correlation_id"))
+        return _json_response({"status": "error", "error": str(e)}, status=500)
+
+
+@exam_bp.route("/api/exam/room/<room_id>/email-details", methods=["POST"])
+def api_exam_email_details(room_id: str):
+    """Mentor asks for the exam details email (again)."""
+    from services.shared.redis_client import hgetall, room_key
+
+    body = request.get_json(force=True, silent=True) or {}
+    mentor_id = _account_id(body.get("mentorId", ""))
+    meta = hgetall(room_key(room_id))
+    if not meta:
+        return _json_response({"status": "error", "error": "Room not found"}, status=404)
+    if meta.get("mentorId") != mentor_id:
+        return _json_response({"status": "error", "error": "Unauthorized"}, status=403)
+    status = meta.get("status") or "waiting"
+    if status == "live":
+        kind = "started"
+    elif meta.get("scheduledStartAt") and meta.get("scheduleReady") == "1":
+        kind = "scheduled"
+    else:
+        kind = "details"
+    mail = _mail_mentor(room_id, kind, body, force=True)
+    if not mail.get("sent"):
+        message = {"not_signed_in": "Sign in to receive exam emails.", "no_email": "Your account has no email address."}.get(
+            mail.get("reason"), mail.get("error") or "The email could not be sent."
+        )
+        return _json_response({"status": "error", "error": message, "mail": mail}, status=502 if mail.get("reason") == "error" else 400)
+    return _json_response({"status": "ok", "mail": mail})
+
+
+@exam_bp.route("/api/exam/room/<room_id>/warmup", methods=["POST"])
+def api_exam_warmup(room_id: str):
+    """Warm this server instance for an exam that starts soon.
+
+    Waiting-room browsers call this once, at a random moment in the last
+    minutes before a scheduled start. The request stays open while the
+    exam's language runtimes load (Vercel pauses an instance after it has
+    responded, so warming happens in-request), and overlapping calls make the
+    platform start enough instances for the class before the rush begins.
+    """
+    import threading as _threading
+
+    from services.compiler import sandbox
+
+    languages = set()
+    try:
+        raw = redis_one(["HGET", f"room:{room_id}", "questions"])
+        for question in json.loads(raw or "[]"):
+            if question.get("type") == "coding":
+                for lang in question.get("allowedLanguages") or [question.get("language") or "python"]:
+                    lang = str(lang or "").lower()
+                    languages.add("c" if lang in {"c", "cpp", "c++"} else lang)
+    except Exception:
+        languages = set()
+    thread = sandbox.prewarm(",".join(sorted(languages)) if languages else None)
+    if isinstance(thread, _threading.Thread):
+        thread.join(timeout=20)
+    return _json_response({"status": "ok", "warmed": sorted(languages)})
 
 
 @exam_bp.route("/api/exam/room/<room_id>/end", methods=["POST"])

@@ -274,7 +274,7 @@ const MeetingRoom = (() => {
 
   function copyRoomId() {
     if (!state.roomId) return;
-    const text = state.roomId;
+    const text = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(state.roomId) : state.roomId;
     copyTextToClipboard(text).then((ok) => {
       toast(ok ? "Room ID copied to clipboard: " + text : "Room ID: " + text, ok ? "success" : "error");
     });
@@ -282,7 +282,9 @@ const MeetingRoom = (() => {
 
   function copyRoomLink() {
     if (!state.roomId) return;
-    const link = window.location.origin + window.location.pathname + "?room=" + encodeURIComponent(state.roomId);
+    const link = window.CodeLeafRoomIds
+      ? CodeLeafRoomIds.inviteUrl(state.roomId)
+      : window.location.origin + "/j/" + encodeURIComponent(state.roomId);
     copyTextToClipboard(link).then((ok) => {
       toast(ok ? "Invite link copied to clipboard" : "Invite link: " + link, ok ? "success" : "error");
     });
@@ -912,7 +914,7 @@ const MeetingRoom = (() => {
     // Prefer URL ?room= param (invite link), fall back to localStorage
     const urlRoom = getInviteRoomId();
     if (urlRoom) {
-      els.roomIdInput.value = urlRoom.toUpperCase();
+      els.roomIdInput.value = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(urlRoom) : urlRoom.toUpperCase();
     } else if (!els.roomIdInput.value.trim()) {
       const existing = localStorage.getItem("meeting_last_room");
       if (existing) els.roomIdInput.value = existing;
@@ -926,7 +928,7 @@ const MeetingRoom = (() => {
   function getInviteRoomId() {
     const params = new URLSearchParams(window.location.search || "");
     const queryRoom = params.get("room");
-    if (queryRoom) return queryRoom.trim().toUpperCase();
+    if (queryRoom) return window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(queryRoom) : queryRoom.trim().toUpperCase();
     // Keep invite links usable if a host copies a hash-style SPA URL.
     const hash = (window.location.hash || "").replace(/^#/, "");
     const hashParams = new URLSearchParams(hash);
@@ -988,19 +990,42 @@ const MeetingRoom = (() => {
 
   // The server returns a meeting ID no current meeting uses. Creation tries
   // it first and returns the final ID (a new one only if it was taken meanwhile).
+  // The server keeps drawing IDs until one is free everywhere and reserves
+  // it for this screen, streaming each attempt; "Creating room…" is shown
+  // until the ID is locked in.
   async function generateRoomId() {
     if (!els.createRoomInput) return;
-    els.createRoomInput.value = "MTG-········";
-    try {
-      const res = await fetch("/api/meeting/new-id");
-      const data = await res.json();
-      els.createRoomInput.value = data.status === "ok" && data.roomId ? data.roomId : "";
-    } catch (err) {
-      els.createRoomInput.value = "";  // the server still assigns one at creation
+    const seq = (state.reserveSeq = (state.reserveSeq || 0) + 1);
+    const hint = document.getElementById("meeting-create-room-hint");
+    state.reservedRoomId = "";
+    state.reservedRoomToken = "";
+    els.createRoomInput.value = "Creating room…";
+    els.createRoomInput.classList.add("is-pending");
+    if (hint) hint.textContent = "// Looking for a free room ID";
+    const reserved = window.CodeLeafRoomIds
+      ? await CodeLeafRoomIds.reserve("/api/meeting/new-id", (event) => {
+        if (seq === state.reserveSeq && hint && event.detail) hint.textContent = "// " + event.detail;
+      })
+      : null;
+    if (seq !== state.reserveSeq) return;
+    els.createRoomInput.classList.remove("is-pending");
+    if (reserved) {
+      state.reservedRoomId = reserved.roomId;
+      state.reservedRoomToken = reserved.token;
+      els.createRoomInput.value = reserved.display;
+      if (hint) hint.textContent = "// Reserved for you for 30 minutes";
+    } else {
+      els.createRoomInput.value = "Assigned on create";
+      if (hint) hint.textContent = "// A unique ID is assigned when the meeting is created";
     }
   }
 
   window.MeetingRoom.generateRoomId = generateRoomId;
+
+  // Signing in on the create screen (the API needs an account) reserves an ID.
+  window.addEventListener("codeleaf:auth-changed", (event) => {
+    if (event.detail && els.createScreen && els.createScreen.style.display === "flex" && !state.reservedRoomId) generateRoomId();
+  });
 
   // ─── Resume after reload ───────────────────────────────────────────────
   // The active call is remembered per browser tab (sessionStorage), so a
@@ -1025,8 +1050,10 @@ const MeetingRoom = (() => {
     let saved = null;
     try { saved = JSON.parse(sessionStorage.getItem(ACTIVE_CALL_KEY) || "null"); } catch (_) {}
     if (!saved || !saved.roomId || Date.now() - Number(saved.savedAt || 0) > 12 * 60 * 60 * 1000) return false;
-    const invited = window.__CODELEAF_MEETING_ROOM && window.__CODELEAF_MEETING_ROOM.meetingId;
-    if (invited && String(invited).toUpperCase() !== saved.roomId) return false;
+    const norm = (v) => (window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(v) : String(v || "").toUpperCase());
+    const invited = (window.__CODELEAF_MEETING_ROOM && window.__CODELEAF_MEETING_ROOM.meetingId)
+      || (window.__CODELEAF_INVITE && window.__CODELEAF_INVITE.kind === "meeting" && window.__CODELEAF_INVITE.roomId);
+    if (invited && norm(invited) !== norm(saved.roomId)) return false;
     if (state.callActive || state.joining) return true;
     state.userName = saved.name || "Developer";
     state.roomTitle = saved.roomTitle || "";
@@ -1043,6 +1070,28 @@ const MeetingRoom = (() => {
   }
 
   window.MeetingRoom.tryResume = tryResume;
+
+  // Opened from an invite link (/j/<id>): rejoin if this tab was already in
+  // the call; otherwise sign in (if needed) and open the join screen with the
+  // room filled in.
+  async function openInvite(roomId) {
+    const id = window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(roomId) : String(roomId || "").toUpperCase();
+    if (await tryResume()) return true;
+    const show = () => {
+      if (els.modal) els.modal.classList.add("active");
+      showJoinScreen();
+      if (els.roomIdInput) els.roomIdInput.value = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(id) : id;
+      const accountName = window.Auth && Auth.user && (Auth.user.name || "");
+      if (els.userNameInput && accountName && (!els.userNameInput.value || els.userNameInput.value === "Developer")) {
+        els.userNameInput.value = accountName;
+      }
+      showStatus("You're invited to meeting " + (window.CodeLeafRoomIds ? CodeLeafRoomIds.format(id) : id) + ". Check your name and join.", "success");
+    };
+    if (window.Auth) Auth.require(show); else show();
+    return true;
+  }
+
+  window.MeetingRoom.openInvite = openInvite;
 
   function saveCreateDraft() {
     try {
@@ -1082,7 +1131,8 @@ const MeetingRoom = (() => {
           hostName: name,
           roomTitle: roomTitle,
           hostToken: state.hostToken,
-          preferredRoomId: (els.createRoomInput && els.createRoomInput.value || "").trim()
+          preferredRoomId: state.reservedRoomId || "",
+          preferredRoomIdToken: state.reservedRoomToken || ""
         }),
       });
       const data = await res.json();
@@ -1093,7 +1143,9 @@ const MeetingRoom = (() => {
       }
       const roomId = data.roomId;
       state.roomTitle = data.roomTitle || roomTitle;
-      els.createRoomInput.value = roomId;
+      state.reservedRoomId = "";
+      state.reservedRoomToken = "";
+      els.createRoomInput.value = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(roomId) : roomId;
       localStorage.setItem("meeting_host_token_" + roomId, state.hostToken);
       localStorage.setItem("meeting_host_name_" + roomId, name);
       localStorage.setItem("meeting_last_room", roomId);
@@ -1116,7 +1168,7 @@ const MeetingRoom = (() => {
     }
     if (state.joining) return;
     const name = els.userNameInput.value.trim() || "Developer";
-    const roomId = els.roomIdInput.value.trim().toUpperCase();
+    const roomId = window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(els.roomIdInput.value) : els.roomIdInput.value.trim().toUpperCase();
 
     if (!name) {
       showStatus("Please enter your name.", "error");
@@ -1125,6 +1177,11 @@ const MeetingRoom = (() => {
     }
     if (!roomId) {
       showStatus("Please enter the Room ID shared by the host.", "error");
+      els.roomIdInput.focus();
+      return;
+    }
+    if (window.CodeLeafRoomIds && !CodeLeafRoomIds.isValid(roomId)) {
+      showStatus("Enter the 11-digit Room ID, e.g. 123 4567 8901.", "error");
       els.roomIdInput.focus();
       return;
     }
@@ -1387,7 +1444,7 @@ const MeetingRoom = (() => {
       // Open the meeting UI
       if (els.modal) els.modal.classList.remove("active");
       els.container.style.display = "flex";
-      els.roomLabel.textContent = "Room: " + state.roomId;
+      els.roomLabel.textContent = "Room: " + (window.CodeLeafRoomIds ? CodeLeafRoomIds.format(state.roomId) : state.roomId);
       if (els.roomTitle) els.roomTitle.textContent = state.roomTitle || "CodeLeaf Meeting";
       updateLocalInitials();
       updateParticipantCount();
@@ -3109,7 +3166,7 @@ const MeetingRoom = (() => {
     updateControlUI();
     if (state.participantsOpen) {
       if (els.inviteInput) {
-        els.inviteInput.value = state.roomId || "";
+        els.inviteInput.value = state.roomId ? (window.CodeLeafRoomIds ? CodeLeafRoomIds.inviteUrl(state.roomId) : state.roomId) : "";
       }
       if (els.participantSearch) els.participantSearch.value = state.participantSearch;
       renderParticipants();

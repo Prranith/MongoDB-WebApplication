@@ -87,3 +87,24 @@ def progress_stream(view):
         )
 
     return wrapper
+
+
+def reserve_room_id_streamed(reserve) -> dict:
+    """Run ``reserve(on_attempt)`` and stream every attempt as progress.
+
+    The create form shows "Creating room…" with these steps until a free ID
+    is locked in for it; the response carries the ID and its token.
+    """
+    from services.shared import room_ids
+
+    progress.report(5, "Creating room…", "Looking for a free room ID", stage="reserve")
+
+    def on_attempt(attempt, candidate, accepted):
+        shown = room_ids.display(candidate)
+        if accepted:
+            progress.report(95, "Room ID reserved", shown, stage="reserve")
+        else:
+            progress.report(min(90, 5 + attempt * 10), "Creating room…", f"{shown} is taken, trying another", stage="reserve")
+
+    room_id, token = reserve(on_attempt)
+    return {"status": "ok", "roomId": room_id, "display": room_ids.display(room_id), "token": token}

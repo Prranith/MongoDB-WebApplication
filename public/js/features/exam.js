@@ -65,6 +65,52 @@ const ExamPortal = (() => {
 
   function el(id) { return document.getElementById(id); }
 
+  // Zoom-style room IDs: "123 4567 8901" on screen, digits on the wire.
+  const fmtRoomId = id => (window.CodeLeafRoomIds ? CodeLeafRoomIds.format(id) : String(id || ''));
+  const normRoomId = id => (window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(id) : String(id || '').trim().toUpperCase());
+
+  // <input type="datetime-local"> value for a Date, in the browser's time zone.
+  function toLocalInput(date) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  // The mentor's time zone for emailed times, at a given moment (DST-aware).
+  function tzInfo(atMs) {
+    const date = new Date(atMs || Date.now());
+    let label = '';
+    try {
+      const part = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(date).find(p => p.type === 'timeZoneName');
+      label = part ? part.value : '';
+    } catch (e) { /* older browsers */ }
+    return { tzOffsetMinutes: -date.getTimezoneOffset(), tzLabel: label };
+  }
+
+  // "Exam details emailed to pr•••@example.com" after Start / Schedule.
+  function reportMentorMail(mail) {
+    if (!mail) return;
+    if (mail.sent) showExamToast(`Exam details and the student link were emailed to ${mail.to}`);
+    else if (mail.reason === 'error') showExamToast('The exam is set, but the details email could not be sent. Use “Email me the exam details” to retry.');
+  }
+
+  function fmtWhen(epochSeconds) {
+    return new Date(Number(epochSeconds) * 1000).toLocaleString(undefined, {
+      weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'
+    });
+  }
+
+  // "in 1d 02:03:04" / "in 04:05" for a duration in milliseconds.
+  function fmtCountdown(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const days = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    const pad = n => String(n).padStart(2, '0');
+    const clock = h || days ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+    return days ? `${days}d ${clock}` : clock;
+  }
+
   function isExecutionFailure(result) {
     if (!result) return true;
     if (result.executionFailure === true) return true;
@@ -597,7 +643,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       datasets: Array.isArray(res.datasets) ? res.datasets : [],
       currentQId: null,
       isPlayback: false,
+      scheduledStartAt: meta.scheduledStartAt ? Number(meta.scheduledStartAt) : null,
+      scheduleReady: meta.scheduleReady === '1',
     });
+    mentor._applyServerSchedule(meta);
     mentor.initDashboard();
     if (state.mentor.status === 'ended') mentor.fetchLeaderboard();
     showExamToast('Resumed your exam room ' + state.mentor.roomId);
@@ -649,6 +698,33 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       console.warn('[CodeLeaf] Could not resume the exam session:', err);
     }
     return false;
+  }
+
+  // Opened from an invite link: continue an existing seat in this room, or
+  // sign in (if needed) and land on the join form with the room filled in.
+  async function openInvite(roomId) {
+    const id = normRoomId(roomId);
+    const student = loadExamSession('student');
+    if (student && student.roomId === id && await resumeStudentSession()) return true;
+    const mentorSession = loadExamSession('mentor');
+    if (mentorSession && mentorSession.roomId === id && await resumeMentorSession()) return true;
+    const show = () => {
+      resetStudentState();
+      state.mentor.isPlayback = false;
+      showPanel('exam-student-join-panel');
+      const input = el('student-room-id');
+      if (input) {
+        input.value = fmtRoomId(id);
+        input.readOnly = true;
+      }
+      const nameInput = el('student-name');
+      const accountName = window.Auth && Auth.user && (Auth.user.name || '');
+      if (nameInput && !nameInput.value && accountName) nameInput.value = accountName;
+      showExamToast('Joining exam ' + fmtRoomId(id) + ' — fill in your details');
+      setTimeout(() => (nameInput && !nameInput.value ? nameInput : el('student-roll'))?.focus(), 50);
+    };
+    if (window.Auth) Auth.require(show); else show();
+    return true;
   }
 
   function showExamToast(message) {
@@ -880,6 +956,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     if (state.student.pollInterval) {
       clearInterval(state.student.pollInterval);
     }
+    clearInterval(state.student.waitCountdown);
+    clearTimeout(state.student.waitStartTimer);
+    clearTimeout(state.student.waitWarmTimer);
+    state.student.scheduleWatchAt = null;
+    state.student.waitTick = null;
+    const roomInput = el('student-room-id');
+    if (roomInput) roomInput.readOnly = false;
     if (state.student.timerInterval) {
       clearInterval(state.student.timerInterval);
     }
@@ -986,29 +1069,68 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   }
 
   // ── Mentor: Room ID Generation ─────────────────────────────────────────────
-  // The server returns an ID no current room uses; creation tries it first
-  // and returns the final ID (a different one only if it was taken meanwhile).
+  // The server keeps drawing IDs until one is free everywhere and reserves it
+  // for this form (30 minutes), streaming each attempt; the form shows
+  // "Creating room…" until then. Creation redeems the reservation.
   async function _genPreviewRoomId() {
     const display = el('mentor-room-id-display');
-    if (display) display.textContent = 'MNG-···';
-    const res = await apiCall('/api/exam/new-room-id');
-    if (res && res.status === 'ok' && res.roomId) {
-      state.mentor.roomId = res.roomId;
+    const detail = el('mentor-room-id-detail');
+    const seq = (state.mentor.reserveSeq = (state.mentor.reserveSeq || 0) + 1);
+    state.mentor.roomId = '';
+    state.mentor.roomIdToken = '';
+    if (display) { display.textContent = 'Creating room…'; display.classList.add('is-pending'); }
+    if (detail) detail.textContent = 'Looking for a free room ID';
+    const reserved = window.CodeLeafRoomIds
+      ? await CodeLeafRoomIds.reserve('/api/exam/new-room-id', event => {
+        if (seq === state.mentor.reserveSeq && detail && event.detail) detail.textContent = event.detail;
+      })
+      : null;
+    if (seq !== state.mentor.reserveSeq) return;  // a newer request replaced this one
+    if (display) display.classList.remove('is-pending');
+    if (reserved) {
+      state.mentor.roomId = reserved.roomId;
+      state.mentor.roomIdToken = reserved.token;
+      if (display) display.textContent = reserved.display;
+      if (detail) detail.textContent = 'Reserved for you · students join with this ID or your invite link';
     } else {
-      // Offline fallback: the server still allocates a unique ID at creation.
-      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-      state.mentor.roomId = 'MNG-' + Array.from({ length: 3 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+      if (display) display.textContent = 'Assigned on create';
+      if (detail) detail.textContent = 'A unique ID is assigned when you create the room';
     }
-    if (display) display.textContent = state.mentor.roomId;
   }
+
+  // Signing in on the create form (the API needs an account) reserves an ID.
+  window.addEventListener('codeleaf:auth-changed', event => {
+    const panel = el('exam-mentor-create-panel');
+    if (event.detail && panel && panel.classList.contains('active') && !state.mentor.roomId) _genPreviewRoomId();
+  });
 
   // ── MENTOR NAMESPACE ───────────────────────────────────────────────────────
   const mentor = {
 
+    copyInviteLink() {
+      const rid = state.mentor.roomId;
+      if (!rid || !window.CodeLeafRoomIds) return;
+      copyText(CodeLeafRoomIds.inviteUrl(rid));
+      showExamToast('Invite link copied: students open it to join');
+    },
+
+    toggleScheduleField(checked) {
+      const field = el('mentor-schedule-field');
+      if (field) field.style.display = checked ? 'block' : 'none';
+      const input = el('mentor-schedule-at');
+      if (checked && input && !input.value) {
+        const next = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        next.setMinutes(0, 0, 0);
+        next.setHours(11);
+        input.value = toLocalInput(next);
+      }
+      if (input) input.min = toLocalInput(new Date(Date.now() + 2 * 60 * 1000));
+    },
+
     copyRoomId() {
       const rid = state.mentor.roomId;
       if (rid) {
-        copyText(rid);
+        copyText(fmtRoomId(rid));
         // Brief visual feedback
         const badge = el('mentor-room-id-badge') || el('mentor-dash-room-id');
         if (badge) {
@@ -1101,15 +1223,35 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const mentorId = state.mentor.mentorId || genId();
       const roomId = state.mentor.roomId;
 
+      let scheduledStartAt = 0;
+      const scheduleErr = el('mentor-schedule-err');
+      if (scheduleErr) scheduleErr.style.display = 'none';
+      if (el('mentor-schedule-toggle') && el('mentor-schedule-toggle').checked) {
+        const value = el('mentor-schedule-at') ? el('mentor-schedule-at').value : '';
+        const when = value ? new Date(value).getTime() : NaN;
+        if (!Number.isFinite(when) || when < Date.now() + 60 * 1000) {
+          if (scheduleErr) {
+            scheduleErr.textContent = '// Pick a start time at least a minute from now';
+            scheduleErr.style.display = 'block';
+          }
+          return;
+        }
+        scheduledStartAt = Math.floor(when / 1000);
+      }
+
       el('btn-create-room').disabled = true;
       el('btn-create-room').textContent = 'Creating...';
 
       const res = await apiCall('/api/exam/room/create', 'POST', {
-        title, mentorId, timed, duration, roomId, fullscreenMode, blockCopyPaste, maxFullscreenExits, maxCopyPasteAttempts
+        title, mentorId, timed, duration, roomId, roomIdToken: state.mentor.roomIdToken || '', scheduledStartAt,
+        fullscreenMode, blockCopyPaste, maxFullscreenExits, maxCopyPasteAttempts
       });
 
       if (res.status === 'ok') {
         state.mentor.roomId = res.roomId || roomId;
+        state.mentor.roomIdToken = '';
+        state.mentor.scheduledStartAt = res.scheduledStartAt ? Number(res.scheduledStartAt) : null;
+        state.mentor.scheduleReady = false;
         state.mentor.mentorId = res.mentorId || mentorId;
         state.mentor.title = title;
         state.mentor.timed = timed;
@@ -1337,10 +1479,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const { roomId, title, status } = state.mentor;
 
       // Update header
-      el('mentor-dash-title').textContent = `${title} — ${roomId}`;
-      el('mentor-dash-room-id').textContent = roomId;
-      if (el('mentor-dash-room-id')) el('mentor-dash-room-id').textContent = roomId;
-      if (el('mentor-top-room-id')) el('mentor-top-room-id').textContent = roomId;
+      el('mentor-dash-title').textContent = title || 'Exam Room';
+      if (el('mentor-dash-room-id')) el('mentor-dash-room-id').textContent = fmtRoomId(roomId);
+      if (el('mentor-top-room-id')) el('mentor-top-room-id').textContent = fmtRoomId(roomId);
+      const scheduleInput = el('mentor-schedule-input');
+      if (scheduleInput) {
+        scheduleInput.dataset.dirty = '';
+        scheduleInput.oninput = () => { scheduleInput.dataset.dirty = '1'; };
+      }
+      clearInterval(state.mentor.scheduleTimer);
+      state.mentor.scheduleTimer = setInterval(() => mentor._renderSchedule(), 1000);
 
       // Update status chip
       mentor._updateStatusUI(status);
@@ -1365,8 +1513,113 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
     },
 
+    // ── Scheduled start ────────────────────────────────────────────────────
+    _serverNow() {
+      return Date.now() + (Number(state.mentor.clockOffset) || 0);
+    },
+
+    _applyServerSchedule(meta) {
+      if (!meta) return;
+      if (meta.serverTime) state.mentor.clockOffset = Number(meta.serverTime) * 1000 - Date.now();
+      state.mentor.scheduledStartAt = meta.scheduledStartAt ? Number(meta.scheduledStartAt) : null;
+      state.mentor.scheduleReady = meta.scheduleReady === '1' || meta.scheduleReady === true;
+    },
+
+    _renderSchedule() {
+      const box = el('mentor-schedule-box');
+      if (!box) return;
+      const waiting = state.mentor.status === 'waiting' && !state.mentor.isPlayback;
+      box.style.display = waiting ? '' : 'none';
+      if (!waiting) return;
+      const at = Number(state.mentor.scheduledStartAt || 0);
+      const ready = !!state.mentor.scheduleReady;
+      const text = el('mentor-schedule-text');
+      const badge = el('mentor-schedule-state');
+      const input = el('mentor-schedule-input');
+      const save = el('mentor-schedule-save');
+      const clear = el('mentor-schedule-clear');
+      const hint = el('mentor-schedule-hint');
+      if (input && document.activeElement !== input && input.dataset.dirty !== '1') {
+        input.value = at ? toLocalInput(new Date(at * 1000)) : '';
+      }
+      if (input) input.min = toLocalInput(new Date(Date.now() + 2 * 60 * 1000));
+      if (clear) clear.style.display = at ? '' : 'none';
+      if (!at) {
+        if (text) text.textContent = 'Not scheduled — start it manually, or pick a time';
+        if (badge) { badge.textContent = ''; badge.className = 'exam-schedule-state'; }
+        if (save) save.textContent = 'Prepare & schedule';
+        if (hint) hint.textContent = 'Prepares the paper (freezes expected answers) and starts the exam on its own at this time.';
+        return;
+      }
+      const remaining = at * 1000 - mentor._serverNow();
+      if (text) text.textContent = `${fmtWhen(at)} · ${remaining > 0 ? 'in ' + fmtCountdown(remaining) : 'starting…'}`;
+      if (badge) {
+        badge.textContent = ready ? 'Ready' : 'Needs preparing';
+        badge.className = 'exam-schedule-state ' + (ready ? 'is-ready' : 'is-pending');
+      }
+      if (save) save.textContent = ready ? 'Update' : 'Prepare & confirm';
+      if (hint) {
+        hint.textContent = ready
+          ? 'The exam starts on its own at this time. Editing questions needs preparing again.'
+          : 'Not ready: click “Prepare & confirm” after adding questions, or the exam will not start on its own.';
+      }
+    },
+
+    async prepareAndSchedule() {
+      const input = el('mentor-schedule-input');
+      const when = input && input.value ? new Date(input.value).getTime() : NaN;
+      if (!Number.isFinite(when)) {
+        showExamAlert('Pick the date and time the exam should start.', { title: 'Schedule Exam' });
+        return;
+      }
+      if (when < Date.now() + 60 * 1000) {
+        showExamAlert('Pick a start time at least a minute from now.', { title: 'Schedule Exam', danger: true });
+        return;
+      }
+      if (!state.mentor.questions.length) {
+        showExamAlert('Add at least one question before scheduling the exam.', { title: 'No Questions', danger: true });
+        return;
+      }
+      const save = el('mentor-schedule-save');
+      if (!(await mentor._prepareQuestions({ button: save, verb: 'scheduling the exam' }))) return;
+      const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/schedule`, 'POST', {
+        mentorId: state.mentor.mentorId,
+        scheduledStartAt: Math.floor(when / 1000),
+        ready: true,
+        ...tzInfo(when),
+      });
+      if (res.status !== 'ok') {
+        showExamAlert(res.error || 'Could not schedule the exam.', { title: 'Schedule Failed', danger: true });
+        return;
+      }
+      state.mentor.scheduledStartAt = res.scheduledStartAt ? Number(res.scheduledStartAt) : null;
+      state.mentor.scheduleReady = !!res.scheduleReady;
+      if (input) input.dataset.dirty = '';
+      mentor._renderSchedule();
+      showExamToast(`Scheduled: the exam starts on its own ${fmtWhen(state.mentor.scheduledStartAt)}`);
+      setTimeout(() => reportMentorMail(res.mail), 3300);
+    },
+
+    async clearSchedule() {
+      if (!(await showExamConfirm('Remove the scheduled start? You can still start the exam manually.', { title: 'Clear Schedule', confirmText: 'Clear', cancelText: 'Keep' }))) return;
+      const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/schedule`, 'POST', {
+        mentorId: state.mentor.mentorId,
+        scheduledStartAt: null,
+      });
+      if (res.status !== 'ok') {
+        showExamAlert(res.error || 'Could not clear the schedule.', { title: 'Schedule', danger: true });
+        return;
+      }
+      state.mentor.scheduledStartAt = null;
+      state.mentor.scheduleReady = false;
+      const input = el('mentor-schedule-input');
+      if (input) { input.dataset.dirty = ''; input.value = ''; }
+      mentor._renderSchedule();
+    },
+
     _updateStatusUI(status) {
       state.mentor.status = status;
+      setTimeout(() => mentor._renderSchedule(), 0);
       const chips = [el('mentor-status-chip'), el('mentor-sidebar-chip')];
       chips.forEach(chip => {
         if (!chip) return;
@@ -2633,13 +2886,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     // ── Room Lifecycle ─────────────────────────────────────────────────────
 
-    async startExam() {
-      if (state.mentor.questions.length === 0) {
-        showExamAlert('Add at least one question before starting the exam.', { title: 'No Questions', danger: true });
-        return;
-      }
-
-      const btn = el('btn-start-exam');
+    // Freeze expected answers for every question (shared by Start and
+    // Schedule). Resolves false when the mentor chooses to go back.
+    async _prepareQuestions({ button = null, verb = 'starting the exam' } = {}) {
+      const btn = button;
       const btnOriginal = btn ? btn.innerHTML : '';
       const freezeFailures = [];
       const qLabel = (q) => {
@@ -2740,20 +2990,46 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const lines = [];
         if (unfrozen.length > 0) lines.push(`${unfrozen.length} query question(s) still have no frozen answer — students will get 0 marks for those.`);
         if (freezeFailures.length > 0) lines.push('Freeze issues:\n' + freezeFailures.map(f => '• ' + f).join('\n'));
-        const proceed = await showExamConfirm(`${lines.join('\n\n')}\n\nContinue starting the exam?`, {
+        const proceed = await showExamConfirm(`${lines.join('\n\n')}\n\nContinue ${verb}?`, {
           title: 'Freeze Warnings',
           confirmText: 'Continue',
           cancelText: 'Go Back'
         });
-        if (!proceed) return;
+        if (!proceed) return false;
       }
+      return true;
+    },
+
+    async startExam() {
+      if (state.mentor.questions.length === 0) {
+        showExamAlert('Add at least one question before starting the exam.', { title: 'No Questions', danger: true });
+        return;
+      }
+      if (!(await mentor._prepareQuestions({ button: el('btn-start-exam'), verb: 'starting the exam' }))) return;
 
       const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/start`, 'POST', {
         mentorId: state.mentor.mentorId,
+        ...tzInfo(),
       });
       if (res.status === 'ok') {
         state.mentor.startedAt = res.startedAt;
         mentor._updateStatusUI('live');
+        reportMentorMail(res.mail);
+      }
+    },
+
+    async emailDetails() {
+      const button = el('mentor-email-details-btn');
+      if (button) button.disabled = true;
+      const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/email-details`, 'POST', {
+        mentorId: state.mentor.mentorId,
+        ...tzInfo(state.mentor.scheduledStartAt ? state.mentor.scheduledStartAt * 1000 : Date.now()),
+      });
+      if (button) button.disabled = false;
+      if (res.status === 'ok' && res.mail && res.mail.sent) {
+        showExamToast(`Exam details emailed to ${res.mail.to}`);
+      } else {
+        showExamAlert(res.error || 'The email could not be sent.', { title: 'Email Not Sent', danger: true });
       }
     },
 
@@ -2799,6 +3075,17 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const res = await apiCall(`/api/exam/room/${roomId}?participantsLimit=${PARTICIPANT_PANEL_LIMIT}`);
       if (res.status === 'ok') {
         renderParticipants(res.participants || [], 'mentor-participants-body', 'mentor-participants-count', res.participantCount);
+        if (res.meta) {
+          mentor._applyServerSchedule(res.meta);
+          if (res.meta.status === 'live' && state.mentor.status === 'waiting') {
+            // The scheduled start happened (this poll may have triggered it).
+            state.mentor.startedAt = Number(res.meta.startedAt) || Math.floor(Date.now() / 1000);
+            mentor._updateStatusUI('live');
+            showExamToast('The scheduled exam has started');
+          } else {
+            mentor._renderSchedule();
+          }
+        }
       }
     },
 
@@ -3567,12 +3854,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   const studentNS = {
 
     formatRoomId(input) {
-      let val = input.value.toUpperCase().replace(/[^A-Z0-9-]/g, '');
-      // Auto-insert hyphen after MNG
-      if (val.length > 3 && val[3] !== '-') {
-        val = val.slice(0, 3) + '-' + val.slice(3);
-      }
-      input.value = val.slice(0, 7); // MNG-XXX = 7 chars
+      if (window.CodeLeafRoomIds) CodeLeafRoomIds.formatInput(input);
     },
 
     async reportFlaggedViolation(violationType) {
@@ -3610,7 +3892,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const rollNo = el('student-roll').value.trim().toUpperCase();
       const branch = el('student-branch').value;
       const section = (el('student-section') ? el('student-section').value.trim().toUpperCase() : 'A') || 'A';
-      const roomId = el('student-room-id').value.trim().toUpperCase();
+      const roomId = normRoomId(el('student-room-id').value);
 
       // Strict Validation
       let valid = true;
@@ -3672,9 +3954,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
 
       // Room ID
-      if (!roomId || roomId.length < 7) {
+      if (!roomId || (window.CodeLeafRoomIds && !CodeLeafRoomIds.isValid(roomId))) {
         el('student-room-id').classList.add('has-err');
-        el('student-room-err').textContent = '// Enter a valid Room ID (e.g. MNG-4X9)';
+        el('student-room-err').textContent = '// Enter the 11-digit Room ID (e.g. 123 4567 8901)';
         el('student-room-err').style.display = 'block';
         valid = false;
       } else {
@@ -3727,7 +4009,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     initWaitingRoom(roomId, roomTitle) {
-      if (el('wait-room-id-display')) el('wait-room-id-display').textContent = roomId;
+      if (el('wait-room-id-display')) el('wait-room-id-display').textContent = fmtRoomId(roomId);
       if (el('wait-room-name')) el('wait-room-name').textContent = roomTitle || roomId;
       if (el('wait-room-title')) el('wait-room-title').textContent = roomTitle || roomId;
 
@@ -3737,12 +4019,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     _startWaitPoll(roomId) {
       clearInterval(state.student.pollInterval);
-      state.student.pollInterval = setInterval(async () => {
+      const tick = async () => {
         const res = await apiCall(`/api/exam/room/${roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
         if (res.status === 'ok') {
           if (isStudentKicked(res.kicked, state.student.studentId)) {
             const reason = res.kicked[state.student.studentId];
             clearInterval(state.student.pollInterval);
+            studentNS._clearWaitSchedule();
             await studentNS.autoSaveAllResponses();
             studentNS.handleKicked(reason);
             return;
@@ -3750,10 +4033,71 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           renderParticipants(res.participants || [], 'wait-participants-body', 'wait-participants-count', res.participantCount);
           if (res.meta && res.meta.status === 'live') {
             clearInterval(state.student.pollInterval);
+            studentNS._clearWaitSchedule();
             await studentNS.initExam(roomId);
+            return;
           }
+          studentNS._updateWaitSchedule(roomId, res.meta || {});
         }
-      }, studentPollDelay());
+      };
+      state.student.waitTick = tick;
+      state.student.pollInterval = setInterval(tick, studentPollDelay());
+      tick();
+    },
+
+    _clearWaitSchedule() {
+      clearInterval(state.student.waitCountdown);
+      clearTimeout(state.student.waitStartTimer);
+      clearTimeout(state.student.waitWarmTimer);
+      state.student.waitCountdown = null;
+      state.student.scheduleWatchAt = null;
+      const box = el('wait-schedule');
+      if (box) box.hidden = true;
+    },
+
+    // A scheduled exam: show a countdown, poll once just after the start (with
+    // jitter so a full class does not arrive in the same instant), and warm a
+    // server instance once, at a random moment 30-150 s before the start.
+    _updateWaitSchedule(roomId, meta) {
+      const box = el('wait-schedule');
+      const at = Number(meta.scheduledStartAt || 0);
+      if (meta.serverTime) state.student.clockOffset = Number(meta.serverTime) * 1000 - Date.now();
+      if (!at) {
+        studentNS._clearWaitSchedule();
+        return;
+      }
+      const serverNow = () => Date.now() + (Number(state.student.clockOffset) || 0);
+      const render = () => {
+        const remaining = at * 1000 - serverNow();
+        if (el('wait-schedule-label')) el('wait-schedule-label').textContent = `Starts automatically · ${fmtWhen(at)}`;
+        if (el('wait-schedule-countdown')) el('wait-schedule-countdown').textContent = remaining > 0 ? fmtCountdown(remaining) : 'Starting…';
+        if (el('wait-status-text')) {
+          el('wait-status-text').innerHTML = remaining > -60000
+            ? '// Stay on this page: the exam opens automatically<span class="exam-blink">_</span>'
+            : '// Waiting for the mentor to start the exam...<span class="exam-blink">_</span>';
+        }
+      };
+      if (box) box.hidden = false;
+      if (state.student.scheduleWatchAt === at) return;
+      state.student.scheduleWatchAt = at;
+      clearInterval(state.student.waitCountdown);
+      state.student.waitCountdown = setInterval(render, 1000);
+      render();
+      const msUntil = at * 1000 - serverNow();
+      const MAX_TIMEOUT = 2147000000;
+      clearTimeout(state.student.waitStartTimer);
+      if (msUntil < MAX_TIMEOUT) {
+        state.student.waitStartTimer = setTimeout(() => {
+          if (state.student.waitTick) state.student.waitTick();
+        }, Math.max(0, msUntil) + 400 + Math.random() * 2600);
+      }
+      clearTimeout(state.student.waitWarmTimer);
+      const warmIn = msUntil - (30000 + Math.random() * 120000);
+      if (msUntil > 20000 && warmIn < MAX_TIMEOUT) {
+        state.student.waitWarmTimer = setTimeout(() => {
+          apiCall(`/api/exam/room/${roomId}/warmup`, 'POST', { studentId: state.student.studentId || '' });
+        }, Math.max(0, warmIn));
+      }
     },
 
     async initExam(roomId) {
@@ -6198,6 +6542,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     exitToHome,
     selectRole,
     tryResume,
+    openInvite,
     mentor,
     student: studentNS,
   };

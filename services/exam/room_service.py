@@ -17,8 +17,13 @@ from services.shared.redis_client import (
     redis_cmd, redis_one, hgetall, room_key,
     get_room_participants, get_room_leaderboard_dict, get_room_kicked_dict,
     create_room_document, find_member, get_kick_reason, get_participant, reserve_member_slot,
-    release_member_slot,
+    release_member_slot, start_room_if_due,
 )
+from services.shared import retention, room_ids
+
+# A scheduled start must be at least this far ahead and at most this far out.
+SCHEDULE_MIN_LEAD_SECONDS = 60
+SCHEDULE_MAX_AHEAD_SECONDS = 90 * 24 * 60 * 60
 
 # Seats per exam room. Per-student data lives in its own documents, so this
 # is a product limit, not a storage one.
@@ -68,32 +73,33 @@ class RoomService:
             safe_questions.append(q)
         return safe_questions
 
-    ROOM_ID_PATTERN = re.compile(r"^MNG-[A-Z0-9]{3}$")
-    ROOM_ID_ATTEMPTS = 500
+    @staticmethod
+    def reserve_room_id(on_attempt=None) -> tuple:
+        """Reserve a Zoom-style ID for the create form: ``(room_id, token)``."""
+        return room_ids.reserve("exam", on_attempt=on_attempt)
 
     @staticmethod
-    def _random_room_id() -> str:
-        import secrets
-
-        chars = string.ascii_uppercase + string.digits
-        return "MNG-" + "".join(secrets.choice(chars) for _ in range(3))
-
-    @classmethod
-    def _gen_room_id(cls) -> str:
-        """An exam room ID (e.g. MNG-4X9) that no current room uses.
-
-        Shown on the create form before the room exists; creation still
-        claims it atomically and picks another if someone took it meanwhile.
-        """
-        for _ in range(cls.ROOM_ID_ATTEMPTS):
-            room_id = cls._random_room_id()
-            if not redis_one(["EXISTS", f"room:{room_id}"]):
-                return room_id
-        raise RuntimeError("No exam room IDs are available right now; please try again shortly.")
+    def validate_schedule(scheduled_start_at, now=None) -> int:
+        """A scheduled start (epoch seconds) or 0; raises ValueError when invalid."""
+        if scheduled_start_at in (None, "", 0, "0"):
+            return 0
+        try:
+            value = int(float(scheduled_start_at))
+        except (TypeError, ValueError):
+            raise ValueError("Scheduled start time is invalid")
+        if value > 10**11:  # milliseconds from a browser
+            value //= 1000
+        now = int(now if now is not None else time.time())
+        if value < now + SCHEDULE_MIN_LEAD_SECONDS:
+            raise ValueError("Scheduled start time must be at least a minute in the future")
+        if value > now + SCHEDULE_MAX_AHEAD_SECONDS:
+            raise ValueError("Scheduled start time must be within the next 90 days")
+        return value
 
     @classmethod
-    def create_room(cls, title: str, mentor_id: str, timed: bool, duration: int, fullscreen_mode: bool, block_copypaste: bool, max_exits: int, max_copy_paste_attempts: int = 3, requested_room_id: str = "") -> dict:
+    def create_room(cls, title: str, mentor_id: str, timed: bool, duration: int, fullscreen_mode: bool, block_copypaste: bool, max_exits: int, max_copy_paste_attempts: int = 3, requested_room_id: str = "", reservation_token: str = "", scheduled_start_at=0) -> dict:
         now = int(time.time())
+        scheduled = cls.validate_schedule(scheduled_start_at, now)
 
         fullscreen_val = "1" if fullscreen_mode else "0"
         block_cp_val = "1" if block_copypaste else "0"
@@ -113,14 +119,14 @@ class RoomService:
             "maxCopyPasteAttempts": max_copy_paste_val,
             "paperVersion": uuid.uuid4().hex,
         }
-        # The insert is atomic (the ID is the document key), so two mentors can
-        # never get the same room: keep drawing IDs until an insert succeeds.
-        # The ID shown on the create form is tried first.
-        requested = str(requested_room_id or "").strip().upper()
-        candidates = [requested] if cls.ROOM_ID_PATTERN.match(requested) else []
+        if scheduled:
+            fields["scheduledStartAt"] = str(scheduled)
+            fields["scheduleReady"] = "0"  # set when the mentor prepares the paper
+        # The ID reserved for the create form is used when its token matches;
+        # otherwise fresh IDs are reserved. The insert (ID = document key) is
+        # atomic, so two rooms can never share an ID.
         room_id = None
-        for attempt in range(cls.ROOM_ID_ATTEMPTS):
-            candidate = candidates.pop() if candidates else cls._random_room_id()
+        for candidate in room_ids.allocate("exam", requested_room_id, reservation_token):
             if create_room_document(candidate, fields):
                 room_id = candidate
                 break
@@ -130,8 +136,50 @@ class RoomService:
         return {
             "roomId": room_id,
             "mentorId": mentor_id,
-            "title": title
+            "title": title,
+            "scheduledStartAt": scheduled or None,
         }
+
+    @staticmethod
+    def set_schedule(room_id: str, mentor_id: str, scheduled_start_at, ready: bool = False) -> dict:
+        """Set, change or clear (``scheduled_start_at`` empty) the automatic start.
+
+        ``ready`` is sent after the mentor's console prepared the paper
+        (froze expected answers); only a ready room starts automatically.
+        """
+        meta = hgetall(room_key(room_id))
+        if not meta:
+            raise KeyError("Room not found")
+        if meta.get("mentorId") != mentor_id:
+            raise PermissionError("Unauthorized")
+        if (meta.get("status") or "waiting") != "waiting":
+            raise ValueError("Only an exam that has not started can be scheduled")
+        scheduled = RoomService.validate_schedule(scheduled_start_at)
+        if scheduled:
+            redis_cmd([["HSET", room_key(room_id), "scheduledStartAt", str(scheduled), "scheduleReady", "1" if ready else "0"]])
+        else:
+            redis_cmd([["HDEL", room_key(room_id), "scheduledStartAt", "scheduleReady"]])
+        # Keep everything in the room until a day after the exam has run.
+        from services.shared.redis_client import get_exam_db
+
+        clean_id = room_ids.normalize(room_id)
+        retention.set_floor(clean_id, retention.schedule_floor(scheduled, meta.get("duration")))
+        retention.touch_room(get_exam_db(), clean_id, force=True)
+        return {"scheduledStartAt": scheduled or None, "scheduleReady": bool(scheduled and ready)}
+
+    @staticmethod
+    def _auto_start(room_id: str, status, scheduled, ready):
+        """Start time when a scheduled exam is due (starting it if needed), else None."""
+        if (status or "waiting") != "waiting" or str(ready or "") != "1":
+            return None
+        try:
+            scheduled_at = int(float(scheduled or 0))
+        except (TypeError, ValueError):
+            return None
+        if not scheduled_at or scheduled_at > time.time():
+            return None
+        start_room_if_due(room_id)
+        return scheduled_at  # live from the scheduled moment, whoever flipped it
 
     @staticmethod
     def get_room(room_id: str, client_mentor_id: str = "", student_id: str = "") -> dict:
@@ -167,11 +215,16 @@ class RoomService:
         fields = [
             "title", "mentorId", "timed", "duration", "status", "createdAt", "startedAt", "endedAt",
             "questions", "datasets", "fullscreenMode", "blockCopyPaste", "maxFullscreenExits",
-            "maxCopyPasteAttempts", "paperVersion"
+            "maxCopyPasteAttempts", "paperVersion", "scheduledStartAt", "scheduleReady"
         ]
         raw = redis_one(["HMGET", f"room:{room_id}"] + fields)
         if not raw or all(v is None for v in raw):
             raise KeyError("Room not found")
+        auto_started = RoomService._auto_start(room_id, raw[4], raw[15], raw[16])
+        if auto_started:
+            raw = list(raw)
+            raw[4] = "live"
+            raw[6] = raw[6] or str(auto_started)
 
         meta_keys = [
             "title", "mentorId", "timed", "duration", "status", "createdAt", "startedAt", "endedAt",
@@ -189,6 +242,10 @@ class RoomService:
                 elif k == "maxCopyPasteAttempts":
                     meta[k] = "3"
         meta["paperVersion"] = raw[14] or ""
+        if raw[15]:
+            meta["scheduledStartAt"] = raw[15]
+            meta["scheduleReady"] = raw[16] or "0"
+        meta["serverTime"] = int(time.time())
 
         questions_json = raw[8]
         datasets_json = raw[9]
@@ -275,10 +332,15 @@ class RoomService:
 
     @staticmethod
     def get_room_status(room_id: str, student_id: str = "", is_mentor: bool = False) -> dict:
-        fields = ["status", "startedAt", "endedAt", "paperVersion", "memberCount"]
+        fields = ["status", "startedAt", "endedAt", "paperVersion", "memberCount", "scheduledStartAt", "scheduleReady"]
         raw = redis_one(["HMGET", f"room:{room_id}"] + fields)
         if not raw or all(v is None for v in raw):
             raise KeyError("Room not found")
+        auto_started = RoomService._auto_start(room_id, raw[0], raw[5], raw[6])
+        if auto_started:
+            raw = list(raw)
+            raw[0] = "live"
+            raw[1] = raw[1] or str(auto_started)
 
         status = raw[0] or "waiting"
         started_at = None
@@ -318,6 +380,9 @@ class RoomService:
             "paperVersion": raw[3] or "",
             # Seats taken; clients use it to poll less often in large rooms.
             "participantCount": int(raw[4] or 0) if str(raw[4] or "0").isdigit() else 0,
+            "scheduledStartAt": int(float(raw[5])) if raw[5] else None,
+            "scheduleReady": str(raw[6] or "") == "1",
+            "serverTime": int(time.time()),
             "kicked": kicked
         }
 
@@ -620,6 +685,10 @@ class RoomService:
             "changedQuestionIds": changed_ids,
             "removedQuestionIds": sorted(deleted_ids),
         })
+        if changed_ids or deleted_ids:
+            # A scheduled exam starts automatically only with a prepared
+            # paper; any change needs preparing (freezing answers) again.
+            pipeline.append(["HSET", f"room:{room_id}", "scheduleReady", "0"])
         pipeline.extend([
             ["HSET", f"room:{room_id}", "questions", json.dumps(questions),
              "paperVersion", paper_version, "paperAudit", json.dumps(paper_audit[-100:])],

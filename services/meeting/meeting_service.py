@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 
 from pymongo.errors import DuplicateKeyError
 
-from services.shared import retention
+from services.shared import retention, room_ids
 from services.shared.redis_client import get_exam_db
 from utils.logger import get_logger, bind_component
 
@@ -72,7 +72,7 @@ class MeetingService:
 
     @classmethod
     def _load(cls, room_id: str) -> Optional[dict]:
-        room_id = room_id.strip().upper()
+        room_id = room_ids.normalize(room_id)
         collection = cls._collection()
         if collection is not None:
             try:
@@ -98,28 +98,10 @@ class MeetingService:
         with _rooms_lock:
             cls._rooms[room_id] = dict(room)
 
-    ROOM_ID_ATTEMPTS = 500
-    ROOM_ID_PATTERN = re.compile(r"^MTG-[A-Z0-9]{4,12}$")
-
     @staticmethod
-    def _random_room_id() -> str:
-        return f"MTG-{uuid.uuid4().hex[:8].upper()}"
-
-    @classmethod
-    def _room_exists(cls, room_id: str) -> bool:
-        collection = cls._collection()
-        if collection is None:
-            return room_id in cls._rooms
-        return collection.count_documents({"_id": room_id}, limit=1) > 0
-
-    @classmethod
-    def new_room_id(cls) -> str:
-        """A meeting ID no current meeting uses, for display before creation."""
-        for _ in range(cls.ROOM_ID_ATTEMPTS):
-            candidate = cls._random_room_id()
-            if not cls._room_exists(candidate):
-                return candidate
-        raise RuntimeError("No meeting IDs are available right now; please try again shortly.")
+    def reserve_room_id(on_attempt=None) -> tuple:
+        """Reserve a Zoom-style meeting ID for the create screen: ``(room_id, token)``."""
+        return room_ids.reserve("meeting", on_attempt=on_attempt)
 
     @classmethod
     def create_room(
@@ -130,26 +112,22 @@ class MeetingService:
         room_title: str = "",
         owner_account_id: str = "",
         preferred_room_id: str = "",
+        reservation_token: str = "",
     ) -> Dict[str, Any]:
         """Create a meeting.
 
         ``room_id`` must be used exactly (error if taken). ``preferred_room_id``
-        (the ID shown on the create screen) is tried first and silently
-        replaced by a fresh unique ID if someone took it meanwhile.
+        is the ID reserved for the create screen; it is used when
+        ``reservation_token`` matches, otherwise a fresh unique ID is reserved.
         """
-        requested_room_id = (room_id or "").strip().upper()
-        preferred = (preferred_room_id or "").strip().upper()
-        preferred = preferred if cls.ROOM_ID_PATTERN.match(preferred) else ""
+        requested_room_id = room_ids.normalize(room_id)
         now = _now_iso()
         room_title = " ".join((room_title or "").split())[:120] or "CodeLeaf Meeting"
         collection = cls._collection()
-        for attempt in range(cls.ROOM_ID_ATTEMPTS):
-            if requested_room_id:
-                candidate = requested_room_id
-            elif preferred and attempt == 0:
-                candidate = preferred
-            else:
-                candidate = cls._random_room_id()
+        candidates = iter([requested_room_id]) if requested_room_id else room_ids.allocate(
+            "meeting", preferred_room_id, reservation_token
+        )
+        for candidate in candidates:
             room = {
                 "roomId": candidate,
                 "roomTitle": room_title,
@@ -207,7 +185,7 @@ class MeetingService:
 
     @classmethod
     def join_room(cls, room_id: str, participant_name: str, peer_id: str, host_token: str = "", account_id: str = "") -> Dict[str, Any]:
-        room_id = room_id.strip().upper()
+        room_id = room_ids.normalize(room_id)
         participant_name = " ".join((participant_name or "Anonymous").split()) or "Anonymous"
         peer_id = peer_id.strip()
         if not peer_id:
@@ -374,7 +352,7 @@ class MeetingService:
             room[field] = items[-500:]
             room["activeAt"] = _now_iso()
             cls._save(room)
-        return {"roomId": room_id.strip().upper(), "eventType": event_type}
+        return {"roomId": room_ids.normalize(room_id), "eventType": event_type}
 
     @classmethod
     def _delete(cls, room_id: str) -> None:

@@ -12,6 +12,8 @@ ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
 from services.meeting.meeting_service import MeetingService
+from services.shared import room_ids
+from api.routes.progress_stream import progress_stream, reserve_room_id_streamed
 from utils.logger import get_logger, bind_component
 
 meeting_bp = Blueprint("meeting_bp", __name__)
@@ -22,11 +24,12 @@ def _json_response(payload, status=200):
     return jsonify(payload), status
 
 
-@meeting_bp.route("/api/meeting/new-id", methods=["GET"])
+@meeting_bp.route("/api/meeting/new-id", methods=["GET", "POST"])
+@progress_stream
 def api_meeting_new_id():
-    """A meeting ID that is free right now, shown on the create screen."""
+    """Reserve a free Zoom-style meeting ID for the create screen (streams progress)."""
     try:
-        return _json_response({"status": "ok", "roomId": MeetingService.new_room_id()})
+        return _json_response(reserve_room_id_streamed(MeetingService.reserve_room_id))
     except Exception as e:
         return _json_response({"status": "error", "error": str(e)}, status=503)
 
@@ -39,7 +42,7 @@ def api_meeting_create():
     user = g.get("user") or {}
     account_id = str(user.get("id") or "")
     host_name = str(user.get("name") or user.get("email") or "Account").strip()
-    room_id = (body.get("roomId") or "").strip().upper()
+    room_id = room_ids.normalize(body.get("roomId"))
     host_token = (body.get("hostToken") or "").strip()
     room_title = (body.get("roomTitle") or "").strip()
 
@@ -47,7 +50,8 @@ def api_meeting_create():
         room = MeetingService.create_room(
             host_name=host_name,
             room_id=room_id if room_id else None,
-            preferred_room_id=(body.get("preferredRoomId") or "").strip().upper(),
+            preferred_room_id=room_ids.normalize(body.get("preferredRoomId")),
+            reservation_token=str(body.get("preferredRoomIdToken") or ""),
             host_token=host_token,
             room_title=room_title,
             owner_account_id=account_id,
@@ -71,7 +75,7 @@ def api_meeting_join():
     """Join an existing meeting room."""
     log.info("meeting_join_requested", correlation_id=g.get("correlation_id"))
     body = request.get_json(force=True, silent=True) or {}
-    room_id = (body.get("roomId") or "").strip().upper()
+    room_id = room_ids.normalize(body.get("roomId"))
     participant_name = (body.get("participantName") or "Anonymous").strip() or "Anonymous"
     peer_id = (body.get("peerId") or "").strip()
     host_token = (body.get("hostToken") or "").strip()
@@ -100,7 +104,7 @@ def api_meeting_join():
 def api_meeting_end():
     """End a room for everybody; only the persisted host may do this."""
     body = request.get_json(force=True, silent=True) or {}
-    room_id = (body.get("roomId") or "").strip().upper()
+    room_id = room_ids.normalize(body.get("roomId"))
     peer_id = (body.get("peerId") or "").strip()
     if not room_id or not peer_id:
         return _json_response({"status": "error", "error": "roomId and peerId are required"}, status=400)
@@ -123,7 +127,7 @@ def api_meeting_leave():
     """
     log.info("meeting_leave_requested", correlation_id=g.get("correlation_id"))
     body = request.get_json(force=True, silent=True) or {}
-    room_id = (body.get("roomId") or "").strip().upper()
+    room_id = room_ids.normalize(body.get("roomId"))
     peer_id = (body.get("peerId") or "").strip()
 
     if not room_id:
@@ -147,7 +151,7 @@ def api_meeting_leave():
 def api_meeting_remove():
     """Remove a guest; the server, not the browser, enforces host authority."""
     body = request.get_json(force=True, silent=True) or {}
-    room_id = (body.get("roomId") or "").strip().upper()
+    room_id = room_ids.normalize(body.get("roomId"))
     peer_id = (body.get("peerId") or "").strip()
     target_peer_id = (body.get("targetPeerId") or "").strip()
     if not room_id or not peer_id or not target_peer_id:
@@ -169,7 +173,7 @@ def api_meeting_remove():
 def api_meeting_event():
     """Persist bounded chat/reaction/participant activity in the room document."""
     body = request.get_json(force=True, silent=True) or {}
-    room_id = (body.get("roomId") or "").strip().upper()
+    room_id = room_ids.normalize(body.get("roomId"))
     peer_id = (body.get("peerId") or "").strip()
     event_type = (body.get("eventType") or "").strip().lower()
     payload = body.get("payload") if isinstance(body.get("payload"), dict) else {}
@@ -191,7 +195,7 @@ def api_meeting_event():
 @meeting_bp.route("/api/meeting/status/<room_id>", methods=["GET"])
 def api_meeting_status(room_id):
     """Fetch lightweight room status metadata."""
-    room_id = room_id.strip().upper()
+    room_id = room_ids.normalize(room_id)
     log.debug("meeting_status_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
     try:
         status = MeetingService.room_status(room_id, request.args.get("peerId", "").strip())
@@ -229,7 +233,7 @@ def api_meeting_cleanup():
 @meeting_bp.route("/api/meeting/peers", methods=["GET"])
 def api_meeting_peers():
     """Return all active peer IDs in a room for mesh connectivity."""
-    room_id = (request.args.get("roomId") or "").strip().upper()
+    room_id = room_ids.normalize(request.args.get("roomId"))
     caller_peer_id = (request.args.get("peerId") or "").strip()
 
     if not room_id:

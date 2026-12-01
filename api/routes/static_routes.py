@@ -176,6 +176,36 @@ def serve_meeting_entry(meeting_id, user_id):
         return shell, 200, {"Content-Type": "text/html; charset=utf-8"}
     return send_from_directory(str(PUBLIC_DIR), "index.html")
 
+@static_bp.route("/j/<string:room_id>")
+def serve_invite_entry(room_id):
+    """Zoom-style invite link for an exam or a meeting (``/j/12345678901``).
+
+    The room kind is looked up here so the page opens the right join screen;
+    the client asks the visitor to sign in first when needed, then continues.
+    """
+    from services.shared import room_ids
+
+    clean = room_ids.normalize(room_id)
+    kind = ""
+    if room_ids.is_valid(clean):
+        try:
+            kind = room_ids.kind_of(clean)
+        except Exception:
+            kind = ""
+    else:
+        clean = ""
+    route = {"exam": "/joinexam", "meeting": "/joinmeet"}.get(kind, "/")
+    shell = _app_shell(route)
+    if not shell:
+        return send_from_directory(str(PUBLIC_DIR), "index.html")
+    invite = json.dumps(
+        {"roomId": clean, "kind": kind, "display": room_ids.display(clean) if clean else ""},
+        separators=(",", ":"),
+    ).replace("<", "\\u003c")
+    shell = shell.replace("</head>", f"<script>window.__CODELEAF_INVITE = {invite};</script></head>", 1)
+    return shell, 200, {"Content-Type": "text/html; charset=utf-8"}
+
+
 @static_bp.route("/robots.txt")
 def serve_robots():
     robots_path = PUBLIC_DIR / "robots.txt"

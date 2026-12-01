@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from services.shared import retention  # noqa: E402
+from services.shared import retention, room_ids  # noqa: E402
 
 # MongoDB Atlas Direct Connection (Bypasses SRV DNS timeouts on Vercel Serverless)
 MONGO_URI = os.getenv(
@@ -107,7 +107,7 @@ _INDEXED: set = set()
 
 
 def _room_id(key: str) -> str:
-    return str(key).replace("room:", "").strip().upper()
+    return room_ids.normalize(str(key).replace("room:", ""))
 
 
 def _members_coll():
@@ -273,7 +273,7 @@ def _ensure_migrated(room_id: str) -> None:
             unset[blob] = ""
     for sid, fields in per_student.items():
         member_id = f"{room_id}:{sid}"
-        members.update_one({"_id": member_id}, {"$setOnInsert": {"room": room_id, "sid": sid, "expireAt": retention.expires_at()}}, upsert=True)
+        members.update_one({"_id": member_id}, {"$setOnInsert": {"room": room_id, "sid": sid, "expireAt": retention.room_expires_at(_db, room_id)}}, upsert=True)
         for kind, value in fields.items():
             if isinstance(value, (dict, list)) and kind != "submissions":
                 value = json.dumps(value)
@@ -324,7 +324,7 @@ def _write_members(room_id: str, sets: dict, unsets: dict) -> None:
     if members is None:
         return
     for sid in set(sets) | set(unsets):
-        update = {"$setOnInsert": {"room": room_id, "sid": sid, "expireAt": retention.expires_at()}, "$set": {"updatedAt": int(time.time())}}
+        update = {"$setOnInsert": {"room": room_id, "sid": sid, "expireAt": retention.room_expires_at(_db, room_id)}, "$set": {"updatedAt": int(time.time())}}
         if sets.get(sid):
             update["$set"].update(sets[sid])
         if unsets.get(sid):
@@ -478,13 +478,45 @@ def create_room_document(room_id: str, fields: dict) -> bool:
     coll = _get_rooms_coll()
     if coll is None:
         raise RuntimeError("Room database is unavailable")
-    document = {"_id": room_id.strip().upper(), **fields, "membersV2": 1, "memberCount": 0, "expireAt": retention.expires_at()}
+    floor = retention.schedule_floor(fields.get("scheduledStartAt"), fields.get("duration"))
+    document = {
+        "_id": room_ids.normalize(room_id), **fields, "membersV2": 1, "memberCount": 0,
+        "expireAt": retention.expires_at(max(time.time(), floor)),
+    }
     try:
         coll.insert_one(document)
     except pymongo.errors.DuplicateKeyError:
         return False
     _MIGRATED.add(document["_id"])
     return True
+
+
+def start_room_if_due(room_id: str, now: int | None = None) -> int | None:
+    """Start a scheduled exam once its time has come (atomic, idempotent).
+
+    Only a waiting room whose schedule is due and whose paper was prepared
+    (``scheduleReady``) switches to live; concurrent callers race on a single
+    conditional update, so it happens exactly once. ``startedAt`` is the
+    scheduled time, so a timed exam ends at schedule + duration however late
+    the first poll arrives. Returns the start time when this call started it.
+    """
+    coll = _get_rooms_coll()
+    if coll is None:
+        return None
+    now = int(now if now is not None else time.time())
+    clean_id = _room_id(room_id)
+    doc = coll.find_one({"_id": clean_id}, {"status": 1, "scheduledStartAt": 1, "scheduleReady": 1}) or {}
+    try:
+        scheduled = int(float(doc.get("scheduledStartAt") or 0))
+    except (TypeError, ValueError):
+        scheduled = 0
+    if (doc.get("status") or "waiting") != "waiting" or not scheduled or scheduled > now or str(doc.get("scheduleReady") or "") != "1":
+        return None
+    result = coll.update_one(
+        {"_id": clean_id, "status": {"$in": ["waiting", None]}, "scheduledStartAt": doc.get("scheduledStartAt"), "scheduleReady": "1"},
+        {"$set": {"status": "live", "startedAt": str(scheduled), "autoStarted": "1"}},
+    )
+    return scheduled if result.modified_count == 1 else None
 
 
 def update_participant_if_not_finished(room_id: str, student_id: str, participant: dict) -> str:

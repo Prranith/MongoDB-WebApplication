@@ -31,7 +31,24 @@
     fallback();
   }
 
+  // Zoom-style invite links (/j/<id>). The server tells us whether the ID
+  // is an exam or a meeting; sign-in (if needed) happens on the way in.
+  function bootInvite(invite) {
+    if (invite.kind === 'exam' && window.ExamPortal?.openInvite) return window.ExamPortal.openInvite(invite.roomId);
+    if (invite.kind === 'meeting' && window.MeetingRoom?.openInvite) return window.MeetingRoom.openInvite(invite.roomId);
+    setPanel('home');
+    const note = document.createElement('div');
+    note.className = 'exam-resume-toast is-visible';
+    note.setAttribute('role', 'status');
+    note.textContent = invite.roomId
+      ? `Room ${invite.display || invite.roomId} was not found. It may have ended or expired.`
+      : 'This invite link is not valid.';
+    document.body.appendChild(note);
+    setTimeout(() => note.remove(), 6000);
+  }
+
   function bootRoute() {
+    if (window.__CODELEAF_INVITE) return bootInvite(window.__CODELEAF_INVITE);
     const route = window.__CODELEAF_ROUTE || { initial: 'home' };
     const examResume = () => window.ExamPortal?.tryResume?.(route.initial);
     const meetingResume = () => window.MeetingRoom?.tryResume?.();
@@ -64,7 +81,7 @@
           window.MeetingRoom?.showJoinScreen?.();
           if (window.__CODELEAF_MEETING_ROOM?.meetingId) {
             const input = document.getElementById('meeting-room-id');
-            if (input) input.value = window.__CODELEAF_MEETING_ROOM.meetingId.toUpperCase();
+            if (input) input.value = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(window.__CODELEAF_MEETING_ROOM.meetingId) : window.__CODELEAF_MEETING_ROOM.meetingId.toUpperCase();
           }
         });
       default: return setPanel('home');

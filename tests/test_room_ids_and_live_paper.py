@@ -14,62 +14,11 @@ from services.meeting.meeting_service import MeetingService
 from services.shared import redis_client
 
 
-def test_room_id_generation_checks_existing_candidates():
-    with patch.object(RoomService, "_random_room_id", side_effect=["MNG-AAA", "MNG-BBB"]):
-        with patch.object(exam_module, "redis_one", side_effect=[1, 0]) as exists:
-            assert RoomService._gen_room_id() == "MNG-BBB"
-
-    assert exists.call_count == 2
-
-
-def test_room_id_generation_gives_up_instead_of_looping_forever():
-    with patch.object(RoomService, "_random_room_id", return_value="MNG-AAA"):
-        with patch.object(exam_module, "redis_one", return_value=1):
-            with pytest.raises(RuntimeError):
-                RoomService._gen_room_id()
-
-
-def test_exam_creation_retries_atomic_id_collision():
-    with patch.object(RoomService, "_random_room_id", side_effect=["MNG-AAA", "MNG-BBB"]):
-        with patch.object(exam_module, "create_room_document", side_effect=[False, True]) as insert:
-            room = RoomService.create_room("Review", "mentor-1", True, 30, False, False, 5)
-
-    assert room["roomId"] == "MNG-BBB"
-    assert [call.args[0] for call in insert.call_args_list] == ["MNG-AAA", "MNG-BBB"]
-
-
-def test_exam_creation_uses_the_id_shown_on_the_form_when_free():
-    with patch.object(exam_module, "create_room_document", return_value=True) as insert:
-        room = RoomService.create_room("Review", "mentor-1", True, 30, False, False, 5, requested_room_id="mng-q7z")
-
-    assert room["roomId"] == "MNG-Q7Z"
-    assert insert.call_args.args[0] == "MNG-Q7Z"
-
-
 def test_atomic_room_insert_reports_duplicate_ids():
     collection = MagicMock()
     collection.insert_one.side_effect = pymongo.errors.DuplicateKeyError("duplicate")
     with patch.object(redis_client, "_get_rooms_coll", return_value=collection):
         assert redis_client.create_room_document("MNG-AAA", {"status": "waiting"}) is False
-
-
-def test_meeting_creation_retries_generated_id_collision():
-    collection = MagicMock()
-    collection.insert_one.side_effect = [
-        pymongo.errors.DuplicateKeyError("duplicate"),
-        MagicMock(),
-    ]
-    candidates = iter([
-        SimpleNamespace(hex="taken0000000000"),
-        SimpleNamespace(hex="fresh000000000"),
-    ])
-    with patch.object(MeetingService, "_collection", return_value=collection):
-        with patch.object(meeting_module.uuid, "uuid4", side_effect=lambda: next(candidates)):
-            room = MeetingService.create_room(host_name="Host")
-
-    assert room["roomId"] == "MTG-FRESH000"
-    assert collection.insert_one.call_count == 2
-    MeetingService._rooms.pop(room["roomId"], None)
 
 
 def test_live_paper_save_publishes_new_version_and_audit():

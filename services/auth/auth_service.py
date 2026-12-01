@@ -10,6 +10,7 @@ import re
 import html
 from pathlib import Path
 from email.message import EmailMessage
+from email.utils import formataddr
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from flask import g, jsonify, request, session
@@ -133,7 +134,24 @@ def _secret_env(name):
     return value
 
 
-def _send_email_message(subject, recipient, body):
+def _compose_message(subject, sender, recipient, body, html_body=None, inline_images=None, attachments=None):
+    """Plain text, optional HTML (with inline ``cid:`` images) and attachments."""
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = formataddr((os.getenv("MAIL_FROM_NAME", "CodeLeaf").strip() or "CodeLeaf", sender)) if html_body else sender
+    message["To"] = recipient
+    message.set_content(body)
+    if html_body:
+        message.add_alternative(html_body, subtype="html")
+        html_part = message.get_payload()[-1]
+        for cid, data in inline_images or []:
+            html_part.add_related(data, maintype="image", subtype="png", cid=f"<{cid}>", filename=f"{cid}.png")
+    for filename, maintype, subtype, data in attachments or []:
+        message.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
+    return message
+
+
+def _send_email_message(subject, recipient, body, html_body=None, inline_images=None, attachments=None):
     # Prefer Gmail SMTP with an App Password when configured. This is a
     # deliberately simple deployment path for the single CodeLeaf sender
     # mailbox: it avoids OAuth consent-screen verification and refresh-token
@@ -148,11 +166,7 @@ def _send_email_message(subject, recipient, body):
             port = int(_secret_env("GMAIL_SMTP_PORT") or "587")
         except ValueError:
             raise RuntimeError("GMAIL_SMTP_PORT must be a valid port number.")
-        message = EmailMessage()
-        message["Subject"] = subject
-        message["From"] = sender
-        message["To"] = recipient
-        message.set_content(body)
+        message = _compose_message(subject, sender, recipient, body, html_body, inline_images, attachments)
         try:
             if port == 465:
                 with smtplib.SMTP_SSL(host, port, timeout=15) as smtp:
@@ -177,11 +191,7 @@ def _send_email_message(subject, recipient, body):
             print(f"[auth] development email queued for {recipient}")
             return True
         raise RuntimeError("Gmail API is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, and GMAIL_SENDER_EMAIL.")
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = sender
-    message["To"] = recipient
-    message.set_content(body)
+    message = _compose_message(subject, sender, recipient, body, html_body, inline_images, attachments)
     try:
         token_response = requests.post(
             "https://oauth2.googleapis.com/token",

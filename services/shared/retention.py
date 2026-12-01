@@ -15,6 +15,11 @@ MongoDB TTL indexes delete each record once ``expireAt`` passes, which works
 on the Atlas free tier and needs no scheduled job. Using a room moves the
 date to "now + RETENTION_SECONDS" for all of its records together, so a room
 is deleted as a whole about a day after it was created or last used.
+
+A scheduled exam is never deleted before it has run: its records expire no
+earlier than RETENTION_SECONDS after the scheduled start plus duration.
+``room_id_reservations`` (IDs held for open create forms) expire after
+30 minutes.
 """
 
 from __future__ import annotations
@@ -37,11 +42,14 @@ MEDIA_UPLOADS = "exam_question_media_uploads"
 MEMBERS = os.getenv("EXAM_MEMBERS_COLLECTION", "room_members").strip() or "room_members"
 TTL_COLLECTIONS = (
     "rooms", MEMBERS, MEDIA_META, f"{MEDIA_BUCKET}.files", f"{MEDIA_BUCKET}.chunks", MEDIA_UPLOADS, "meeting_rooms",
+    "room_id_reservations",
 )
+FLOOR_CACHE_SECONDS = 60
 
 _touched: dict = {}
 _lock = threading.Lock()
 _indexed: set = set()
+_floors: dict = {}  # room_id -> (checked at, monotonic; floor, epoch seconds)
 
 
 def expires_at(base: Optional[float] = None) -> datetime:
@@ -51,6 +59,56 @@ def expires_at(base: Optional[float] = None) -> datetime:
     """
     start = time.time() if base is None else float(base)
     return datetime.fromtimestamp(start + RETENTION_SECONDS, tz=timezone.utc)
+
+
+def expires_at_seconds(seconds: float) -> datetime:
+    """An expiry ``seconds`` from now (for short-lived records)."""
+    return datetime.fromtimestamp(time.time() + float(seconds), tz=timezone.utc)
+
+
+def schedule_floor(scheduled_start, duration_minutes) -> float:
+    """End of a scheduled exam (epoch seconds), or 0 when not scheduled."""
+    try:
+        start = float(scheduled_start or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if start <= 0:
+        return 0.0
+    try:
+        minutes = max(0.0, float(duration_minutes or 0))
+    except (TypeError, ValueError):
+        minutes = 0.0
+    return start + minutes * 60
+
+
+def set_floor(room_id: str, floor: float) -> None:
+    with _lock:
+        _floors[str(room_id or "").strip().upper()] = (time.monotonic(), float(floor or 0))
+
+
+def room_floor(db, room_id: str) -> float:
+    """Earliest moment a room may start counting down to deletion (cached)."""
+    room_id = str(room_id or "").strip().upper()
+    if db is None or not room_id:
+        return 0.0
+    now = time.monotonic()
+    with _lock:
+        cached = _floors.get(room_id)
+    if cached and now - cached[0] < FLOOR_CACHE_SECONDS:
+        return cached[1]
+    floor = 0.0
+    try:
+        doc = db["rooms"].find_one({"_id": room_id}, {"scheduledStartAt": 1, "duration": 1}) or {}
+        floor = schedule_floor(doc.get("scheduledStartAt"), doc.get("duration"))
+    except Exception:
+        floor = cached[1] if cached else 0.0
+    set_floor(room_id, floor)
+    return floor
+
+
+def room_expires_at(db, room_id: str) -> datetime:
+    """Expiry for a room's records: a day after now, or after a scheduled exam."""
+    return expires_at(max(time.time(), room_floor(db, room_id)))
 
 
 def ensure_ttl(db) -> None:
@@ -71,7 +129,7 @@ def ensure_ttl(db) -> None:
 
 def stamp_media(db, file_id, room_id) -> None:
     """Give a freshly stored GridFS file (record and chunks) the room's expiry."""
-    expiry = expires_at()
+    expiry = room_expires_at(db, room_id)
     db[f"{MEDIA_BUCKET}.files"].update_one(
         {"_id": file_id}, {"$set": {"expireAt": expiry, "metadata.roomId": str(room_id)}}
     )
@@ -92,7 +150,7 @@ def touch_room(db, room_id: str, force: bool = False) -> bool:
         if not force and last is not None and now - last < TOUCH_INTERVAL_SECONDS:
             return False
         _touched[room_id] = now
-    expiry = expires_at()
+    expiry = room_expires_at(db, room_id)
     try:
         db["rooms"].update_one({"_id": room_id}, {"$set": {"expireAt": expiry}})
         db[MEMBERS].update_many({"room": room_id}, {"$set": {"expireAt": expiry}})
@@ -114,3 +172,4 @@ def forget(room_id: str) -> None:
     """Drop throttle state for a deleted room."""
     with _lock:
         _touched.pop(str(room_id or "").strip().upper(), None)
+        _floors.pop(str(room_id or "").strip().upper(), None)
