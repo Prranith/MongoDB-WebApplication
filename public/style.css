@@ -9241,3 +9241,37 @@ li.CodeMirror-hint-active {
 .exam-start-option:has(input:focus-visible) { outline: 1px solid var(--blue); }
 .exam-start-option-title { font-size: 12px; font-weight: 600; color: var(--text); }
 .exam-start-option-sub { font-size: 11px; line-height: 1.4; color: var(--text3); }
+
+/* ── Create exam room: one compact card ─────────────────────────────────── */
+.exam-create-card { display: flex; flex-direction: column; gap: 14px; }
+.exam-create-card .exam-field { margin: 0; }
+.exam-create-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.exam-create-head .exam-form-title { margin: 0; }
+.exam-create-id { display: inline-flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid var(--border2); border-radius: 999px; background: var(--bg3); }
+.exam-create-id-label { font: 600 10px 'JetBrains Mono', monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--text3); }
+.exam-create-id-value { font: 600 14px 'JetBrains Mono', monospace; letter-spacing: 1px; color: var(--green2, #3fb950); white-space: nowrap; }
+.exam-create-id-value.is-pending { font-weight: 400; letter-spacing: 0; color: var(--text3); animation: room-id-pending 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .exam-create-id-value.is-pending { animation: none; } }
+
+.exam-create-section { display: flex; flex-direction: column; gap: 10px; }
+.exam-create-section-title { font: 600 11px 'JetBrains Mono', monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--text3); }
+.exam-create-start { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.exam-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border2); border-radius: 6px; background: var(--bg3); }
+.exam-seg label { position: relative; cursor: pointer; }
+.exam-seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.exam-seg span { display: block; padding: 5px 12px; border-radius: 4px; font-size: 12px; color: var(--text2); white-space: nowrap; }
+.exam-seg input:checked + span { background: var(--bg5, #2a2f2a); color: var(--text); box-shadow: inset 0 0 0 1px var(--green2, #3fb950); }
+.exam-seg input:focus-visible + span { outline: 1px solid var(--blue); }
+
+.exam-create-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text3); }
+.exam-create-inline .exam-input { height: 28px; padding: 0 8px; font-size: 12px; }
+.exam-create-inline .exam-num-input { width: 64px; }
+.exam-create-start .exam-create-inline .exam-input { min-width: 210px; }
+
+.exam-rule-row { display: flex; align-items: center; gap: 10px; min-height: 30px; flex-wrap: wrap; }
+.exam-rule-name { font-size: 13px; color: var(--text); }
+.exam-rule-row .exam-create-inline { margin-left: auto; }
+
+.exam-create-card #btn-create-room { margin-top: 4px; }
+.exam-create-load { align-self: center; padding: 2px 6px; border: 0; background: none; color: var(--text3); font: 12px inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.exam-create-load:hover { color: var(--text); }

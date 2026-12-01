@@ -1116,7 +1116,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     toggleScheduleField(checked) {
       const field = el('mentor-schedule-field');
-      if (field) field.style.display = checked ? 'block' : 'none';
+      if (field) field.style.display = checked ? '' : 'none';
       const input = el('mentor-schedule-at');
       if (checked && input && !input.value) {
         const next = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -1161,16 +1161,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     toggleTimed(checked) {
-      el('mentor-duration-field').style.display = checked ? 'block' : 'none';
+      el('mentor-duration-field').style.display = checked ? '' : 'none';
     },
 
     toggleFullscreenRule(checked) {
-      el('mentor-max-exits-field').style.display = checked ? 'block' : 'none';
+      el('mentor-max-exits-field').style.display = checked ? '' : 'none';
     },
 
     toggleCopyPasteRule(checked) {
       const field = el('mentor-max-copypaste-field');
-      if (field) field.style.display = checked ? 'block' : 'none';
+      if (field) field.style.display = checked ? '' : 'none';
     },
 
     showFlaggedDetails(studentName, fullscreenExits, copyPasteAttempts, lastFlaggedAt) {

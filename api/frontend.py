@@ -9357,6 +9357,40 @@ li.CodeMirror-hint-active {
 .exam-start-option-title { font-size: 12px; font-weight: 600; color: var(--text); }
 .exam-start-option-sub { font-size: 11px; line-height: 1.4; color: var(--text3); }
 
+/* ── Create exam room: one compact card ─────────────────────────────────── */
+.exam-create-card { display: flex; flex-direction: column; gap: 14px; }
+.exam-create-card .exam-field { margin: 0; }
+.exam-create-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.exam-create-head .exam-form-title { margin: 0; }
+.exam-create-id { display: inline-flex; align-items: baseline; gap: 8px; padding: 4px 10px; border: 1px solid var(--border2); border-radius: 999px; background: var(--bg3); }
+.exam-create-id-label { font: 600 10px 'JetBrains Mono', monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--text3); }
+.exam-create-id-value { font: 600 14px 'JetBrains Mono', monospace; letter-spacing: 1px; color: var(--green2, #3fb950); white-space: nowrap; }
+.exam-create-id-value.is-pending { font-weight: 400; letter-spacing: 0; color: var(--text3); animation: room-id-pending 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .exam-create-id-value.is-pending { animation: none; } }
+
+.exam-create-section { display: flex; flex-direction: column; gap: 10px; }
+.exam-create-section-title { font: 600 11px 'JetBrains Mono', monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--text3); }
+.exam-create-start { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.exam-seg { display: inline-flex; padding: 2px; border: 1px solid var(--border2); border-radius: 6px; background: var(--bg3); }
+.exam-seg label { position: relative; cursor: pointer; }
+.exam-seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.exam-seg span { display: block; padding: 5px 12px; border-radius: 4px; font-size: 12px; color: var(--text2); white-space: nowrap; }
+.exam-seg input:checked + span { background: var(--bg5, #2a2f2a); color: var(--text); box-shadow: inset 0 0 0 1px var(--green2, #3fb950); }
+.exam-seg input:focus-visible + span { outline: 1px solid var(--blue); }
+
+.exam-create-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text3); }
+.exam-create-inline .exam-input { height: 28px; padding: 0 8px; font-size: 12px; }
+.exam-create-inline .exam-num-input { width: 64px; }
+.exam-create-start .exam-create-inline .exam-input { min-width: 210px; }
+
+.exam-rule-row { display: flex; align-items: center; gap: 10px; min-height: 30px; flex-wrap: wrap; }
+.exam-rule-name { font-size: 13px; color: var(--text); }
+.exam-rule-row .exam-create-inline { margin-left: auto; }
+
+.exam-create-card #btn-create-room { margin-top: 4px; }
+.exam-create-load { align-self: center; padding: 2px 6px; border: 0; background: none; color: var(--text3); font: 12px inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.exam-create-load:hover { color: var(--text); }
+
 </style>
 </head>
 <body>
@@ -16106,92 +16140,69 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
     <span class="exam-topbar-title">Mentor — Create Exam Room</span>
   </div>
   <div class="exam-body">
-    <div class="exam-form-card">
-      <div class="exam-form-title">New Exam Room</div>
-      <div class="exam-form-sub">// Configure your assessment settings</div>
-
-      <div class="exam-room-id-reserve" id="mentor-room-id-box" aria-live="polite">
-        <span class="exam-label" style="margin:0">Room ID</span>
-        <span class="exam-room-id-reserve-value is-pending" id="mentor-room-id-display">Creating room…</span>
-        <span class="exam-room-id-reserve-detail" id="mentor-room-id-detail">Looking for a free room ID</span>
+    <div class="exam-form-card exam-create-card">
+      <div class="exam-create-head">
+        <div class="exam-form-title">New exam room</div>
+        <span class="exam-create-id" title="Room ID — students join with it">
+          <span class="exam-create-id-label">Room</span>
+          <span class="exam-create-id-value is-pending" id="mentor-room-id-display" aria-live="polite">Creating room…</span>
+        </span>
       </div>
 
       <div class="exam-field">
-        <label class="exam-label" for="mentor-title">Assessment Title</label>
-        <input class="exam-input" id="mentor-title" type="text" placeholder="e.g. MongoDB Mid-Term 2026" autocomplete="off"/>
+        <label class="exam-label" for="mentor-title">Title</label>
+        <input class="exam-input" id="mentor-title" type="text" placeholder="e.g. Data Structures Mid-Term" autocomplete="off"/>
         <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
       </div>
 
-      <div class="exam-toggle-row">
-        <label class="exam-toggle">
-          <input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/>
-          <div class="exam-toggle-track"></div>
-          <div class="exam-toggle-thumb"></div>
-        </label>
-        <span class="exam-toggle-label">Timed Exam</span>
-      </div>
-
-      <div class="exam-field" id="mentor-duration-field" style="display:none">
-        <label class="exam-label" for="mentor-duration">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:middle;margin-right:4px"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67V7z"/></svg>
-          Duration (minutes)
-        </label>
-        <input class="exam-input exam-num-input" id="mentor-duration" type="number" min="1" max="300" value="60" style="width:100%"/>
-      </div>
-
-      <div class="exam-field">
-        <span class="exam-label">How will this exam start?</span>
-        <div class="exam-start-choice" role="radiogroup" aria-label="How will this exam start?">
-          <label class="exam-start-option">
-            <input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/>
-            <span class="exam-start-option-title">I'll start it myself</span>
-            <span class="exam-start-option-sub">Build or load the paper, then click Start Exam when the class is ready.</span>
-          </label>
-          <label class="exam-start-option">
-            <input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/>
-            <span class="exam-start-option-title">Start automatically</span>
-            <span class="exam-start-option-sub">Pick a date and time; the exam opens for everyone on its own.</span>
-          </label>
+      <div class="exam-create-section">
+        <div class="exam-create-section-title">Start</div>
+        <div class="exam-create-start">
+          <div class="exam-seg" role="radiogroup" aria-label="How the exam starts">
+            <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>Manually</span></label>
+            <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>At a set time</span></label>
+          </div>
+          <span id="mentor-schedule-field" class="exam-create-inline" style="display:none">
+            <input class="exam-input" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
+          </span>
         </div>
-        <div class="exam-form-sub" style="margin-top:6px">// Either way, the exam details and student link are emailed to you when the exam starts or is scheduled.</div>
-      </div>
-      <div class="exam-field" id="mentor-schedule-field" style="display:none">
-        <label class="exam-label" for="mentor-schedule-at">Start date &amp; time (your time zone)</label>
-        <input class="exam-input" id="mentor-schedule-at" type="datetime-local" style="width:100%"/>
-        <div class="exam-form-sub" style="margin-top:4px">// Add your questions, then click “Prepare &amp; confirm” on the dashboard. The exam then starts on its own at this time.</div>
         <div class="exam-input-err" id="mentor-schedule-err" style="display:none"></div>
       </div>
 
-      <!-- Proctoring & Security Rules -->
-      <div style="margin-top: 16px; margin-bottom: 16px; border-top: 1px dashed var(--border); padding-top: 16px;">
-        <div style="font-size: 10px; font-family: 'JetBrains Mono', monospace; color: var(--text3); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 12px;">// Proctoring & Security Rules</div>
-        
-        <div class="exam-toggle-row" style="margin-bottom: 10px;">
+      <div class="exam-create-section">
+        <div class="exam-create-section-title">Rules</div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle">
+            <input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/>
+            <div class="exam-toggle-track"></div>
+            <div class="exam-toggle-thumb"></div>
+          </label>
+          <span class="exam-rule-name">Time limit</span>
+          <span class="exam-create-inline" id="mentor-duration-field" style="display:none">
+            <input class="exam-input exam-num-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/> min
+          </span>
+        </div>
+        <div class="exam-rule-row">
           <label class="exam-toggle">
             <input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/>
             <div class="exam-toggle-track"></div>
             <div class="exam-toggle-thumb"></div>
           </label>
-          <span class="exam-toggle-label">Enforce Fullscreen Mode</span>
+          <span class="exam-rule-name">Require fullscreen</span>
+          <span class="exam-create-inline" id="mentor-max-exits-field" style="display:none">
+            max <input class="exam-input exam-num-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/> exits
+          </span>
         </div>
-
-        <div class="exam-field" id="mentor-max-exits-field" style="display:none; margin-bottom: 10px; margin-left: 28px;">
-          <label class="exam-label" for="mentor-max-exits" style="font-size:11px; color:var(--text2)">Max Fullscreen Exits Limit</label>
-          <input class="exam-input exam-num-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" style="width: 80px; padding: 4px; font-size: 11px;"/>
-        </div>
-
-        <div class="exam-toggle-row">
+        <div class="exam-rule-row">
           <label class="exam-toggle">
             <input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/>
             <div class="exam-toggle-track"></div>
             <div class="exam-toggle-thumb"></div>
           </label>
-          <span class="exam-toggle-label">Block Copy & Paste (Restrict code copy/paste)</span>
-        </div>
-        <div class="exam-field" id="mentor-max-copypaste-field" style="display:none; margin-bottom: 10px; margin-left: 28px;">
-          <label class="exam-label" for="mentor-max-copypaste" style="font-size:11px; color:var(--text2)">Maximum Copy/Paste Attempts Before Blocking</label>
-          <input class="exam-input exam-num-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" style="width: 80px; padding: 4px; font-size: 11px;"/>
-          <div style="font-size:10px;color:var(--text3);margin-top:4px">The student is blocked immediately when this limit is reached.</div>
+          <span class="exam-rule-name">Block copy &amp; paste</span>
+          <span class="exam-create-inline" id="mentor-max-copypaste-field" style="display:none">
+            max <input class="exam-input exam-num-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/> tries
+          </span>
         </div>
       </div>
 
@@ -16201,15 +16212,10 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
         <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
         Create Room
       </button>
-
-      <div style="margin-top:16px;border-top:1px dashed var(--border);padding-top:16px;display:flex;flex-direction:column;gap:8px">
-        <span style="font-size:10px;font-family:'JetBrains Mono',monospace;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px">// OR LOAD PRE-CONFIGURED TEST</span>
-        <button class="exam-btn exam-btn-secondary exam-btn-full" onclick="document.getElementById('file-import-paper-create').click()" style="display:flex;align-items:center;justify-content:center;gap:4px">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
-          Load Question Paper (.json)
-        </button>
-        <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
-      </div>
+      <button type="button" class="exam-create-load" onclick="document.getElementById('file-import-paper-create').click()">
+        or load a saved paper (.json)
+      </button>
+      <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
     </div>
   </div>
 </div>
@@ -18169,7 +18175,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     toggleScheduleField(checked) {
       const field = el('mentor-schedule-field');
-      if (field) field.style.display = checked ? 'block' : 'none';
+      if (field) field.style.display = checked ? '' : 'none';
       const input = el('mentor-schedule-at');
       if (checked && input && !input.value) {
         const next = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -18214,16 +18220,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     toggleTimed(checked) {
-      el('mentor-duration-field').style.display = checked ? 'block' : 'none';
+      el('mentor-duration-field').style.display = checked ? '' : 'none';
     },
 
     toggleFullscreenRule(checked) {
-      el('mentor-max-exits-field').style.display = checked ? 'block' : 'none';
+      el('mentor-max-exits-field').style.display = checked ? '' : 'none';
     },
 
     toggleCopyPasteRule(checked) {
       const field = el('mentor-max-copypaste-field');
-      if (field) field.style.display = checked ? 'block' : 'none';
+      if (field) field.style.display = checked ? '' : 'none';
     },
 
     showFlaggedDetails(studentName, fullscreenExits, copyPasteAttempts, lastFlaggedAt) {
