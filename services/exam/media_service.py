@@ -18,6 +18,8 @@ class QuestionMediaService:
     BUCKET_NAME = "exam_question_media"
     META_COLLECTION = "exam_question_media_metadata"
     UPLOAD_COLLECTION = "exam_question_media_uploads"
+    # Raster images only: SVG can carry scripts, and video is not supported.
+    ALLOWED_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
     CHUNK_BYTES = 1024 * 1024
     # Chunk size used by the browser. Kept well under the host's request-body
     # ceiling so multipart overhead can never push a request over the limit.
@@ -96,8 +98,8 @@ class QuestionMediaService:
             raise ValueError("A media file is required")
 
         content_type = (file_storage.mimetype or "").lower()
-        if not (content_type.startswith("image/") or content_type.startswith("video/")):
-            raise ValueError("Only image and video files are allowed")
+        if content_type not in cls.ALLOWED_IMAGE_TYPES:
+            raise ValueError("Only PNG, JPEG, GIF or WebP images are allowed")
 
         db, bucket = cls._bucket()
 
@@ -171,8 +173,8 @@ class QuestionMediaService:
             raise ValueError("An uploadId is required")
 
         content_type = (content_type or "").lower()
-        if not (content_type.startswith("image/") or content_type.startswith("video/")):
-            raise ValueError("Only image and video files are allowed")
+        if content_type not in cls.ALLOWED_IMAGE_TYPES:
+            raise ValueError("Only PNG, JPEG, GIF or WebP images are allowed")
 
         try:
             total_chunks = int(total_chunks)
@@ -284,7 +286,8 @@ class QuestionMediaService:
         
         meta = metadata_coll.find_one(query)
         if not meta:
-            raise KeyError("Media not found")
+            # Already gone (deleted twice, or expired): deleting is idempotent.
+            return {"id": str(media_id), "deleted": False}
         
         file_id = meta.get("gridfsId") or meta.get("_id")
         bucket = GridFSBucket(db, bucket_name=cls.BUCKET_NAME)

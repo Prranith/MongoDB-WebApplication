@@ -65,6 +65,8 @@ const ExamPortal = (() => {
 
   function el(id) { return document.getElementById(id); }
 
+  const MENTOR_QEDITOR_EMPTY = (document.getElementById('mentor-qeditor') || {}).innerHTML || '';
+
   // Zoom-style room IDs: "123 4567 8901" on screen, digits on the wire.
   const fmtRoomId = id => (window.CodeLeafRoomIds ? CodeLeafRoomIds.format(id) : String(id || ''));
   const normRoomId = id => (window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(id) : String(id || '').trim().toUpperCase());
@@ -480,7 +482,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return JSON.stringify(canonicalExamOutput(actual)) === JSON.stringify(canonicalExamOutput(expected));
   }
 
-  function renderQuestionHtml(q) {
+  function renderQuestionHtml(q, roomId) {
     const source = q && q.text ? q.text : '';
     let html = typeof marked !== 'undefined'
       ? marked.parse(source)
@@ -488,7 +490,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     (q && Array.isArray(q.media) ? q.media : []).forEach(media => {
       if (!media || !media.id) return;
       const token = escapeExamHtml(`[media:${media.id}]`);
-      const url = escapeExamHtml(media.url || `/api/exam/room/${state.student.roomId || state.mentor.roomId}/media/${media.id}`);
+      const url = escapeExamHtml(media.url || `/api/exam/room/${roomId || state.student.roomId || state.mentor.roomId}/media/${media.id}`);
       const label = escapeExamHtml(media.name || 'Question media');
       const tag = media.type === 'video' || String(media.mime || '').startsWith('video/')
         ? `<video class="exam-question-media exam-question-video" controls preload="metadata" aria-label="${label}" src="${url}"></video>`
@@ -526,17 +528,50 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return formatSqlTable(result);
   }
 
-    function questionMediaControls(qId) {
-    return `<div style="display:flex;align-items:center;gap:8px;margin-top:7px;flex-wrap:wrap">
-      <button type="button" class="exam-btn exam-btn-secondary" style="font-size:11px;padding:5px 8px" onclick="document.getElementById('qmedia-${qId}').click()">Add image/video</button>
-      <input id="qmedia-${qId}" type="file" accept="image/*,video/*" hidden onchange="ExamPortal.mentor.uploadQuestionMedia('${qId}',event)"/>
-      <span style="font-size:10px;color:var(--text3)">Up to 30 MB; inserted at the cursor.</span>
-    </div>
-    <div id="qmedia-list-${qId}"></div>
-    <div style="margin-top:10px;border-top:1px solid var(--border2);padding-top:8px">
-      <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px">Live student preview</div>
-      <div id="qmedia-preview-${qId}" class="exam-question-preview"></div>
-    </div>`;
+  // One-line summary of a question's text for lists: images show as "[image]".
+  function questionSnippet(text) {
+    const flat = String(text || '').replace(/\[media:[^\]]+\]/g, '[image]').replace(/\s+/g, ' ').trim();
+    if (!flat) return '// No text yet';
+    return flat.length > 60 ? flat.slice(0, 60) + '...' : flat;
+  }
+
+  const QUESTION_TYPE_CHIP = {
+    query: ['QUERY', 'exam-q-type-query'],
+    sql: ['SQL', 'exam-q-type-sql'],
+    mcq: ['MCQ', 'exam-q-type-mcq'],
+    coding: ['CODING', 'exam-q-type-coding'],
+  };
+  const QUESTION_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+  const QUESTION_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
+
+  // Question text for every question type: markdown on the left, what students
+  // will see on the right, attached images underneath the text box.
+  function questionTextFieldset(qId, q, placeholder) {
+    return `
+      <div class="exam-fieldset">
+        <div class="exam-fieldset-title">Question text</div>
+        <div class="exam-qtext-split">
+          <div class="exam-qtext-edit">
+            <div class="exam-qtext-bar">
+              <button type="button" class="exam-btn exam-btn-secondary exam-qtext-add" onclick="document.getElementById('qmedia-${qId}').click()">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 14H6l3.5-4.5 2.5 3.01L15.5 11 18 14.01V17zM8.5 11A1.5 1.5 0 1 0 8.5 8a1.5 1.5 0 0 0 0 3z"/></svg>
+                Add image
+              </button>
+              <input id="qmedia-${qId}" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onchange="ExamPortal.mentor.uploadQuestionMedia('${qId}',event)"/>
+              <span class="exam-qtext-hint">or paste / drop an image into the text. Markdown is supported.</span>
+            </div>
+            <textarea class="exam-textarea exam-qtext-input" id="qtext-${qId}" oninput="ExamPortal.mentor.updateQField('${qId}','text',this.value)" placeholder="${placeholder}">${escapeExamHtml(q.text || '')}</textarea>
+            <div class="exam-media-strip" id="qmedia-list-${qId}"></div>
+          </div>
+          <div class="exam-qtext-preview">
+            <div class="exam-qtext-preview-label">Student view</div>
+            <div class="exam-preview-card">
+              <div class="exam-question-header" id="qpreview-head-${qId}"></div>
+              <div id="qmedia-preview-${qId}" class="exam-question-text markdown-body"></div>
+            </div>
+          </div>
+        </div>
+      </div>`;
   }
 
   function showPanel(panelId) {
@@ -649,7 +684,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     mentor._applyServerSchedule(meta);
     mentor.initDashboard();
     if (state.mentor.status === 'ended') mentor.fetchLeaderboard();
-    showExamToast('Resumed your exam room ' + state.mentor.roomId);
+    showExamToast('Resumed your exam room ' + fmtRoomId(state.mentor.roomId));
     return true;
   }
 
@@ -690,6 +725,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   async function tryResume(route) {
     const mentorRoutes = ['create-room', 'create-exam', 'leaderboard'];
     const studentRoutes = ['join-exam', 'exam-paper'];
+    if (window.Auth && !Auth.user) {
+      // Not signed in yet (or the account is still loading): continue the
+      // saved exam right after sign-in; meanwhile show the normal screen.
+      if (loadExamSession('student') || loadExamSession('mentor')) {
+        Auth.require(() => { tryResume(route); });
+      }
+      return false;
+    }
     try {
       if (mentorRoutes.includes(route)) return await resumeMentorSession();
       if (studentRoutes.includes(route)) return await resumeStudentSession();
@@ -703,6 +746,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   // Opened from an invite link: continue an existing seat in this room, or
   // sign in (if needed) and land on the join form with the room filled in.
   async function openInvite(roomId) {
+    if (window.Auth && !Auth.user) {
+      showRoleSelection();
+      Auth.require(() => { openInvite(roomId); });
+      return true;
+    }
     const id = normRoomId(roomId);
     const student = loadExamSession('student');
     if (student && student.roomId === id && await resumeStudentSession()) return true;
@@ -723,7 +771,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       showExamToast('Joining exam ' + fmtRoomId(id) + ' — fill in your details');
       setTimeout(() => (nameInput && !nameInput.value ? nameInput : el('student-roll'))?.focus(), 50);
     };
-    if (window.Auth) Auth.require(show); else show();
+    show();
     return true;
   }
 
@@ -827,11 +875,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       };
       if (body) opts.body = JSON.stringify(body);
       const res = await fetch(url, opts);
-      return await res.json();
+      const data = await res.json();
+      if (res.status === 401 && data && data.code === 'AUTH_REQUIRED') requireSignInThenReload();
+      return data;
     } catch (e) {
       if (e && e.name === 'AbortError') return { status: 'stopped', aborted: true, error: 'Execution stopped by the user.' };
       return { status: 'error', error: '// Connection error — retrying...' };
     }
+  }
+
+  let signInPending = false;
+  function requireSignInThenReload() {
+    if (signInPending || !window.Auth) return;
+    signInPending = true;
+    Auth.require(() => window.location.reload());
   }
 
   // Execution routes stream real progress; this returns the same shape as
@@ -961,6 +1018,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     clearTimeout(state.student.waitWarmTimer);
     state.student.scheduleWatchAt = null;
     state.student.waitTick = null;
+    state.student.testResults = {};
     const roomInput = el('student-room-id');
     if (roomInput) roomInput.readOnly = false;
     if (state.student.timerInterval) {
@@ -1475,8 +1533,28 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
     },
 
+    // A different room must never show anything from the previous one.
+    _resetRoomWorkspace() {
+      if (typeof mentor._cleanupMentorMiniEditors === 'function') mentor._cleanupMentorMiniEditors();
+      state.mentor.currentQId = null;
+      state.mentor.lb = null;
+      state.mentor.lbPrev = null;
+      state.mentor.leaderboardData = [];
+      const qeditor = el('mentor-qeditor');
+      if (qeditor && MENTOR_QEDITOR_EMPTY) qeditor.innerHTML = MENTOR_QEDITOR_EMPTY;
+      const tbody = el('mentor-lb-tbody');
+      if (tbody) tbody.innerHTML = '<tr><td colspan="10" class="exam-lb-empty">// Waiting for submissions...</td></tr>';
+      const search = el('mentor-lb-search');
+      if (search) search.value = '';
+      state.mentor.renderedRoomId = state.mentor.roomId;
+    },
+
     initDashboard() {
       const { roomId, title, status } = state.mentor;
+      if (state.mentor.renderedRoomId !== roomId) {
+        mentor._resetRoomWorkspace();
+        if (typeof mentor._renderQList === 'function') mentor._renderQList();
+      }
 
       // Update header
       el('mentor-dash-title').textContent = title || 'Exam Room';
@@ -1802,7 +1880,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
               <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
             </button>
           </div>
-          <div class="exam-q-preview">${q.text ? q.text.substring(0, 60) + (q.text.length > 60 ? '...' : '') : '// No text yet'}</div>
+          <div class="exam-q-preview">${escapeExamHtml(questionSnippet(q.text))}</div>
           ${isDataQuestion(q) && q.answerFrozen ? `<span class="exam-frozen-chip" style="font-size:10px;padding:2px 8px;margin-top:4px">Answer frozen — ${q.answerDocCount} rows</span>` : ''}
         </div>
       `;
@@ -1866,19 +1944,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }).join('') || '<span style="color:var(--text3);font-size:11px">// No datasets uploaded yet</span>';
 
         qeditor.innerHTML = `
-          <div class="exam-fieldset">
-            <div class="exam-fieldset-title">Question Text</div>
-            <textarea class="exam-textarea" id="qtext-${qId}" oninput="ExamPortal.mentor.updateQField('${qId}','text',this.value)" placeholder="Write the question for students...">${q.text}</textarea>
-            <div style="display:flex;align-items:center;gap:8px;margin-top:7px;flex-wrap:wrap">
-              <button type="button" class="exam-btn exam-btn-secondary" style="font-size:11px;padding:5px 8px" onclick="document.getElementById('qmedia-${qId}').click()">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 14H6l3.5-4.5 2.5 3.01L15.5 11 18 14.01V17zM8.5 11A1.5 1.5 0 1 0 8.5 8a1.5 1.5 0 0 0 0 3z"/></svg>
-                Add image/video
-              </button>
-              <input id="qmedia-${qId}" type="file" accept="image/*,video/*" hidden onchange="ExamPortal.mentor.uploadQuestionMedia('${qId}',event)"/>
-              <span style="font-size:10px;color:var(--text3)">Images or videos up to 30 MB. The file is inserted at the cursor position.</span>
-            </div>
-            <div id="qmedia-list-${qId}" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
-          </div>
+          ${questionTextFieldset(qId, q, 'Write the question for students...')}
           <div style="display:flex;gap:12px;align-items:flex-start">
             <div class="exam-field" style="flex:1;margin:0">
               <label class="exam-label">Marks</label>
@@ -2046,11 +2112,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const generationMode = generationModes.get(qId) || { text: 'READY', className: '' };
 
         qeditor.innerHTML = `
-          <div class="exam-fieldset">
-            <div class="exam-fieldset-title">Question Text (Markdown allowed)</div>
-            <textarea class="exam-textarea" id="qtext-${qId}" oninput="ExamPortal.mentor.updateQField('${qId}','text',this.value)" placeholder="Write the coding question for students...">${q.text}</textarea>
-            ${questionMediaControls(qId)}
-          </div>
+          ${questionTextFieldset(qId, q, 'Write the coding question for students...')}
           <div style="display:flex;gap:12px;align-items:flex-start;margin-bottom:12px">
             <div class="exam-field" style="width:100px;margin:0">
               <label class="exam-label">Marks</label>
@@ -2229,11 +2291,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         // MCQ editor
         const opts = q.options || ['', '', '', ''];
         qeditor.innerHTML = `
-          <div class="exam-fieldset">
-            <div class="exam-fieldset-title">Question Text (Markdown allowed)</div>
-            <textarea class="exam-textarea" id="qtext-${qId}" oninput="ExamPortal.mentor.updateQField('${qId}','text',this.value)" placeholder="Write the multiple-choice question...">${q.text}</textarea>
-            ${questionMediaControls(qId)}
-          </div>
+          ${questionTextFieldset(qId, q, 'Write the multiple-choice question...')}
           <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">
             <div class="exam-field" style="width:100px;margin:0">
               <label class="exam-label">Marks</label>
@@ -2388,11 +2446,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         q[field] = value;
         if (field === 'text') {
           mentor._renderQList();
-          const preview = el(`qmedia-preview-${qId}`);
-          if (preview) preview.innerHTML = renderQuestionHtml(q);
+          mentor._syncMediaUsage(qId);
+          clearTimeout(mentor._previewTimer);
+          mentor._previewTimer = setTimeout(() => mentor._renderQuestionPreview(qId), 120);
         }
         if (field === 'marks') {
           mentor._updateQCounts();
+          mentor._renderQuestionPreview(qId);
         }
         mentor._saveQDebounced();
       }
@@ -2450,51 +2510,153 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       };
     })(),
 
+    // What students will see: the same header and markdown as their screen.
+    _renderQuestionPreview(qId) {
+      const q = state.mentor.questions.find(x => x.id === qId);
+      if (!q) return;
+      const head = el(`qpreview-head-${qId}`);
+      const body = el(`qmedia-preview-${qId}`);
+      if (head) {
+        const [label, cls] = QUESTION_TYPE_CHIP[q.type] || QUESTION_TYPE_CHIP.query;
+        const number = state.mentor.questions.findIndex(x => x.id === qId) + 1;
+        head.innerHTML = `<span class="exam-question-number">Q${number}</span><span class="exam-q-type-chip ${cls}">${label}</span><span class="exam-question-marks">${Number(q.marks) || 0} marks</span>`;
+      }
+      if (body) {
+        body.innerHTML = String(q.text || '').trim()
+          ? renderQuestionHtml(q, state.mentor.roomId)
+          : '<p class="exam-qtext-empty">Nothing to preview yet. Write the question on the left.</p>';
+      }
+    },
+
+    // Marks each thumbnail as used / not used, as the text changes.
+    _syncMediaUsage(qId) {
+      const q = state.mentor.questions.find(x => x.id === qId);
+      const strip = el(`qmedia-list-${qId}`);
+      if (!q || !strip) return;
+      strip.querySelectorAll('[data-media-id]').forEach(card => {
+        const used = String(q.text || '').includes(`[media:${card.dataset.mediaId}]`);
+        card.classList.toggle('is-unused', !used);
+        const note = card.querySelector('.exam-media-state');
+        if (note) note.textContent = used ? 'In the question' : 'Not in the question';
+      });
+    },
+
     _renderQuestionMediaList(qId) {
       const q = state.mentor.questions.find(x => x.id === qId);
       const target = el(`qmedia-list-${qId}`);
       if (!q || !target) return;
-      target.innerHTML = (q.media || []).map(media => {
-        const label = escapeExamHtml(media.name || 'media');
+      const text = String(q.text || '');
+      const cards = (q.media || []).filter(media => media && media.id).map(media => {
+        const id = escapeExamHtml(String(media.id));
+        const label = escapeExamHtml(media.name || 'image');
         const url = escapeExamHtml(media.url || `/api/exam/room/${state.mentor.roomId}/media/${media.id}`);
-        return `<div class="exam-media-card">
-          ${media.type === 'video' ? `<video src="${url}" muted preload="metadata" style="display:block;width:100%;height:68px;object-fit:cover"></video>` : `<img src="${url}" alt="${label}" style="display:block;width:100%;height:68px;object-fit:cover"/>`}
-          <div title="${label}" style="padding:4px 5px;font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text2)">${label}</div>
-          <button type="button" class="exam-media-remove" title="Remove media"
-            onclick="event.stopPropagation();ExamPortal.mentor.deleteQuestionMedia('${qId}','${media.id}')">&times;</button>
+        const used = text.includes(`[media:${media.id}]`);
+        return `<div class="exam-media-card ${used ? '' : 'is-unused'}" data-media-id="${id}">
+          <div class="exam-media-thumb"><img src="${url}" alt="${label}" loading="lazy"/></div>
+          <div class="exam-media-name" title="${label}">${label}</div>
+          <div class="exam-media-state">${used ? 'In the question' : 'Not in the question'}</div>
+          <div class="exam-media-actions">
+            <button type="button" class="exam-media-btn" title="Insert at the cursor" onclick="ExamPortal.mentor.insertQuestionMedia('${qId}','${id}')">Insert</button>
+            <button type="button" class="exam-media-btn is-danger" title="Remove this image" aria-label="Remove ${label}" onclick="ExamPortal.mentor.deleteQuestionMedia('${qId}','${id}')">Remove</button>
+          </div>
         </div>`;
-      }).join('');
-      let preview = el(`qmedia-preview-${qId}`);
-      if (!preview && target.parentElement) {
-        target.insertAdjacentHTML('afterend', `<div style="margin-top:10px;border-top:1px solid var(--border2);padding-top:8px"><div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px">Live student preview</div><div id="qmedia-preview-${qId}" class="exam-question-preview"></div></div>`);
-        preview = el(`qmedia-preview-${qId}`);
-      }
-      if (preview) preview.innerHTML = renderQuestionHtml(q);
+      });
+      const pending = ((state.mentor.uploads || {})[qId] || []).map(name => `<div class="exam-media-card is-uploading">
+          <div class="exam-media-thumb"><span class="exam-media-spinner" aria-hidden="true"></span></div>
+          <div class="exam-media-name">${escapeExamHtml(name)}</div>
+          <div class="exam-media-state">Uploading…</div>
+        </div>`);
+      target.innerHTML = cards.concat(pending).join('');
+      mentor._renderQuestionPreview(qId);
+      mentor._bindQuestionTextEditor(qId);
     },
 
-    // Media is uploaded in slices: the serverless host rejects request bodies
-    // above ~4.5 MB, so a single POST made every real video fail with 413.
-    async uploadQuestionMedia(qId, event) {
-      const q = state.mentor.questions.find(x => x.id === qId);
-      const file = event && event.target && event.target.files ? event.target.files[0] : null;
-      if (!q || !file) return;
-      event.target.value = '';
-      const isImage = (file.type || '').startsWith('image/');
-      const isVideo = (file.type || '').startsWith('video/');
-      if (!isImage && !isVideo) {
-        showExamAlert('Only image and video files are allowed.', { title: 'Invalid File', danger: true });
-        return;
-      }
-      if (file.size > 30 * 1024 * 1024) {
-        showExamAlert('Media files must be 30 MB or smaller.', { title: 'File Too Large', danger: true });
-        return;
-      }
+    // Pasting or dropping an image into the text uploads it at the cursor.
+    _bindQuestionTextEditor(qId) {
+      const textarea = el(`qtext-${qId}`);
+      if (!textarea || textarea.dataset.mediaBound === '1') return;
+      textarea.dataset.mediaBound = '1';
+      const imagesIn = list => Array.from(list || []).filter(file => file && String(file.type || '').startsWith('image/'));
+      textarea.addEventListener('paste', event => {
+        const files = imagesIn(event.clipboardData && event.clipboardData.files);
+        if (!files.length) return;
+        event.preventDefault();
+        mentor.addQuestionImages(qId, files);
+      });
+      textarea.addEventListener('dragover', event => {
+        if (Array.from((event.dataTransfer && event.dataTransfer.types) || []).includes('Files')) {
+          event.preventDefault();
+          textarea.classList.add('is-dragover');
+        }
+      });
+      textarea.addEventListener('dragleave', () => textarea.classList.remove('is-dragover'));
+      textarea.addEventListener('drop', event => {
+        textarea.classList.remove('is-dragover');
+        const files = imagesIn(event.dataTransfer && event.dataTransfer.files);
+        if (!files.length) return;
+        event.preventDefault();
+        mentor.addQuestionImages(qId, files);
+      });
+    },
 
+    // Puts the image reference at the cursor, on its own line.
+    insertQuestionMedia(qId, mediaId) {
+      const q = state.mentor.questions.find(x => x.id === qId);
+      if (!q) return;
+      const textarea = el(`qtext-${qId}`);
+      const text = String(q.text || '');
+      const start = textarea && Number.isInteger(textarea.selectionStart) ? Math.min(textarea.selectionStart, text.length) : text.length;
+      const end = textarea && Number.isInteger(textarea.selectionEnd) ? Math.min(Math.max(textarea.selectionEnd, start), text.length) : start;
+      const before = text.slice(0, start);
+      const after = text.slice(end);
+      const insert = `${before && !before.endsWith('\n') ? '\n\n' : ''}[media:${mediaId}]${after && !after.startsWith('\n') ? '\n\n' : ''}`;
+      q.text = before + insert + after;
+      if (textarea) {
+        textarea.value = q.text;
+        const caret = before.length + insert.length;
+        textarea.focus();
+        textarea.setSelectionRange(caret, caret);
+      }
+      mentor._renderQList();
+      mentor._renderQuestionMediaList(qId);
+      mentor._saveQDebounced();
+    },
+
+    async uploadQuestionMedia(qId, event) {
+      const files = event && event.target && event.target.files ? Array.from(event.target.files) : [];
+      if (event && event.target) event.target.value = '';
+      await mentor.addQuestionImages(qId, files);
+    },
+
+    async addQuestionImages(qId, files) {
+      for (const file of files || []) {
+        const name = escapeExamHtml(file.name || 'This file');
+        if (!QUESTION_IMAGE_TYPES.includes(file.type)) {
+          showExamAlert(`${name} is not a PNG, JPEG, GIF or WebP image.`, { title: 'Image Not Added', danger: true });
+          continue;
+        }
+        if (file.size > QUESTION_IMAGE_MAX_BYTES) {
+          showExamAlert(`${name} is larger than 30 MB.`, { title: 'Image Too Large', danger: true });
+          continue;
+        }
+        await mentor._uploadQuestionImage(qId, file);
+      }
+    },
+
+    // Images are uploaded in slices: the serverless host rejects request
+    // bodies above ~4.5 MB.
+    async _uploadQuestionImage(qId, file) {
+      const q = state.mentor.questions.find(x => x.id === qId);
+      if (!q) return;
       const roomId = state.mentor.roomId;
       const mentorId = state.mentor.mentorId || '';
       const uploadId = 'upl-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
       const CHUNK_SIZE = 2 * 1024 * 1024;
       const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+      const filename = file.name || 'pasted-image.png';
+      state.mentor.uploads = state.mentor.uploads || {};
+      (state.mentor.uploads[qId] = state.mentor.uploads[qId] || []).push(filename);
+      mentor._renderQuestionMediaList(qId);
 
       try {
         for (let seq = 0; seq < totalChunks; seq++) {
@@ -2503,96 +2665,72 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           form.append('mentorId', mentorId);
           form.append('uploadId', uploadId);
           form.append('seq', String(seq));
-          form.append('file', slice, file.name);
+          form.append('file', slice, filename);
           const res = await fetch(`/api/exam/room/${roomId}/question/${qId}/media/chunk`, { method: 'POST', body: form });
           let payload = {};
-          try { payload = await res.json(); } catch (e) {}
+          try { payload = await res.json(); } catch (e) { /* non-JSON error page */ }
           if (!res.ok || payload.status !== 'ok') {
             throw new Error(payload.error || `Upload failed on part ${seq + 1} of ${totalChunks}`);
           }
         }
-
         const completeRes = await fetch(`/api/exam/room/${roomId}/question/${qId}/media/complete`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mentorId: mentorId,
-            uploadId: uploadId,
-            filename: file.name,
-            contentType: file.type || (isVideo ? 'video/mp4' : 'image/png'),
-            totalChunks: totalChunks,
-          }),
+          body: JSON.stringify({ mentorId, uploadId, filename, contentType: file.type, totalChunks }),
         });
         let result = {};
-        try { result = await completeRes.json(); } catch (e) {}
+        try { result = await completeRes.json(); } catch (e) { /* non-JSON error page */ }
         if (!completeRes.ok || result.status !== 'ok' || !result.media) {
           throw new Error(result.error || 'Unable to finish the upload');
         }
-
         q.media = Array.isArray(q.media) ? q.media : [];
         q.media.push(result.media);
-        const textarea = el(`qtext-${qId}`);
-        const marker = `[media:${result.media.id}]`;
-        if (textarea) {
-          const start = Number.isInteger(textarea.selectionStart) ? textarea.selectionStart : textarea.value.length;
-          const end = Number.isInteger(textarea.selectionEnd) ? textarea.selectionEnd : start;
-          q.text = textarea.value.slice(0, start) + marker + textarea.value.slice(end);
-        } else {
-          q.text = `${q.text || ''}${marker}`;
-        }
+        mentor.insertQuestionMedia(qId, result.media.id);
         await mentor._saveQuestions();
-        mentor._renderQEditor(qId);
       } catch (error) {
         // Drop any buffered slices so a failed attempt cannot leak storage.
         fetch(`/api/exam/room/${roomId}/question/${qId}/media/abort`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mentorId: mentorId, uploadId: uploadId }),
+          body: JSON.stringify({ mentorId, uploadId }),
         }).catch(() => {});
-        showExamAlert((error && error.message) || 'Unable to upload media. Please try again.', { title: 'Upload Failed', danger: true });
+        showExamAlert((error && error.message) || 'Unable to upload the image. Please try again.', { title: 'Upload Failed', danger: true });
+      } finally {
+        const pending = state.mentor.uploads[qId] || [];
+        const at = pending.indexOf(filename);
+        if (at >= 0) pending.splice(at, 1);
+        mentor._renderQuestionMediaList(qId);
       }
     },
 
+    // Removes the image from the strip, from every place the text uses it and
+    // from the preview straight away, then deletes the stored file.
     async deleteQuestionMedia(qId, mediaId) {
       const q = state.mentor.questions.find(x => x.id === qId);
       if (!q) return;
-      
-      // Confirm deletion
-      if (!await showExamConfirm('Are you sure you want to remove this media?\n\nThis action cannot be undone.', { 
-        title: 'Remove Media', 
-        danger: true, 
-        confirmText: 'Remove', 
-        cancelText: 'Cancel' 
-      })) return;
-
+      const id = String(mediaId);
+      if (!(q.media || []).some(media => String(media.id) === id)) return;
+      q.media = q.media.filter(media => String(media.id) !== id);
+      if (!q.media.length) delete q.media;
+      const marker = `[media:${id}]`;
+      if (String(q.text || '').includes(marker)) {
+        // Only the reference goes; the rest of the text keeps its formatting.
+        q.text = q.text.split(marker).join('').replace(/\n{3,}/g, '\n\n');
+        const textarea = el(`qtext-${qId}`);
+        if (textarea) {
+          const caret = Math.min(textarea.selectionStart || 0, q.text.length);
+          textarea.value = q.text;
+          textarea.setSelectionRange(caret, caret);
+        }
+      }
+      mentor._renderQList();
+      mentor._renderQuestionMediaList(qId);
+      showExamToast('Image removed');
+      await mentor._saveQuestions();
       try {
-        const mentorId = encodeURIComponent(state.mentor.mentorId || '');
-        const response = await fetch(`/api/exam/room/${state.mentor.roomId}/question/${qId}/media/${mediaId}?mentorId=${mentorId}`, {
-          method: 'DELETE',
-        });
-        const result = await response.json();
-        
-        if (!response.ok || result.status !== 'ok') {
-          showExamAlert(result.error || 'Failed to delete media.', { title: 'Delete Failed', danger: true });
-          return;
-        }
-        
-        // Remove from question's media array
-        if (q.media && Array.isArray(q.media)) {
-          q.media = q.media.filter(m => m.id !== mediaId);
-          if (q.media.length === 0) delete q.media;
-        }
-        
-        // Remove the media marker from question text
-        const marker = `[media:${mediaId}]`;
-        if (q.text && q.text.includes(marker)) {
-          q.text = q.text.replace(marker, '').replace(/\s+/g, ' ').trim();
-        }
-        
-        await mentor._saveQuestions();
-        mentor._renderQEditor(qId);
+        await fetch(`/api/exam/room/${state.mentor.roomId}/question/${qId}/media/${encodeURIComponent(id)}?mentorId=${encodeURIComponent(state.mentor.mentorId || '')}`, { method: 'DELETE' });
       } catch (error) {
-        showExamAlert('Unable to delete media. Please try again.', { title: 'Delete Failed', danger: true });
+        // The question no longer uses the file; it expires with the room.
       }
     },
 
@@ -3195,7 +3333,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       if (!data || data.length === 0) {
         state.mentor.lbPrev = null;
-        tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text3);font-family:\'JetBrains Mono\',monospace;padding:20px">// Waiting for submissions...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="10" class="exam-lb-empty">// Waiting for submissions...</td></tr>';
         return;
       }
 
@@ -3251,16 +3389,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
         return `
           <tr class="${rowClass}${motionClass}" data-sid="${esc(sid)}">
-            <td class="exam-lb-rank ${rankClass}"><span class="exam-lb-rank-num">${rank}</span>${moveBadge}</td>
-            <td class="exam-lb-name">${nameContent}</td>
-            <td style="font-family:'JetBrains Mono',monospace">${esc(row.rollNo)}</td>
+            <td class="exam-lb-rank lb-c ${rankClass}"><span class="exam-lb-rank-num">${rank}</span>${moveBadge}</td>
+            <td class="exam-lb-name" title="${esc(row.name)}">${nameContent}</td>
+            <td class="exam-lb-mono">${esc(row.rollNo)}</td>
             <td><span class="exam-participant-branch">${esc(row.branch)}</span></td>
             <td class="exam-lb-score"><div class="exam-lb-score-cell"><span>${row.totalScore}<span class="exam-lb-dim">/${maxScore}</span></span><span class="exam-lb-score-bar"><span style="width:${scorePct.toFixed(1)}%"></span></span></div></td>
             <td class="exam-lb-accuracy">${row.answered}<span class="exam-lb-dim">/${totalQuestions}</span> <span class="exam-lb-dim">· ${accuracy}</span></td>
-            <td class="exam-lb-flags" style="text-align:center">${flagsBadge}</td>
+            <td class="exam-lb-flags lb-c">${flagsBadge}</td>
             <td class="exam-lb-time">${lastSub}</td>
             ${timeLeftCell}
-            <td class="exam-lb-actions">
+            <td class="exam-lb-actions lb-r">
               <button class="exam-lb-icon-btn"
                 onclick="ExamPortal.mentor.viewSubmission('${row.studentId}')"
                 title="View submissions" aria-label="View submissions of ${esc(row.name)}">
@@ -3747,7 +3885,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       el('mentor-sub-q-type-chip').textContent = typeLabel;
       el('mentor-sub-q-type-chip').className = `exam-q-type-chip ${typeClass}`;
       el('mentor-sub-q-marks').textContent = sub ? `Score: ${sub.score} / ${q.marks}` : `Score: 0 / ${q.marks}`;
-      const descHtml = renderQuestionHtml(q);
+      const descHtml = renderQuestionHtml(q, state.mentor.roomId);
       el('mentor-sub-q-text').innerHTML = descHtml;
       
       el('mentor-sub-question-display').style.display = 'block';
@@ -4471,15 +4609,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           typeClass = 'exam-q-type-coding';
         }
         return `
-          <div class="exam-qnav-card ${state.student.currentQIdx === i ? 'active' : ''}"
-               onclick="ExamPortal.student.selectQuestion(${i})">
-            <div class="exam-q-card-top" style="margin-bottom:0">
-              <span class="exam-q-num">Q${i + 1}</span>
-              <span class="exam-q-type-chip ${typeClass}">${typeLabel}</span>
-              <span class="exam-q-marks-badge">${q.marks}pts</span>
-              <div class="exam-q-status-dot ${dotClass}" style="margin-left:auto"></div>
-            </div>
-          </div>
+          <button type="button" class="exam-qnav-card exam-qnav-tile is-${statusKey} ${state.student.currentQIdx === i ? 'active' : ''}"
+               onclick="ExamPortal.student.selectQuestion(${i})"
+               title="Q${i + 1} · ${typeLabel} · ${q.marks} pts · ${statusKey === 'submitted' ? 'Submitted' : statusKey === 'draft' ? 'Draft saved' : 'Not attempted'}"
+               aria-label="Question ${i + 1}, ${typeLabel}, ${q.marks} points, ${statusKey === 'submitted' ? 'submitted' : statusKey === 'draft' ? 'draft saved' : 'not attempted'}"
+               ${state.student.currentQIdx === i ? 'aria-current="true"' : ''}>
+            <span class="exam-q-num">${i + 1}</span>
+            <span class="exam-q-status-dot ${dotClass}" aria-hidden="true"></span>
+          </button>
         `;
       }).join('');
     },
@@ -4905,115 +5042,91 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           el('student-pane-yours').innerHTML = `<span style="color:var(--red)">${escapeExamHtml(res.error || '// Unknown error')}</span>`;
         }
         studentNS._fetchExpectedPreview(q.id);
-        studentNS._checkQueryAnswer(q, query, datasetIds);
         return;
       }
 
       if (q.type === 'coding') {
-        const sampleCases = state.student.sampleCases || [];
-        const stdins = sampleCases.map(tc => tc.input || '');
         const customInputVal = el('student-stdin-input') ? el('student-stdin-input').value : '';
-        // The stdin textarea also displays the selected sample case. Only
-        // input entered while the Custom Input tab is active may trigger the
-        // intentional remote custom-verification path.
+        // Input typed in the Custom Input tab is checked on its own; otherwise
+        // Run executes the sample cases. Neither is graded: hidden cases are
+        // only ever run by Submit.
         const hasCustomInput = state.student.activeConsoleTab === 'custom' && customInputVal.trim().length > 0;
+        const languageLabel = String(q.language || 'program').toUpperCase();
 
         setStudentRunButton(true);
         startStudentExecutionCard(q.language);
         setExamExecutionOrigin('remote');
         el('student-console-status').style.color = 'var(--text3)';
-        const codingLanguage = String(q.language || 'python').toLowerCase().trim();
+        state.student.runResults = state.student.runResults || {};
+        state.student.testResults = state.student.testResults || {};
 
-        let codeToExecute = query;
-        if (q.templateType === 'solve_function') {
-          const driver = (q.templates && q.templates[q.language]) ? q.templates[q.language].driverCode : '';
-          if (driver) {
-            codeToExecute = q.language === 'java'
-              ? assembleJavaExecutionSource(query, driver, q.templateType)
-              : `${query}\n\n${driver}`;
-          }
-        }
-
-        if (stdins.length === 0 && !hasCustomInput) {
-          // No sample cases and no custom input: still run the program (with
-          // empty stdin) and show its output in the Custom Input tab.
-          const plainProgress = startExamProgress(`Sending ${String(q.language || 'program').toUpperCase()} to the exam server`);
-          const plain = await apiStream(`/api/exam/room/${state.student.roomId}/run`, {
+        if (hasCustomInput) {
+          // The student's code (with the hidden driver code) and the
+          // reference solution both run on this input; the outputs are compared.
+          const customProgress = startExamProgress(`Sending ${languageLabel} to the exam server`);
+          const customResult = await apiStream(`/api/exam/room/${state.student.roomId}/question/${q.id}/custom-verify`, {
             studentId: state.student.studentId,
-            questionId: q.id,
             language: q.language,
             code: query,
-            stdins: [customInputVal]
-          }, { signal: execution.controller.signal, onProgress: plainProgress.onProgress });
+            stdin: customInputVal
+          }, { signal: execution.controller.signal, onProgress: customProgress.onProgress });
           if (studentExecutionStopped(execution)) return;
           setStudentRunButton(false);
-          state.student.runResults = state.student.runResults || {};
-          if (plain.status === 'ok' && plain.results && plain.results[0]) {
-            state.student.runResults[`${q.id}-custom`] = plain.results[0];
+          if (customResult.status === 'ok' && customResult.results && customResult.results[0]) {
+            state.student.runResults[`${q.id}-custom`] = {
+              ...customResult.results[0],
+              customVerdict: customResult.verdict,
+              expectedOutput: customResult.expectedOutput || ''
+            };
             state.student.hasRunOnce = true;
-            plainProgress.finish('done', 'Execution finished');
+            customProgress.finish('done', 'Execution finished');
             studentNS.initConsoleTabs();
             studentNS.selectConsoleTab('custom');
           } else {
-            plainProgress.finish(plain.aborted ? 'stopped' : 'error', plain.aborted ? 'Execution stopped' : 'Execution failed');
-            if (!plain.aborted) showExamAlert('Failed to run: ' + (plain.error || 'Unknown error'), { title: 'Run Failed', danger: true });
+            customProgress.finish(customResult.aborted ? 'stopped' : 'error', customResult.aborted ? 'Execution stopped' : 'Execution failed');
+            if (!customResult.aborted) showExamAlert('Failed to run: ' + (customResult.error || 'Unknown error'), { title: 'Run Failed', danger: true });
           }
           finishStudentExecutionCard();
           return;
         }
 
-        const runProgress = startExamProgress(`Sending ${String(q.language || 'program').toUpperCase()} to the exam server`);
-        const samplesEnd = hasCustomInput ? (stdins.length ? 50 : 0) : 100;
-        const res = stdins.length ? await apiStream(`/api/exam/room/${state.student.roomId}/run`, {
+        const runProgress = startExamProgress(`Sending ${languageLabel} to the exam server`);
+        const sampled = await apiStream(`/api/exam/room/${state.student.roomId}/run`, {
           studentId: state.student.studentId,
           questionId: q.id,
           language: q.language,
           code: query,
-          stdins: stdins
-        }, { signal: execution.controller.signal, onProgress: runProgress.segment(0, samplesEnd, hasCustomInput ? 'Sample cases' : '') })
-          : { status: 'ok', results: [] };
-
+          mode: 'samples'
+        }, { signal: execution.controller.signal, onProgress: runProgress.onProgress });
         if (studentExecutionStopped(execution)) return;
-
-        el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
-        el('student-run-btn').disabled = false;
-
-        state.student.runResults = state.student.runResults || {};
-
-        if (res.status === 'ok' && res.results) {
-          updateStudentExecutionCard('Server-side execution completed.', { mode: 'remote', kind: 'done' });
-          sampleCases.forEach((tc, i) => {
-            state.student.runResults[`${q.id}-case-${i}`] = res.results[i];
-          });
-          if (hasCustomInput) {
-            const customResult = await apiStream(`/api/exam/room/${state.student.roomId}/question/${q.id}/custom-verify`, {
-              studentId: state.student.studentId,
-              language: q.language,
-              code: query,
-              stdin: customInputVal
-            }, { signal: execution.controller.signal, onProgress: runProgress.segment(samplesEnd, 100, 'Custom input') });
-            if (studentExecutionStopped(execution)) return;
-            if (customResult.status === 'ok' && customResult.results && customResult.results[0]) {
-              state.student.runResults[`${q.id}-custom`] = {
-                ...customResult.results[0],
-                customVerdict: customResult.verdict,
-                expectedOutput: customResult.expectedOutput || ''
-              };
-            }
-          }
-
+        setStudentRunButton(false);
+        if (sampled.status !== 'ok') {
+          runProgress.finish(sampled.aborted ? 'stopped' : 'error', sampled.aborted ? 'Execution stopped' : 'Execution failed');
+          if (!sampled.aborted) showExamAlert('Failed to run: ' + (sampled.error || 'Unknown error'), { title: 'Run Failed', danger: true });
+          finishStudentExecutionCard();
+          return;
+        }
+        state.student.hasRunOnce = true;
+        if (!sampled.cases || !sampled.cases.length) {
+          // No sample cases: just show what the program printed.
+          state.student.runResults[`${q.id}-custom`] = sampled.plain || { stdout: '', stderr: '', code: 0 };
           runProgress.finish('done', 'Execution finished');
           studentNS.initConsoleTabs();
-
-          const tabId = state.student.activeConsoleTab || 'case-0';
-          studentNS.selectConsoleTab(tabId);
+          studentNS.selectConsoleTab('custom');
           finishStudentExecutionCard();
-        } else {
-          runProgress.finish(res.aborted ? 'stopped' : 'error', res.aborted ? 'Execution stopped' : 'Execution failed');
-          updateStudentExecutionCard(`Server-side execution failed: ${res.error || 'unknown error'}`, { mode: 'remote', kind: 'error' });
-          finishStudentExecutionCard();
-          showExamAlert('Failed to run: ' + (res.error || 'Unknown error'), { title: 'Run Failed', danger: true });
+          return;
         }
+        state.student.testResults[q.id] = { ...sampled, graded: false };
+        sampled.cases.forEach((c, i) => {
+          state.student.runResults[`${q.id}-case-${i}`] = {
+            stdout: c.stdout || '', stderr: c.stderr || '',
+            code: c.verdict === 'Accepted' || c.verdict === 'Wrong Answer' ? 0 : 1
+          };
+        });
+        runProgress.finish('done', `${sampled.passed}/${sampled.total} sample cases match`);
+        studentNS.initConsoleTabs();
+        studentNS.selectConsoleTab('result');
+        finishStudentExecutionCard();
         return;
       }
 
@@ -5053,10 +5166,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         el('student-pane-yours').innerHTML = `<span style="color:var(--red)">${res.error || '// Unknown error'}</span>`;
       }
 
-      // Keep the preview visible, but use the authoritative server grader for
-      // the immediate Run verdict because the preview is intentionally truncated.
+      // Run only shows the output next to the expected-output preview; the
+      // verdict comes from Submit.
       studentNS._fetchExpectedPreview(q.id);
-      studentNS._checkQueryAnswer(q, query, datasetIds);
     },
 
     clearEditor() {
@@ -5255,22 +5367,21 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           q._studentDrafts[q.language] = body.code;
           q._studentDraft = body.code;
 
-          // Render summary inside output pane
-          const outputArea = el('student-pane-expected');
-          if (outputArea) {
-            if (isCorrect) {
-              outputArea.innerHTML = `
-                <div style="color:var(--green3);font-weight:bold;margin-bottom:8px;font-size:12px">Accepted</div>
-                <div style="margin-bottom:6px;font-size:11px">All ${total} test cases passed successfully!</div>
-                <div style="font-size:11px;color:var(--green2)">Score: ${res.score} / ${q.marks}</div>
-              `;
-            } else {
-              outputArea.innerHTML = `
-                <div style="color:var(--red);font-weight:bold;margin-bottom:8px;font-size:12px">Wrong Answer</div>
-                <div style="margin-bottom:6px;font-size:11px">Only ${passed} / ${total} test cases passed.</div>
-                <div style="font-size:11px;color:var(--text3)">Score: ${res.score} / ${q.marks}</div>
-              `;
-            }
+          if (Array.isArray(res.cases) && res.cases.length) {
+            state.student.testResults = state.student.testResults || {};
+            state.student.testResults[q.id] = {
+              ...res,
+              graded: true,
+              maxMarks: q.marks,
+              passed: res.passedCount !== undefined ? res.passedCount : res.cases.filter(c => c.passed).length,
+              total: res.totalCount !== undefined ? res.totalCount : res.cases.length
+            };
+            studentNS.initConsoleTabs();
+            studentNS.selectConsoleTab('result');
+          } else {
+            // A question without test cases: nothing to list.
+            const outputArea = el('student-pane-expected');
+            if (outputArea) outputArea.innerHTML = `<div style="color:var(--green3);font-weight:bold;font-size:12px">Submitted</div><div style="margin-top:6px;font-size:11px;color:var(--text3)">Score: ${res.score} / ${q.marks}</div>`;
           }
         } else {
           el('student-console-status').textContent = isCorrect ? '— Accepted' : '— Wrong Answer';
@@ -5579,27 +5690,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       status.classList.toggle('is-wrong', !correct);
     },
 
-    async _checkQueryAnswer(q, query, datasetIds) {
-      const status = el('student-console-status');
-      if (!status) return;
-      const res = await apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', {
-        studentId: state.student.studentId,
-        questionId: q.id,
-        type: q.type,
-        marks: q.marks,
-        datasetIds,
-        query,
-        dryRun: true,
-      });
-      if (res.status !== 'ok' || res.dryRun !== true) return;
-      const correct = Boolean(res.correct);
-      status.textContent = correct ? '— Accepted' : '— Wrong Answer';
-      status.style.color = correct ? 'var(--green3)' : 'var(--red)';
-      status.classList.add('exam-query-verdict');
-      status.classList.toggle('is-accepted', correct);
-      status.classList.toggle('is-wrong', !correct);
-    },
-
     async finishExam() {
       if (window.Auth && !Auth.user) {
         Auth.require(() => ExamPortal.student.finishExam());
@@ -5765,6 +5855,66 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       studentNS.renderWorkspaceTabs(q);
     },
 
+    // Result of Run (sample cases, temporary) or Submit (every case, graded).
+    // Hidden cases only ever appear as "Hidden case N" with a verdict.
+    _renderTestResults() {
+      const box = el('student-test-results');
+      const q = state.student.questions[state.student.currentQIdx];
+      const tested = q && state.student.testResults && state.student.testResults[q.id];
+      if (!box) return;
+      if (!tested) {
+        box.innerHTML = '<div class="exam-tr-empty">Run your code to check the sample cases, or Submit to grade every test case.</div>';
+        return;
+      }
+      const e = escapeExamHtml;
+      const graded = !!tested.graded;
+      const ok = graded ? tested.verdict === 'Accepted' : tested.passed === tested.total;
+      // A sample run is not a grade: its cases "match" or "don't match".
+      const word = c => (graded ? c.verdict : (c.verdict === 'Accepted' ? 'Matches expected' : c.verdict === 'Wrong Answer' ? "Doesn't match" : c.verdict));
+      const noun = graded ? 'test cases passed' : 'sample cases match';
+      const score = graded && tested.score !== undefined ? ` · Score ${tested.score} / ${tested.maxMarks}` : '';
+
+      const statusEl = el('student-console-status');
+      if (statusEl && !state.student.progressBarActive) {
+        statusEl.style.color = '';
+        statusEl.innerHTML = graded
+          ? `— <span class="exam-verdict exam-verdict-${ok ? 'accepted' : 'wrong'}">${e(tested.verdict)}</span> · ${tested.passed}/${tested.total}`
+          : `— Sample run · ${tested.passed}/${tested.total}`;
+      }
+
+      const block = (label, value, cls = '') => `
+        <div class="exam-tr-field">
+          <div class="exam-tr-label">${label}</div>
+          <pre class="exam-tr-pre ${cls}">${value ? e(value) : '<span class="exam-tr-none">(empty)</span>'}</pre>
+        </div>`;
+      const cards = tested.cases.map((c, i) => {
+        const tone = c.passed ? 'is-pass' : 'is-fail';
+        const head = `<header class="exam-tr-case-head"><span class="exam-tr-case-title">${e(c.label)}</span><span class="exam-tr-badge ${tone}">${c.passed ? '✓' : '✗'} ${e(word(c))}</span></header>`;
+        if (c.kind !== 'sample') {
+          return `<section class="exam-tr-case ${tone} is-hidden" id="exam-tr-case-${i}">${head}<div class="exam-tr-hidden-note">Hidden test case: its input and expected output are not shown.</div></section>`;
+        }
+        return `<section class="exam-tr-case ${tone}" id="exam-tr-case-${i}">${head}
+          ${block('Input', c.input)}
+          ${block('Expected output', c.expected)}
+          ${block('Your output', c.stdout, c.passed ? '' : 'is-diff')}
+          ${c.stderr ? block('Errors', c.stderr, 'is-err') : ''}
+        </section>`;
+      }).join('');
+      const pills = tested.cases.map((c, i) => `
+        <button type="button" class="exam-tr-pill ${c.passed ? 'is-pass' : 'is-fail'}" onclick="document.getElementById('exam-tr-case-${i}').scrollIntoView({ block: 'nearest', behavior: 'smooth' })">
+          <span aria-hidden="true">${c.passed ? '✓' : '✗'}</span> ${e(c.label)}
+        </button>`).join('');
+      box.innerHTML = `
+        <div class="exam-tr-head">
+          <span class="exam-tr-verdict ${graded ? (ok ? 'is-pass' : 'is-fail') : 'is-neutral'}">${graded ? e(tested.verdict) : 'Sample run'}</span>
+          <span class="exam-tr-meta">${tested.passed}/${tested.total} ${noun}${score}${tested.runtimeMs ? ` · ${tested.runtimeMs} ms` : ''}</span>
+        </div>
+        ${graded ? '' : '<div class="exam-tr-note">Temporary result, not graded. Run checks the sample cases only; Submit grades every test case, including hidden ones.</div>'}
+        ${tested.error ? `<pre class="exam-tr-pre is-err exam-tr-shared-error">${e(tested.error)}</pre>` : ''}
+        <div class="exam-tr-pills">${pills}</div>
+        <div class="exam-tr-cases">${cards}</div>`;
+    },
+
     initConsoleTabs(q) {
       if (!q) {
         q = state.student.questions[state.student.currentQIdx];
@@ -5779,7 +5929,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       const tabsBar = el('student-console-tabs-bar');
       if (tabsBar) {
-        let tabsHtml = '';
+        const tested = state.student.testResults && state.student.testResults[q.id];
+        let tabsHtml = tested
+          ? `<div class="console-tabbar-item" id="c-tab-result" onclick="ExamPortal.student.selectConsoleTab('result')" style="display:flex;align-items:center">Test Result<span class="exam-tr-tab-count ${tested.graded ? (tested.passed === tested.total ? 'is-pass' : 'is-fail') : 'is-neutral'}">${tested.passed}/${tested.total}</span></div>`
+          : '';
         sampleCases.forEach((tc, i) => {
           const cached = state.student.runResults && state.student.runResults[`${q.id}-case-${i}`];
           let statusBadge = '';
@@ -5815,7 +5968,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         tabsBar.innerHTML = tabsHtml;
       }
 
-      const defaultTab = state.student.activeConsoleTab || (sampleCases.length > 0 ? 'case-0' : 'custom');
+      let defaultTab = state.student.activeConsoleTab || (sampleCases.length > 0 ? 'case-0' : 'custom');
+      if (defaultTab === 'result' && !(state.student.testResults && state.student.testResults[q.id])) {
+        defaultTab = sampleCases.length > 0 ? 'case-0' : 'custom';
+      }
       studentNS.selectConsoleTab(defaultTab);
     },
 
@@ -5825,6 +5981,17 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       document.querySelectorAll('.console-tabbar-item').forEach(el => el.classList.remove('active'));
       const tabEl = el(`c-tab-${tabId}`);
       if (tabEl) tabEl.classList.add('active');
+
+      // "Test Result" uses the whole console; other tabs use the two panes.
+      const resultsBox = el('student-test-results');
+      const panesBox = el('student-console-panes-box');
+      const showResults = tabId === 'result';
+      if (resultsBox) resultsBox.hidden = !showResults;
+      if (panesBox) panesBox.style.display = showResults ? 'none' : 'flex';
+      if (showResults) {
+        studentNS._renderTestResults();
+        return;
+      }
 
       const stdinArea = el('student-stdin-input');
       const outputArea = el('student-pane-expected');
@@ -6182,6 +6349,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   // ── Drag Resizers Initializer ──────────────────────────────────────────────
   function initResizers() {
     initVerticalResizer('resizer-mentor-left', '.exam-dash-left', 180, 500);
+    initVerticalResizer('resizer-mentor-qlist', '#mentor-pane-questions .exam-qlist', 180, 560);
     initDescriptionResizer('resizer-student-description');
     initHorizontalResizer('resizer-student-console', '.exam-student-console', 100, 600);
     initPaneSplitter('resizer-student-panes', 'box-pane-left', 'box-pane-right');
@@ -6208,9 +6376,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       handle.classList.remove('dragging');
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
+      document.body.style.userSelect = '';
+      window.dispatchEvent(new Event('resize'));  // CodeMirror editors re-measure
     };
 
     handle.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      document.body.style.userSelect = 'none';
       const leftEl = document.querySelector(leftElSelector);
       if (!leftEl) return;
       startX = e.clientX;

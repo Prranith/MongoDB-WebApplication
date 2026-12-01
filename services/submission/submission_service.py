@@ -421,29 +421,15 @@ class SubmissionService:
             execution_origin = "server"
             from services.compiler import progress
 
+            grading_started = time.time()
             with progress.span(0, 96, "Grading"):
                 case_results = CompilerService.execute_batch(
                     language, code, [tc.get("input", "") for tc in test_cases]
                 ) if test_cases else []
-            progress.report(97, "Comparing output with the expected answers", f"{len(test_cases)} hidden test case{'s' if len(test_cases) != 1 else ''}", "grade")
-            for case_index, tc in enumerate(test_cases):
-                tc_expected = tc.get("expectedOutput", "")
-                run_res = case_results[case_index]
-                actual_out = run_res.get("stdout", "")
-                if run_res.get("stderr"):
-                    actual_out += "\n" + run_res.get("stderr")
-
-                actual_lines = [line.strip() for line in actual_out.strip().splitlines() if line.strip()]
-                expected_lines = [line.strip() for line in tc_expected.strip().splitlines() if line.strip()]
-
-                try:
-                    res_code = int(run_res.get("code", 0))
-                except (ValueError, TypeError):
-                    res_code = 0
-
-                matched = (actual_lines == expected_lines) and (res_code == 0)
-                if matched:
-                    passed_count += 1
+            progress.report(97, "Comparing output with the expected answers", f"{len(test_cases)} test case{'s' if len(test_cases) != 1 else ''}", "grade")
+            graded = cls._case_entries(language, test_cases, case_results) if test_cases else {"cases": [], "passed": 0, "total": 0, "verdict": "", "error": ""}
+            passed_count = graded["passed"]
+            grading_ms = int((time.time() - grading_started) * 1000)
 
             all_passed = (passed_count == total_count) if total_count > 0 else True
             if total_count > 0:
@@ -540,6 +526,11 @@ class SubmissionService:
             ret_data["passedCount"] = passed_count
             ret_data["totalCount"] = total_count
             ret_data["executionOrigin"] = execution_origin
+            # Sample cases in full, hidden cases as verdicts only.
+            ret_data.update({
+                "cases": graded["cases"], "verdict": graded["verdict"] or ("Accepted" if all_passed else ""),
+                "error": graded["error"], "runtimeMs": grading_ms,
+            })
         else:
             ret_data["correct"] = score > 0
 
@@ -689,6 +680,128 @@ class SubmissionService:
             "docCount": len(docs),
             "sampleDocs": docs[:5]
         }
+
+    # ── Test-case comparison (shared by Run and Submit) ─────────────────────
+    RUN_DETAIL_LIMIT = 10000  # characters of input/output shown per sample case
+
+    @staticmethod
+    def _exit_code(run_res: dict) -> int:
+        try:
+            return int(run_res.get("code", 0))
+        except (ValueError, TypeError):
+            return 0
+
+    @classmethod
+    def _case_matches(cls, run_res: dict, expected: str) -> bool:
+        """Line-by-line match (trimmed, blank lines ignored) and a clean exit."""
+        actual = run_res.get("stdout", "") or ""
+        if run_res.get("stderr"):
+            actual += "\n" + run_res.get("stderr")
+        actual_lines = [line.strip() for line in actual.strip().splitlines() if line.strip()]
+        expected_lines = [line.strip() for line in str(expected or "").strip().splitlines() if line.strip()]
+        return actual_lines == expected_lines and cls._exit_code(run_res) == 0
+
+    @classmethod
+    def _case_verdict(cls, run_res: dict, expected: str) -> str:
+        if cls._case_matches(run_res, expected):
+            return "Accepted"
+        if cls._exit_code(run_res) != 0:
+            text = f"{run_res.get('stderr', '')} {run_res.get('output', '')}".lower()
+            if "time limit" in text or "timed out" in text or "timeout" in text:
+                return "Time Limit Exceeded"
+            return "Runtime Error"
+        return "Wrong Answer"
+
+    COMPILED_LANGUAGES = frozenset({"c", "cpp", "c++", "java"})
+
+    @classmethod
+    def _compile_failed(cls, language: str, runs: list) -> bool:
+        """True when every run failed with the same compiler error (compiled languages only)."""
+        if str(language or "").lower() not in cls.COMPILED_LANGUAGES or not runs:
+            return False
+        errors = set()
+        for run in runs:
+            if cls._exit_code(run) == 0 or str(run.get("stdout", "") or "").strip():
+                return False
+            errors.add(str(run.get("stderr", "") or "").strip())
+        text = next(iter(errors)).lower() if len(errors) == 1 else ""
+        return "error:" in text and "exception in thread" not in text
+
+    @classmethod
+    def _case_entries(cls, language: str, cases: list, runs: list) -> dict:
+        """Per-case results shared by Run and Submit.
+
+        Sample cases carry their input, expected output and the student's
+        output; hidden cases carry only a label and a verdict, so hidden data
+        never leaves the server.
+        """
+        limit = cls.RUN_DETAIL_LIMIT
+        normalized = [cls._normalize_run(run) for run in runs]
+        compile_failed = cls._compile_failed(language, normalized)
+        entries, sample_no, hidden_no = [], 0, 0
+        for tc, run in zip(cases, normalized):
+            verdict = "Compilation Error" if compile_failed else cls._case_verdict(run, tc.get("expectedOutput", ""))
+            entry = {"verdict": verdict, "passed": verdict == "Accepted"}
+            if tc.get("isSample"):
+                sample_no += 1
+                entry.update({
+                    "kind": "sample", "label": f"Case {sample_no}",
+                    "input": str(tc.get("input", ""))[:limit],
+                    "expected": str(tc.get("expectedOutput", ""))[:limit],
+                    "stdout": str(run.get("stdout", ""))[:limit],
+                    "stderr": str(run.get("stderr", ""))[:limit],
+                })
+            else:
+                hidden_no += 1
+                entry.update({"kind": "hidden", "label": f"Hidden case {hidden_no}"})
+            entries.append(entry)
+        passed = sum(1 for entry in entries if entry["passed"])
+        failing = next((entry["verdict"] for entry in entries if not entry["passed"]), "")
+        # One shared error (typically a compile error) is shown once, so it is
+        # visible even when every failing case is hidden.
+        errors = {run["stderr"].strip() for run in normalized}
+        shared_error = next(iter(errors))[:limit] if passed == 0 and len(errors) == 1 else ""
+        return {
+            "cases": entries, "passed": passed, "total": len(entries),
+            "verdict": "Accepted" if entries and not failing else (failing or ""),
+            "error": shared_error,
+        }
+
+    @classmethod
+    def run_sample_cases(cls, room_id: str, question_id: str, language: str, code: str) -> dict:
+        """Run (temporary, not graded): the student's code against the sample cases only.
+
+        Hidden cases are not executed and not mentioned, and nothing is stored.
+        A question without sample cases just runs the program once so its
+        output can be shown.
+        """
+        from services.compiler import progress
+
+        questions_json = redis_one(["HGET", f"room:{room_id}", "questions"])
+        question = None
+        try:
+            question = next((q for q in json.loads(questions_json or "[]") if q.get("id") == question_id), None)
+        except (TypeError, ValueError):
+            question = None
+        if not question or question.get("type") != "coding":
+            raise KeyError("Question not found")
+        samples = [tc for tc in (question.get("testCases") or []) if tc.get("isSample")]
+        if question.get("templateType") == "solve_function":
+            driver = (question.get("templates") or {}).get(language, {}).get("driverCode", "")
+            if driver:
+                code = CompilerService.merge_driver_code(language, code, driver)
+
+        started = time.time()
+        with progress.span(0, 96, "Sample cases"):
+            runs = CompilerService.execute_batch(language, code, [tc.get("input", "") for tc in samples] or [""])
+        runtime_ms = int((time.time() - started) * 1000)
+        if not samples:
+            plain = cls._normalize_run(runs[0]) if runs else {"stdout": "", "stderr": "Execution returned no result", "code": 1, "output": ""}
+            return {"graded": False, "passed": 0, "total": 0, "runtimeMs": runtime_ms, "cases": [], "error": "", "plain": plain}
+        result = cls._case_entries(language, samples, runs)
+        progress.report(98, "Checking outputs", f"{result['passed']}/{result['total']} sample cases match", "grade")
+        result.pop("verdict", None)  # a sample run is not a grade
+        return {"graded": False, "runtimeMs": runtime_ms, **result}
 
     @staticmethod
     def run_piston_code(room_id: str, question_id: str, language: str, code: str, stdins) -> list:

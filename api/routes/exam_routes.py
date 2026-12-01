@@ -734,6 +734,9 @@ def api_exam_submit_answer(room_id: str):
         if q_type == "coding":
             ret_data["passedCount"] = res["passedCount"]
             ret_data["totalCount"] = res["totalCount"]
+            for key in ("cases", "verdict", "error", "runtimeMs"):
+                if key in res:
+                    ret_data[key] = res[key]
 
         _exam_record(ret_data)
         return _json_response(ret_data)
@@ -1051,6 +1054,12 @@ def api_exam_run_code(room_id: str):
             return _json_response({"status": "error", "error": "Exam is not live"}, status=403)
         if isinstance(stdins, list) and len(stdins) > 20:
             return _json_response({"status": "error", "error": "Too many execution inputs"}, status=400)
+
+        if body.get("mode") == "samples":
+            # Run is temporary and ungraded: sample cases only. Hidden cases
+            # are checked by Submit.
+            result = SubmissionService.run_sample_cases(room_id, question_id, language, code)
+            return _json_response({"status": "ok", **result})
 
         if isinstance(stdins, list):
             results = SubmissionService.run_piston_code(room_id, question_id, language, code, stdins)

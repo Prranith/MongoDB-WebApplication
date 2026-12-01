@@ -1050,6 +1050,11 @@ const MeetingRoom = (() => {
     let saved = null;
     try { saved = JSON.parse(sessionStorage.getItem(ACTIVE_CALL_KEY) || "null"); } catch (_) {}
     if (!saved || !saved.roomId || Date.now() - Number(saved.savedAt || 0) > 12 * 60 * 60 * 1000) return false;
+    if (window.Auth && !Auth.user) {
+      // Meetings need an account: rejoin right after sign-in.
+      Auth.require(() => { tryResume(); });
+      return false;
+    }
     const norm = (v) => (window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(v) : String(v || "").toUpperCase());
     const invited = (window.__CODELEAF_MEETING_ROOM && window.__CODELEAF_MEETING_ROOM.meetingId)
       || (window.__CODELEAF_INVITE && window.__CODELEAF_INVITE.kind === "meeting" && window.__CODELEAF_INVITE.roomId);
@@ -1075,6 +1080,10 @@ const MeetingRoom = (() => {
   // the call; otherwise sign in (if needed) and open the join screen with the
   // room filled in.
   async function openInvite(roomId) {
+    if (window.Auth && !Auth.user) {
+      Auth.require(() => { openInvite(roomId); });
+      return true;
+    }
     const id = window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(roomId) : String(roomId || "").toUpperCase();
     if (await tryResume()) return true;
     const show = () => {
@@ -1087,7 +1096,7 @@ const MeetingRoom = (() => {
       }
       showStatus("You're invited to meeting " + (window.CodeLeafRoomIds ? CodeLeafRoomIds.format(id) : id) + ". Check your name and join.", "success");
     };
-    if (window.Auth) Auth.require(show); else show();
+    show();
     return true;
   }
 

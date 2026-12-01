@@ -1010,9 +1010,7 @@
 <!-- Mentor Dashboard -->
 <div class="exam-overlay" id="exam-mentor-dash-panel">
   <div class="exam-topbar">
-    <div class="exam-brand-mark exam-shared-brand-mark" aria-hidden="true">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 2.7 20.2 7v10L12 21.3 3.8 17V7L12 2.7Z" fill="currentColor" opacity=".95"/><path d="m8.2 11.5 2.4 2.4 5.2-5.2" stroke="#172012" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </div>
+    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png" width="22" height="22" alt="CodeLeaf"/>
     <span class="exam-topbar-title" id="mentor-dash-title">Exam Room</span>
     <button class="exam-room-copy-pill" type="button" onclick="ExamPortal.mentor.copyRoomId()" title="Copy room ID">
       <span id="mentor-top-room-id">---</span>
@@ -1161,6 +1159,8 @@
             </div>
           </div>
 
+          <div class="exam-resizer-v exam-qlist-resizer" id="resizer-mentor-qlist" title="Drag to resize"></div>
+
           <!-- Question Editor -->
           <div class="exam-qeditor" id="mentor-qeditor">
             <div class="exam-qeditor-empty" id="mentor-qeditor-empty">
@@ -1216,18 +1216,22 @@
           <button type="button" class="exam-lb-page-btn" id="mentor-lb-next" onclick="ExamPortal.mentor.pageLeaderboard(1)" aria-label="Next page" title="Next page">&rsaquo;</button>
         </div>
         <div class="exam-lb-wrap">
-          <table class="exam-lb-table">
+          <table class="exam-lb-table exam-lb-grid">
+            <colgroup>
+              <col style="width:72px"/><col/><col style="width:13%"/><col style="width:9%"/><col style="width:15%"/>
+              <col style="width:10%"/><col style="width:76px"/><col style="width:10%"/><col style="width:9%"/><col style="width:88px"/>
+            </colgroup>
             <thead><tr>
-              <th style="width:64px;text-align:center">Rank</th>
+              <th class="lb-c">Rank</th>
               <th>Name</th>
               <th>Roll No</th>
               <th>Branch</th>
-              <th style="min-width:120px">Score</th>
+              <th>Score</th>
               <th>Solved</th>
-              <th style="text-align:center">Flags</th>
+              <th class="lb-c">Flags</th>
               <th>Last Sub</th>
               <th>Time Left</th>
-              <th style="width:64px"></th>
+              <th class="lb-r"><span class="sr-only">Actions</span></th>
             </tr></thead>
             <tbody id="mentor-lb-tbody">
               <tr><td colspan="10" style="text-align:center;color:var(--text3);font-family:'JetBrains Mono',monospace;padding:20px">// Waiting for submissions...</td></tr>
@@ -1407,13 +1411,8 @@
 <!-- Student: Exam Interface -->
 <div class="exam-overlay" id="exam-student-exam-panel">
   <div class="exam-topbar">
-    <div class="exam-brand-mark" aria-hidden="true">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 2.7 20.2 7v10L12 21.3 3.8 17V7L12 2.7Z" fill="currentColor" opacity=".95"/><path d="m8.2 11.5 2.4 2.4 5.2-5.2" stroke="#172012" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </div>
-    <div class="exam-brand-copy">
-      <span class="exam-topbar-title" id="student-exam-room-title">Exam</span>
-      <span class="exam-topbar-context">CodeLeaf secure assessment</span>
-    </div>
+    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png" width="22" height="22" alt="CodeLeaf"/>
+    <span class="exam-topbar-title" id="student-exam-room-title">Exam</span>
     <span style="margin-left:auto;display:flex;align-items:center;gap:12px">
       <span class="exam-save-state" id="student-save-state">Saved</span>
       <span id="student-exam-timer" style="display:none"></span>
@@ -1424,11 +1423,6 @@
     </span>
   </div>
   <div class="exam-progress-track" aria-hidden="true"><div id="student-progress-fill"></div></div>
-  <div class="exam-notice-bar">
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>
-    <span>Your answers are saved automatically. If the page reloads, the test resumes where you left off.</span>
-    <button onclick="this.parentElement.style.display='none'" class="exam-notice-close" title="Dismiss notice">&times;</button>
-  </div>
 
   <div class="exam-student-shell">
     <!-- Question Navigator -->
@@ -1469,7 +1463,6 @@
         <div class="exam-toolbar" style="position:relative">
           <!-- Allowed languages selector for coding questions -->
           <div id="student-lang-selector-wrap" style="display:none;align-items:center;gap:6px;margin-right:12px">
-            <span style="font-size:11px;color:var(--text3)">Language:</span>
             <select class="exam-input" id="student-lang-select" onchange="ExamPortal.student.changeLanguage(this.value)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);padding:3px 8px;font-size:11px">
               <!-- Populated dynamically based on allowedLanguages -->
             </select>
@@ -1575,6 +1568,7 @@ db.collection.find({})</textarea>
             <div class="student-execution-progress"><span id="student-execution-progress-bar"></span></div>
             <div id="student-execution-steps" class="student-execution-steps"></div>
           </div>
+          <div id="student-test-results" class="exam-test-results" hidden aria-live="polite"></div>
           <div style="display:flex;flex:1;background:var(--border);overflow:hidden" id="student-console-panes-box">
             <!-- Left Side: Custom Input (stdin) or Yours Output -->
             <div style="flex:1;background:var(--bg2);display:flex;flex-direction:column;overflow:hidden;min-width:100px" id="box-pane-left">

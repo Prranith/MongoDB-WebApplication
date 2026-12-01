@@ -98,6 +98,11 @@ def _before_request():
     # remain public so the home screen and sign-in flow can load.
     from services.auth.auth_service import AUTH_REQUIRED, current_user
     g.user = current_user()
+    # Exams and meetings always need a signed-in account, whatever
+    # AUTH_REQUIRED says: the account is what ties a seat, a score or a host
+    # to a person. (EXAM_AUTH_REQUIRED=0 only for automated tests.)
+    if (request.path.startswith("/api/exam/") or request.path.startswith("/api/meeting/")) and not g.user             and os.getenv("EXAM_AUTH_REQUIRED", "1").strip().lower() not in {"0", "false", "no"}:
+        return jsonify({"error": "Sign in to continue", "code": "AUTH_REQUIRED"}), 401
     if AUTH_REQUIRED and request.path.startswith("/api/"):
         # The administrator login is a separate public entry point. Every
         # other admin API remains protected by its own server-side session
