@@ -250,12 +250,15 @@ class QuestionMediaService:
         db = get_exam_db()
         if db is None:
             return 0
-        bucket = GridFSBucket(db, bucket_name=cls.BUCKET_NAME)
+        try:
+            bucket = GridFSBucket(db, bucket_name=cls.BUCKET_NAME)
+        except Exception:
+            bucket = None   # the sweep below removes the files and chunks directly
         deleted = 0
         metadata = db[cls.META_COLLECTION]
         for item in metadata.find({"roomId": str(room_id)}, {"_id": 1, "gridfsId": 1}):
             file_id = item.get("gridfsId") or item.get("_id")
-            if file_id is not None:
+            if file_id is not None and bucket is not None:
                 try:
                     bucket.delete(file_id)
                 except Exception:
@@ -267,6 +270,15 @@ class QuestionMediaService:
         # Buffered chunks for uploads that never completed belong to the room
         # too, and must not outlive it.
         db[cls.UPLOAD_COLLECTION].delete_many({"roomId": str(room_id)})
+        # Sweep GridFS by the room stamped on every file. This does not depend on
+        # the metadata rows or on bucket.delete succeeding, so no image bytes
+        # can outlive the room. Errors here propagate: the caller keeps the room
+        # (and the owner's access to it) so the delete can be retried.
+        files = db[f"{cls.BUCKET_NAME}.files"]
+        file_ids = [doc["_id"] for doc in files.find({"metadata.roomId": str(room_id)}, {"_id": 1})]
+        if file_ids:
+            db[f"{cls.BUCKET_NAME}.chunks"].delete_many({"files_id": {"$in": file_ids}})
+            files.delete_many({"_id": {"$in": file_ids}})
         return deleted
 
     @classmethod

@@ -173,7 +173,8 @@ class SubmissionService:
     def submit_answer(cls, room_id: str, student_id: str, question_id: str, q_type: str, marks: int, body: dict) -> dict:
         fields = [
             "status", "questions",
-            f"q_answer:{question_id}", f"submissions:{student_id}"
+            f"q_answer:{question_id}", f"submissions:{student_id}",
+            "revealHiddenFailures",
         ]
         raw = redis_one(["HMGET", f"room:{room_id}"] + fields)
         if not raw or all(v is None for v in raw):
@@ -187,6 +188,17 @@ class SubmissionService:
         # Validate room is live
         if status != "live":
             raise ValueError("Exam is not live")
+
+        # The question's own type decides how an answer is stored and graded;
+        # a client-supplied type must not be able to rewrite another kind of
+        # record (for example, an autosave that would wipe a coding result).
+        try:
+            stored = next((q for q in json.loads(questions_json or "[]") if q.get("id") == question_id), None)
+        except Exception:
+            stored = None
+        if stored is None:
+            raise KeyError("Question not found")
+        q_type = str(stored.get("type") or q_type)
 
         # Validate student is not kicked
         reason = get_kick_reason(room_id, student_id)
@@ -263,6 +275,7 @@ class SubmissionService:
                     "allPassed": prev_sub.get("allPassed", False),
                     "passedCount": prev_sub.get("passedCount", 0),
                     "totalCount": prev_sub.get("totalCount", 0),
+                    "hiddenReveals": prev_sub.get("hiddenReveals", 0),
                     "isAutoSave": True,
                     "submittedAt": now,
                 })
@@ -427,7 +440,22 @@ class SubmissionService:
                     language, code, [tc.get("input", "") for tc in test_cases]
                 ) if test_cases else []
             progress.report(97, "Comparing output with the expected answers", f"{len(test_cases)} test case{'s' if len(test_cases) != 1 else ''}", "grade")
-            graded = cls._case_entries(language, test_cases, case_results) if test_cases else {"cases": [], "passed": 0, "total": 0, "verdict": "", "error": ""}
+            # The reveal budget is reserved atomically (concurrent Submits cannot
+            # all see "0 used") and refunded when no failed hidden case used it.
+            counter = f"hiddenReveals:{student_id}:{question_id}"
+            reveals_used = int(prev_sub.get("hiddenReveals", 0) or 0) if isinstance(prev_sub, dict) else 0
+            reveal = None
+            if str(raw[4] or "") == "1" and test_cases:
+                reserved = (redis_cmd([["HINCRBY", f"room:{room_id}", counter, "1"]]) or [None])[0]
+                if reserved is not None and reserved <= cls.MAX_HIDDEN_REVEALS:
+                    reveal = {"left": 1}
+                    reveals_used = reserved
+                elif reserved is not None:
+                    redis_cmd([["HINCRBY", f"room:{room_id}", counter, "-1"]])
+            graded = cls._case_entries(language, test_cases, case_results, reveal) if test_cases else {"cases": [], "passed": 0, "total": 0, "verdict": "", "error": ""}
+            if reveal and reveal["left"] == 1:   # nothing was revealed: give the reservation back
+                redis_cmd([["HINCRBY", f"room:{room_id}", counter, "-1"]])
+                reveals_used -= 1
             passed_count = graded["passed"]
             grading_ms = int((time.time() - grading_started) * 1000)
 
@@ -446,6 +474,7 @@ class SubmissionService:
                 "passedCount": passed_count,
                 "totalCount": total_count,
                 "executionOrigin": execution_origin,
+                "hiddenReveals": reveals_used,
                 "isAutoSave": False,
                 "submittedAt": now,
             })
@@ -727,13 +756,28 @@ class SubmissionService:
         text = next(iter(errors)).lower() if len(errors) == 1 else ""
         return "error:" in text and "exception in thread" not in text
 
+    # With the room setting revealHiddenFailures on, Submit shows the expected
+    # and the student's output (never the input) of the FIRST failed hidden
+    # case, clipped, at most this many times per question.
+    MAX_HIDDEN_REVEALS = 3
+    REVEAL_CHARS = 200
+    REVEAL_LINES = 5
+
     @classmethod
-    def _case_entries(cls, language: str, cases: list, runs: list) -> dict:
+    def _clip(cls, value) -> tuple:
+        text = str(value or "")
+        kept = "\n".join(text.splitlines()[:cls.REVEAL_LINES])[:cls.REVEAL_CHARS]
+        return kept, len(kept) < len(text.rstrip("\n"))
+
+    @classmethod
+    def _case_entries(cls, language: str, cases: list, runs: list, reveal: dict | None = None) -> dict:
         """Per-case results shared by Run and Submit.
 
         Sample cases carry their input, expected output and the student's
         output; hidden cases carry only a label and a verdict, so hidden data
-        never leaves the server.
+        never leaves the server. The one exception is ``reveal`` (Submit with
+        the room setting on): ``{"left": n}`` lets the first ``n`` failed
+        hidden cases carry a clipped ``detail`` (expected and student output).
         """
         limit = cls.RUN_DETAIL_LIMIT
         normalized = [cls._normalize_run(run) for run in runs]
@@ -754,13 +798,28 @@ class SubmissionService:
             else:
                 hidden_no += 1
                 entry.update({"kind": "hidden", "label": f"Hidden case {hidden_no}"})
+                if reveal and reveal.get("left", 0) > 0 and verdict == "Wrong Answer":
+                    reveal["left"] -= 1
+                    expected, expected_cut = cls._clip(tc.get("expectedOutput", ""))
+                    out = str(run.get("stdout", ""))
+                    given = str(tc.get("input", ""))
+                    # A program that merely echoes the test input must not turn
+                    # the reveal into a way to read it.
+                    if given.strip() and (given.strip() in out or any(ln.strip() and ln.strip() in out for ln in given.splitlines())):
+                        shown, shown_cut = "(output not shown: it repeats the test input)", False
+                    else:
+                        shown, shown_cut = cls._clip(out)
+                    entry["detail"] = {"expected": expected, "stdout": shown, "truncated": expected_cut or shown_cut}
             entries.append(entry)
         passed = sum(1 for entry in entries if entry["passed"])
         failing = next((entry["verdict"] for entry in entries if not entry["passed"]), "")
         # One shared error (typically a compile error) is shown once, so it is
-        # visible even when every failing case is hidden.
+        # visible even when every failing case is hidden. It is only shown when the
+        # SAME error came from every case and at least one case is a visible
+        # sample: an error that differs per input could quote hidden data.
         errors = {run["stderr"].strip() for run in normalized}
-        shared_error = next(iter(errors))[:limit] if passed == 0 and len(errors) == 1 else ""
+        has_sample = any(tc.get("isSample") for tc in cases)
+        shared_error = next(iter(errors))[:limit] if passed == 0 and len(errors) == 1 and has_sample else ""
         return {
             "cases": entries, "passed": passed, "total": len(entries),
             "verdict": "Accepted" if entries and not failing else (failing or ""),

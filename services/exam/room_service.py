@@ -17,7 +17,7 @@ from services.shared.redis_client import (
     redis_cmd, redis_one, hgetall, room_key,
     get_room_participants, get_room_leaderboard_dict, get_room_kicked_dict,
     create_room_document, find_member, get_kick_reason, get_participant, reserve_member_slot,
-    release_member_slot, start_room_if_due,
+    release_member_slot, start_room_if_due, start_room_now,
 )
 from services.shared import retention, room_ids
 
@@ -30,6 +30,14 @@ SCHEDULE_MAX_AHEAD_SECONDS = 90 * 24 * 60 * 60
 MAX_STUDENTS_PER_ROOM = max(1, int(os.getenv("EXAM_MAX_STUDENTS", "5000")))
 # Students in the waiting room see the latest arrivals, not all 5000 names.
 STUDENT_PARTICIPANT_PREVIEW = 100
+
+class ScheduledStartError(ValueError):
+    """Starting now would skip the exam's scheduled start time."""
+
+    def __init__(self, scheduled_at: int):
+        super().__init__("This exam is scheduled to start later. Confirm the schedule, or choose Start now to begin immediately.")
+        self.scheduled_at = int(scheduled_at)
+
 
 class RoomService:
     @staticmethod
@@ -97,7 +105,7 @@ class RoomService:
         return value
 
     @classmethod
-    def create_room(cls, title: str, mentor_id: str, timed: bool, duration: int, fullscreen_mode: bool, block_copypaste: bool, max_exits: int, max_copy_paste_attempts: int = 3, requested_room_id: str = "", reservation_token: str = "", scheduled_start_at=0) -> dict:
+    def create_room(cls, title: str, mentor_id: str, timed: bool, duration: int, fullscreen_mode: bool, block_copypaste: bool, max_exits: int, max_copy_paste_attempts: int = 3, requested_room_id: str = "", reservation_token: str = "", scheduled_start_at=0, reveal_hidden_failures: bool = False) -> dict:
         now = int(time.time())
         scheduled = cls.validate_schedule(scheduled_start_at, now)
 
@@ -110,13 +118,14 @@ class RoomService:
             "title": title,
             "mentorId": mentor_id,
             "timed": "1" if timed else "0",
-            "duration": str(duration),
+            "duration": str(max(1, min(int(duration or 60), 300))),
             "status": "waiting",
             "createdAt": str(now),
             "fullscreenMode": fullscreen_val,
             "blockCopyPaste": block_cp_val,
             "maxFullscreenExits": max_exits_val,
             "maxCopyPasteAttempts": max_copy_paste_val,
+            "revealHiddenFailures": "1" if reveal_hidden_failures else "0",
             "paperVersion": uuid.uuid4().hex,
         }
         if scheduled:
@@ -159,6 +168,7 @@ class RoomService:
             redis_cmd([["HSET", room_key(room_id), "scheduledStartAt", str(scheduled), "scheduleReady", "1" if ready else "0"]])
         else:
             redis_cmd([["HDEL", room_key(room_id), "scheduledStartAt", "scheduleReady"]])
+        RoomService._forget_student_view(room_id)   # waiting students see the change on their next poll
         # Keep everything in the room until a day after the exam has run.
         from services.shared.redis_client import get_exam_db
 
@@ -215,7 +225,7 @@ class RoomService:
         fields = [
             "title", "mentorId", "timed", "duration", "status", "createdAt", "startedAt", "endedAt",
             "questions", "datasets", "fullscreenMode", "blockCopyPaste", "maxFullscreenExits",
-            "maxCopyPasteAttempts", "paperVersion", "scheduledStartAt", "scheduleReady"
+            "maxCopyPasteAttempts", "paperVersion", "scheduledStartAt", "scheduleReady", "revealHiddenFailures"
         ]
         raw = redis_one(["HMGET", f"room:{room_id}"] + fields)
         if not raw or all(v is None for v in raw):
@@ -242,6 +252,7 @@ class RoomService:
                 elif k == "maxCopyPasteAttempts":
                     meta[k] = "3"
         meta["paperVersion"] = raw[14] or ""
+        meta["revealHiddenFailures"] = raw[17] or "0"
         if raw[15]:
             meta["scheduledStartAt"] = raw[15]
             meta["scheduleReady"] = raw[16] or "0"
@@ -261,6 +272,8 @@ class RoomService:
         is_mentor = client_mentor_id == meta.get("mentorId", "")
         if not is_mentor:
             questions = RoomService._student_safe_questions(questions)
+            if meta.get("status") != "live":
+                questions = []   # the paper is released when the exam starts, not before
 
         participants_raw = get_room_participants(room_id)
         participants = []
@@ -280,7 +293,7 @@ class RoomService:
         if not is_mentor and participant_count > STUDENT_PARTICIPANT_PREVIEW:
             participants = participants[-STUDENT_PARTICIPANT_PREVIEW:]
 
-        datasets_raw = json.loads(datasets_json) if datasets_json else {}
+        datasets_raw = json.loads(datasets_json) if datasets_json and (is_mentor or meta.get("status") == "live") else {}
         datasets = []
         for ds_id, ds_val in datasets_raw.items():
             try:
@@ -564,18 +577,110 @@ class RoomService:
         return lock_state
 
     @staticmethod
-    def start_room(room_id: str, mentor_id: str) -> int:
+    def start_room(room_id: str, mentor_id: str, override_schedule: bool = False) -> dict:
+        """Start the exam now. Returns ``{"startedAt": ..., "alreadyLive": bool}``.
+
+        An exam with a start time in the future is not started by a plain
+        call: it raises ScheduledStartError, so a mentor clicking Start cannot
+        let students in early by accident. ``override_schedule`` is the explicit
+        "start now instead" choice and also cancels the schedule.
+        """
         meta = hgetall(room_key(room_id))
         if not meta:
             raise KeyError("Room not found")
         if meta.get("mentorId") != mentor_id:
             raise PermissionError("Unauthorized")
 
+        status = meta.get("status") or "waiting"
+        if status == "live":
+            # Idempotent: starting twice must not restart the exam timer.
+            return {"startedAt": int(float(meta.get("startedAt") or time.time())), "alreadyLive": True}
+        if status == "ended":
+            raise ValueError("This exam has already ended")
+
         now = int(time.time())
-        redis_cmd([
-            ["HSET", room_key(room_id), "status", "live", "startedAt", str(now)]
-        ])
-        return now
+        scheduled = RoomService._scheduled_at(meta)
+        if scheduled and scheduled <= now and str(meta.get("scheduleReady") or "") == "1":
+            # A confirmed schedule that is due starts at its scheduled time; let
+            # that win instead of restarting the clock from "now".
+            start_room_if_due(room_id, now)
+            current = hgetall(room_key(room_id))
+            if (current.get("status") or "waiting") == "live":
+                RoomService._forget_student_view(room_id)
+                return {"startedAt": int(float(current.get("startedAt") or now)), "alreadyLive": True}
+        if scheduled and scheduled > now and not override_schedule:
+            raise ScheduledStartError(scheduled)
+
+        # One atomic switch; a stale schedule (time passed, never confirmed) is dropped.
+        started, started_at = start_room_now(room_id, now, clear_schedule=bool(meta.get("scheduledStartAt") or meta.get("scheduleReady")))
+        retention.set_floor(room_ids.normalize(room_id), 0)
+        RoomService._forget_student_view(room_id)
+        return {"startedAt": started_at, "alreadyLive": not started}
+
+    @staticmethod
+    def _forget_student_view(room_id: str) -> None:
+        """Drop the cached student view so students see the live paper immediately."""
+        try:
+            from services.shared.cache import get_cache_manager
+
+            get_cache_manager(default_ttl_seconds=3).delete(f"exam:room-student-view:{room_ids.normalize(room_id)}")
+        except Exception:
+            pass  # the cache lives only a few seconds anyway
+
+    @staticmethod
+    def _scheduled_at(meta: dict) -> int:
+        try:
+            return int(float(meta.get("scheduledStartAt") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    # Settings the server reads fresh every time, so they can change during the exam.
+    _LIVE_SETTINGS = frozenset({"maxFullscreenExits", "maxCopyPasteAttempts", "revealHiddenFailures"})
+    # Settings a mentor can change while the exam has not started.
+    _SETTING_FLAGS = ("timed", "fullscreenMode", "blockCopyPaste", "revealHiddenFailures")
+    _SETTING_NUMBERS = {"duration": (1, 300, 60), "maxFullscreenExits": (1, 20, 5), "maxCopyPasteAttempts": (1, 50, 3)}
+
+    @staticmethod
+    def set_settings(room_id: str, mentor_id: str, settings: dict) -> dict:
+        """Update the exam's rules before it starts; returns the stored values."""
+        meta = hgetall(room_key(room_id))
+        if not meta:
+            raise KeyError("Room not found")
+        if meta.get("mentorId") != mentor_id:
+            raise PermissionError("Unauthorized")
+        status = meta.get("status") or "waiting"
+        if status == "ended":
+            raise ValueError("This exam has ended")
+        if status == "live":
+            locked = [name for name in settings if name not in RoomService._LIVE_SETTINGS]
+            if locked:
+                raise ValueError("The time limit and the fullscreen and copy-paste switches cannot change once the exam has started")
+
+        fields = {}
+        for name in RoomService._SETTING_FLAGS:
+            if name in settings:
+                fields[name] = "1" if settings[name] in (True, 1, "1", "true", "True") else "0"
+        for name, (low, high, default) in RoomService._SETTING_NUMBERS.items():
+            if name in settings:
+                try:
+                    raw_value = settings[name]
+                    value = int(float(default if raw_value in (None, '') else raw_value))
+                except (TypeError, ValueError):
+                    raise ValueError(f"{name} must be a number")
+                fields[name] = str(max(low, min(value, high)))
+        if not fields:
+            return {}
+        command = ["HSET", room_key(room_id)]
+        for name, value in fields.items():
+            command += [name, value]
+        redis_cmd([command])
+        RoomService._forget_student_view(room_id)
+
+        # A scheduled room is kept until a day after it has run; the duration may have changed.
+        scheduled = RoomService._scheduled_at(meta)
+        if scheduled:
+            retention.set_floor(room_ids.normalize(room_id), retention.schedule_floor(scheduled, fields.get("duration", meta.get("duration"))))
+        return fields
 
     @staticmethod
     def end_room(room_id: str, mentor_id: str) -> int:
@@ -701,7 +806,8 @@ class RoomService:
     def get_paper(room_id: str, mentor_id: str) -> dict:
         fields = [
             "title", "mentorId", "timed", "duration", "fullscreenMode",
-            "blockCopyPaste", "maxFullscreenExits", "maxCopyPasteAttempts", "questions", "datasets"
+            "blockCopyPaste", "maxFullscreenExits", "maxCopyPasteAttempts", "questions", "datasets",
+            "revealHiddenFailures"
         ]
         raw = redis_one(["HMGET", f"room:{room_id}"] + fields)
         if not raw or raw[1] is None:
@@ -731,23 +837,39 @@ class RoomService:
             "blockCopyPaste": raw[5] or "0",
             "maxFullscreenExits": raw[6] or "5",
             "maxCopyPasteAttempts": raw[7] or "3",
+            "revealHiddenFailures": raw[10] or "0",
             "questions": questions,
             "datasets": datasets_list
         }
 
     @staticmethod
-    def cleanup_room(room_id: str, mentor_id: str) -> bool:
+    def cleanup_room(room_id: str, mentor_id: str, waiting_only: bool = False) -> bool:
+        """Delete a room. ``waiting_only`` (discarding a paper) refuses an exam that has already started."""
         meta = hgetall(room_key(room_id))
         if not meta:
             raise KeyError("Room not found")
         if meta.get("mentorId") != mentor_id:
             raise PermissionError("Unauthorized")
+        if waiting_only and (meta.get("status") or "waiting") != "waiting":
+            raise ValueError("The exam has already started, so the paper can no longer be discarded")
 
-        # Room metadata, questions, datasets, participants, submissions,
-        # scores, kicked records, and query answers are embedded in the room
-        # document. Binary question media lives in room-scoped GridFS and must
-        # be deleted explicitly before removing the room document.
-        from services.exam.media_service import QuestionMediaService
-        QuestionMediaService.delete_room_media(room_id)
-        redis_one(["DEL", f"room:{room_id}"])
+        RoomService.purge_room(room_id)
         return True
+
+    @staticmethod
+    def purge_room(room_id: str) -> None:
+        """Remove everything a room owns (no authorization: callers check it).
+
+        Children go first and the room document, which is the owner's anchor,
+        goes last: if a step fails the room still exists and the delete can be
+        retried instead of leaving data nobody can reach.
+        """
+        from services.exam.media_service import QuestionMediaService
+        from services.shared.cache import get_cache_manager
+
+        clean_id = room_ids.normalize(room_id)
+        QuestionMediaService.delete_room_media(clean_id)
+        redis_one(["DEL", f"room:{clean_id}"])        # members, then the room document
+        get_cache_manager(default_ttl_seconds=3).invalidate_keys([
+            f"exam:room-student-view:{clean_id}", f"exam:leaderboard:{clean_id}",
+        ])

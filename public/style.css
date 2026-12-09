@@ -9334,11 +9334,6 @@ body:has(.exam-overlay.active) #workspace-ai-panel { display: none !important; }
 .exam-tr-verdict.is-pass { color: #4cc26a; }
 .exam-tr-verdict.is-fail { color: #ef6a5f; }
 .exam-tr-meta { font: 11px 'JetBrains Mono', monospace; color: var(--text3); }
-.exam-tr-pills { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
-.exam-tr-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid #2a332a; border-radius: 6px; background: #151b15; color: #c9d3c6; font-size: 11.5px; cursor: pointer; }
-.exam-tr-pill:hover { background: #1c241c; }
-.exam-tr-pill.is-pass span { color: #4cc26a; }
-.exam-tr-pill.is-fail span { color: #ef6a5f; }
 .exam-tr-cases { display: flex; flex-direction: column; gap: 8px; }
 .exam-tr-case { border: 1px solid #252e25; border-radius: 7px; background: #121812; padding: 9px 11px; scroll-margin: 8px; }
 .exam-tr-case.is-fail { border-color: rgba(239,106,95,.35); }
@@ -9356,15 +9351,10 @@ body:has(.exam-overlay.active) #workspace-ai-panel { display: none !important; }
 .exam-tr-pre.is-err { color: #f2a19a; }
 .exam-tr-shared-error { margin-bottom: 8px; }
 .exam-tr-none { color: var(--text3); }
-.exam-tr-tab-count { margin-left: 6px; font: 600 10px 'JetBrains Mono', monospace; }
-.exam-tr-tab-count.is-pass { color: #4cc26a; }
-.exam-tr-tab-count.is-fail { color: #ef6a5f; }
 .exam-lb-grid td.exam-lb-actions { overflow: visible; text-overflow: clip; padding-right: 10px; }
 
 /* Run (temporary) vs Submit (graded) in the Test Result view */
 .exam-tr-verdict.is-neutral { color: #cdd8ca; }
-.exam-tr-tab-count.is-neutral { color: var(--text3); }
-.exam-tr-note { margin: 0 0 8px; padding: 6px 9px; border-left: 2px solid #3a463a; background: #141a14; color: var(--text3); font-size: 11px; line-height: 1.5; }
 
 /* ── Question text: editor beside a student-style preview ────────────────── */
 .exam-qeditor { container-type: inline-size; container-name: qeditor; }
@@ -9415,3 +9405,102 @@ body:has(.exam-overlay.active) #workspace-ai-panel { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .exam-media-spinner { animation: none; } }
 .exam-qtext-bar { min-height: 28px; }
 .exam-qtext-preview-label { display: flex; align-items: center; min-height: 28px; margin-bottom: 8px; }
+
+/* ── Add-question buttons: reflow to 2 x 2 when the list is narrow ───────── */
+.exam-qlist-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 6px; padding: 8px; border-top: 1px solid var(--exam-line, #252b25); }
+.exam-qlist-add .qtype-btn { flex: none; min-width: 0; }
+
+/* ── Slim scrollbars and dividers on the exam screens ────────────────────── */
+.exam-overlay ::-webkit-scrollbar { width: 6px; height: 6px; }
+.exam-overlay ::-webkit-scrollbar-track { background: transparent; }
+.exam-overlay ::-webkit-scrollbar-thumb { background: #2c352c; border-radius: 3px; }
+.exam-overlay ::-webkit-scrollbar-thumb:hover { background: #3f4d3f; }
+.exam-overlay ::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) {
+  .exam-overlay, .exam-overlay * { scrollbar-width: thin; scrollbar-color: #2c352c transparent; }
+}
+.exam-overlay .exam-resizer-v { position: relative; width: 3px; }
+.exam-overlay .exam-resizer-v::after { content: ''; position: absolute; inset: 0 -3px; }
+.exam-overlay .exam-resizer-v:hover, .exam-overlay .exam-resizer-v.dragging { background: var(--exam-accent, #b8d86f); }
+.exam-qlist-resizer { width: 3px; }
+
+/* ── Buttons that show real progress with a percentage ───────────────────── */
+.exam-btn-progress { position: relative; overflow: hidden; cursor: progress; }
+.exam-btn-progress-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(255, 255, 255, .24); transition: width .3s ease; }
+.exam-btn-progress-label { position: relative; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .exam-btn-progress-fill { transition: none; } }
+
+/* ── Dashboard top bar: discard, settings, schedule chip ─────────────────── */
+.exam-discard-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; margin-right: 2px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text3); font-size: 11px; cursor: pointer; }
+.exam-discard-btn:hover { color: #f85149; border-color: rgba(248,81,73,.4); background: rgba(248,81,73,.08); }
+.exam-discard-btn:focus-visible { outline: 1px solid var(--blue); }
+.exam-schedule-chip { display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 10px; border: 1px solid var(--border2); border-radius: 999px; background: var(--bg3); color: var(--text2); font: 11px 'JetBrains Mono', monospace; cursor: pointer; white-space: nowrap; }
+.exam-schedule-chip[hidden] { display: none; }
+.exam-schedule-chip:hover { border-color: var(--blue); }
+.exam-schedule-dot { width: 7px; height: 7px; border-radius: 50%; background: #d29922; }
+.exam-schedule-chip.is-ready .exam-schedule-dot { background: #3fb950; }
+.exam-schedule-chip.is-ready { border-color: rgba(63,185,80,.45); }
+.exam-schedule-chip.is-pending { border-color: rgba(210,153,34,.5); color: #e3b341; }
+#btn-start-exam.is-confirm { background: #9a6700; border-color: #bf8700; }
+#btn-start-exam.is-secondary { background: transparent; border: 1px solid var(--border2); color: var(--text2); }
+#btn-start-exam.is-secondary svg { fill: currentColor; }
+#btn-start-exam:disabled { opacity: .6; cursor: default; }
+
+/* ── Paper menu ──────────────────────────────────────────────────────────── */
+.exam-paper-menu { position: relative; }
+.exam-paper-btn { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--border2); border-radius: 4px; background: var(--bg3); color: var(--text); font-size: 11px; font-weight: 600; cursor: pointer; }
+.exam-paper-btn:hover, .exam-paper-btn[aria-expanded="true"] { border-color: var(--exam-accent, #b8d86f); }
+.exam-paper-btn:focus-visible { outline: 1px solid var(--blue); }
+.exam-paper-btn.is-new::after { content: ''; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--exam-accent, #b8d86f); box-shadow: 0 0 0 2px var(--bg2, #111511); }
+.exam-paper-chevron { opacity: .7; }
+.exam-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; width: 270px; padding: 5px; border: 1px solid var(--border2); border-radius: 8px; background: #151a15; box-shadow: 0 12px 28px rgba(0,0,0,.55); }
+.exam-menu[hidden] { display: none; }
+.exam-menu-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.exam-menu-item svg { flex-shrink: 0; margin-top: 2px; color: var(--text3); }
+.exam-menu-item span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.exam-menu-item strong { font-size: 12px; font-weight: 600; }
+.exam-menu-item small { font-size: 10.5px; line-height: 1.35; color: var(--text3); }
+.exam-menu-item:hover, .exam-menu-item:focus-visible { background: rgba(255,255,255,.06); outline: none; }
+.exam-menu-item:hover svg { color: var(--text); }
+.exam-menu-item.is-danger strong, .exam-menu-item.is-danger svg { color: #f85149; }
+.exam-menu-item.is-danger:hover { background: rgba(248,81,73,.1); }
+.exam-menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+
+/* ── Settings panel ──────────────────────────────────────────────────────── */
+.exam-settings-pop { position: fixed; top: 52px; right: 14px; z-index: 10040; width: min(430px, calc(100vw - 28px)); max-height: calc(100vh - 70px); display: flex; flex-direction: column; border: 1px solid var(--border2); border-radius: 10px; background: #131813; box-shadow: 0 18px 44px rgba(0,0,0,.6); }
+.exam-settings-pop[hidden] { display: none; }
+.exam-settings-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 10px; font-size: 13px; font-weight: 700; border-bottom: 1px solid var(--border); }
+.exam-settings-body { display: flex; flex-direction: column; gap: 16px; padding: 14px; overflow-y: auto; }
+.exam-settings-note { font-size: 11px; line-height: 1.5; color: var(--text3); }
+.exam-settings-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.exam-settings-foot .exam-btn { padding: 6px 14px; font-size: 12px; height: auto; }
+.exam-settings-lock { margin-right: auto; font-size: 10.5px; color: var(--text3); }
+.exam-settings-pop input:disabled, .exam-settings-pop .exam-toggle:has(input:disabled) { opacity: .45; cursor: not-allowed; }
+
+/* ── Undo toasts ─────────────────────────────────────────────────────────── */
+.exam-undo-stack { position: fixed; left: 16px; bottom: 16px; z-index: 10060; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.exam-undo-toast { position: relative; display: flex; align-items: center; gap: 14px; min-width: 250px; padding: 10px 12px 12px; overflow: hidden; border: 1px solid var(--border2); border-radius: 8px; background: #1a201a; color: var(--text); font-size: 12px; box-shadow: 0 10px 26px rgba(0,0,0,.5); pointer-events: auto; animation: exam-undo-in .18s ease; }
+.exam-undo-toast button { margin-left: auto; padding: 3px 10px; border: 1px solid var(--exam-accent, #b8d86f); border-radius: 4px; background: transparent; color: var(--exam-accent, #b8d86f); font-size: 12px; font-weight: 600; cursor: pointer; }
+.exam-undo-toast button:hover { background: rgba(184,216,111,.12); }
+.exam-undo-toast .exam-undo-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--exam-accent, #b8d86f); transform-origin: left; animation: exam-undo-countdown var(--undo-ms, 3000ms) linear forwards; }
+@keyframes exam-undo-countdown { to { transform: scaleX(0); } }
+@keyframes exam-undo-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .exam-undo-toast { animation: none; } .exam-undo-toast .exam-undo-bar { animation-duration: 0s; } }
+
+/* ── Student console: compact result cards, expandable hidden cases ─────── */
+.exam-tr-head { margin-bottom: 6px; gap: 10px; }
+.exam-tr-verdict { font-size: 14px; }
+.exam-tr-cases { gap: 5px; }
+.exam-tr-case { padding: 6px 9px; border-radius: 6px; }
+.exam-tr-case-head { margin-bottom: 3px; }
+.exam-tr-field { margin-top: 4px; }
+.exam-tr-pre { max-height: 120px; padding: 5px 8px; font-size: 11.5px; }
+details.exam-tr-case > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; margin: 0; user-select: none; }
+details.exam-tr-case > summary::-webkit-details-marker { display: none; }
+details.exam-tr-case > summary .exam-tr-case-title { flex: 1; }
+details.exam-tr-case > summary:hover .exam-tr-case-title { color: #fff; }
+.exam-tr-chevron { width: 7px; height: 7px; border-right: 1.5px solid var(--text3); border-bottom: 1.5px solid var(--text3); transform: rotate(45deg); transition: transform .15s ease; margin: 0 2px 3px 2px; flex-shrink: 0; }
+details.exam-tr-case[open] > summary .exam-tr-chevron { transform: rotate(-135deg); margin-bottom: -2px; }
+.exam-tr-hidden-body { padding-top: 4px; }
+details.exam-tr-case[open] > summary { margin-bottom: 2px; }
+.exam-paper-menu .exam-menu { left: 0; right: auto; }

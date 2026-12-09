@@ -372,7 +372,7 @@ def redis_cmd(commands: list) -> list | None:
                     _write_members(room_id, member_sets, {})
                     written += sum(1 for i in range(2, len(cmd) - 1, 2) if _split_member_field(str(cmd[i])))
                 if room_fields and coll is not None:
-                    coll.update_one({"_id": room_id}, {"$set": room_fields}, upsert=True)
+                    coll.update_one({"_id": room_id}, {"$set": room_fields}, upsert=False)
                     written += len(room_fields)
             except Exception as e:
                 print(f"MongoDB write error: {e}")
@@ -424,7 +424,7 @@ def redis_cmd(commands: list) -> list | None:
                     # Atomic: only the first writer of the field succeeds.
                     res = coll.update_one({"_id": room_id, field: {"$exists": False}}, {"$set": {field: value}})
                     if res.matched_count == 0 and coll.count_documents({"_id": room_id}, limit=1) == 0:
-                        coll.update_one({"_id": room_id}, {"$setOnInsert": {field: value}}, upsert=True)
+                        coll.update_one({"_id": room_id, field: {"$exists": False}}, {"$set": {field: value}})
                         results.append(1)
                     else:
                         results.append(1 if res.modified_count else 0)
@@ -432,6 +432,20 @@ def redis_cmd(commands: list) -> list | None:
                     results.append(0)
             except Exception:
                 results.append(0)
+
+        elif op == "HINCRBY":
+            # Atomic counter on a room field; returns the new value (None if the room is gone).
+            if len(cmd) < 4 or coll is None:
+                results.append(None)
+                continue
+            try:
+                doc = coll.find_one_and_update(
+                    {"_id": _room_id(cmd[1])}, {"$inc": {str(cmd[2]): int(cmd[3])}},
+                    upsert=False, return_document=pymongo.ReturnDocument.AFTER, projection={str(cmd[2]): 1},
+                )
+                results.append(int((doc or {}).get(str(cmd[2]), 0)) if doc else None)
+            except Exception:
+                results.append(None)
 
         elif op == "EXISTS":
             results.append(1 if room_exists(cmd[1]) else 0)
@@ -464,10 +478,10 @@ def delete_room(room_id: str) -> int:
     coll = _get_rooms_coll()
     if coll is None:
         return 0
-    res = coll.delete_one({"_id": room_id})
     members = _members_coll()
     if members is not None:
         members.delete_many({"room": room_id})
+    res = coll.delete_one({"_id": room_id})
     _MIGRATED.discard(room_id)
     retention.forget(room_id)
     return res.deleted_count
@@ -517,6 +531,30 @@ def start_room_if_due(room_id: str, now: int | None = None) -> int | None:
         {"$set": {"status": "live", "startedAt": str(scheduled), "autoStarted": "1"}},
     )
     return scheduled if result.modified_count == 1 else None
+
+
+def start_room_now(room_id: str, now: int, clear_schedule: bool = False):
+    """Atomically switch a waiting room to live. Returns ``(started, started_at)``.
+
+    The conditional update makes a manual Start race-safe against the
+    scheduled auto-start: exactly one of them wins, and the loser reports the
+    start time that was recorded.
+    """
+    coll = _get_rooms_coll()
+    if coll is None:
+        raise RuntimeError("Room database is unavailable")
+    clean_id = _room_id(room_id)
+    update = {"$set": {"status": "live", "startedAt": str(int(now))}}
+    if clear_schedule:
+        update["$unset"] = {"scheduledStartAt": "", "scheduleReady": ""}
+    result = coll.update_one({"_id": clean_id, "status": {"$in": ["waiting", None]}}, update)
+    if result.modified_count == 1:
+        return True, int(now)
+    doc = coll.find_one({"_id": clean_id}, {"startedAt": 1}) or {}
+    try:
+        return False, int(float(doc.get("startedAt") or now))
+    except (TypeError, ValueError):
+        return False, int(now)
 
 
 def update_participant_if_not_finished(room_id: str, student_id: str, participant: dict) -> str:

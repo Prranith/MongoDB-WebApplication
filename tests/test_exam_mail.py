@@ -111,7 +111,10 @@ def test_start_and_schedule_routes_email_the_signed_in_mentor():
              patch.object(auth_service, "_send_email_message", side_effect=lambda *a, **k: subjects.append(a[0]) or True):
             res = client.post(f"/api/exam/room/{room_id}/schedule", json={"scheduledStartAt": start, "ready": True, "tzOffsetMinutes": 330, "tzLabel": "IST"})
             assert res.status_code == 200 and res.get_json()["mail"]["sent"]
+            # A plain Start cannot skip the schedule; "Start now" (override) can.
             res = client.post(f"/api/exam/room/{room_id}/start", json={})
+            assert res.status_code == 409 and res.get_json()["code"] == "SCHEDULED"
+            res = client.post(f"/api/exam/room/{room_id}/start", json={"overrideSchedule": True})
             assert res.status_code == 200 and res.get_json()["mail"]["sent"]
             res = client.post(f"/api/exam/room/{room_id}/email-details", json={})
             assert res.status_code == 200

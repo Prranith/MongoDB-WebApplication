@@ -148,10 +148,10 @@ class LeaderboardService:
                 row["startedAt"] = 0
                 row["remainingSeconds"] = None
                 continue
-            joined_at = int(row.get("joinedAt") or 0)
-            personal_start = max(room_started_at, joined_at) if joined_at else room_started_at
-            row["startedAt"] = personal_start
-            row["remainingSeconds"] = max(0, duration_seconds - (now - personal_start))
+            # Everyone's clock runs from the exam's start (the scheduled time for a
+            # scheduled exam); a student who joins late has less time left, not more.
+            row["startedAt"] = room_started_at
+            row["remainingSeconds"] = max(0, duration_seconds - (now - room_started_at))
 
         return {
             "leaderboard": ranked,

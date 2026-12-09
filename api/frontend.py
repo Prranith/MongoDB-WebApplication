@@ -9449,11 +9449,6 @@ body:has(.exam-overlay.active) #workspace-ai-panel { display: none !important; }
 .exam-tr-verdict.is-pass { color: #4cc26a; }
 .exam-tr-verdict.is-fail { color: #ef6a5f; }
 .exam-tr-meta { font: 11px 'JetBrains Mono', monospace; color: var(--text3); }
-.exam-tr-pills { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
-.exam-tr-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid #2a332a; border-radius: 6px; background: #151b15; color: #c9d3c6; font-size: 11.5px; cursor: pointer; }
-.exam-tr-pill:hover { background: #1c241c; }
-.exam-tr-pill.is-pass span { color: #4cc26a; }
-.exam-tr-pill.is-fail span { color: #ef6a5f; }
 .exam-tr-cases { display: flex; flex-direction: column; gap: 8px; }
 .exam-tr-case { border: 1px solid #252e25; border-radius: 7px; background: #121812; padding: 9px 11px; scroll-margin: 8px; }
 .exam-tr-case.is-fail { border-color: rgba(239,106,95,.35); }
@@ -9471,15 +9466,10 @@ body:has(.exam-overlay.active) #workspace-ai-panel { display: none !important; }
 .exam-tr-pre.is-err { color: #f2a19a; }
 .exam-tr-shared-error { margin-bottom: 8px; }
 .exam-tr-none { color: var(--text3); }
-.exam-tr-tab-count { margin-left: 6px; font: 600 10px 'JetBrains Mono', monospace; }
-.exam-tr-tab-count.is-pass { color: #4cc26a; }
-.exam-tr-tab-count.is-fail { color: #ef6a5f; }
 .exam-lb-grid td.exam-lb-actions { overflow: visible; text-overflow: clip; padding-right: 10px; }
 
 /* Run (temporary) vs Submit (graded) in the Test Result view */
 .exam-tr-verdict.is-neutral { color: #cdd8ca; }
-.exam-tr-tab-count.is-neutral { color: var(--text3); }
-.exam-tr-note { margin: 0 0 8px; padding: 6px 9px; border-left: 2px solid #3a463a; background: #141a14; color: var(--text3); font-size: 11px; line-height: 1.5; }
 
 /* ── Question text: editor beside a student-style preview ────────────────── */
 .exam-qeditor { container-type: inline-size; container-name: qeditor; }
@@ -9530,6 +9520,105 @@ body:has(.exam-overlay.active) #workspace-ai-panel { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .exam-media-spinner { animation: none; } }
 .exam-qtext-bar { min-height: 28px; }
 .exam-qtext-preview-label { display: flex; align-items: center; min-height: 28px; margin-bottom: 8px; }
+
+/* ── Add-question buttons: reflow to 2 x 2 when the list is narrow ───────── */
+.exam-qlist-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 6px; padding: 8px; border-top: 1px solid var(--exam-line, #252b25); }
+.exam-qlist-add .qtype-btn { flex: none; min-width: 0; }
+
+/* ── Slim scrollbars and dividers on the exam screens ────────────────────── */
+.exam-overlay ::-webkit-scrollbar { width: 6px; height: 6px; }
+.exam-overlay ::-webkit-scrollbar-track { background: transparent; }
+.exam-overlay ::-webkit-scrollbar-thumb { background: #2c352c; border-radius: 3px; }
+.exam-overlay ::-webkit-scrollbar-thumb:hover { background: #3f4d3f; }
+.exam-overlay ::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) {
+  .exam-overlay, .exam-overlay * { scrollbar-width: thin; scrollbar-color: #2c352c transparent; }
+}
+.exam-overlay .exam-resizer-v { position: relative; width: 3px; }
+.exam-overlay .exam-resizer-v::after { content: ''; position: absolute; inset: 0 -3px; }
+.exam-overlay .exam-resizer-v:hover, .exam-overlay .exam-resizer-v.dragging { background: var(--exam-accent, #b8d86f); }
+.exam-qlist-resizer { width: 3px; }
+
+/* ── Buttons that show real progress with a percentage ───────────────────── */
+.exam-btn-progress { position: relative; overflow: hidden; cursor: progress; }
+.exam-btn-progress-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(255, 255, 255, .24); transition: width .3s ease; }
+.exam-btn-progress-label { position: relative; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .exam-btn-progress-fill { transition: none; } }
+
+/* ── Dashboard top bar: discard, settings, schedule chip ─────────────────── */
+.exam-discard-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; margin-right: 2px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text3); font-size: 11px; cursor: pointer; }
+.exam-discard-btn:hover { color: #f85149; border-color: rgba(248,81,73,.4); background: rgba(248,81,73,.08); }
+.exam-discard-btn:focus-visible { outline: 1px solid var(--blue); }
+.exam-schedule-chip { display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 10px; border: 1px solid var(--border2); border-radius: 999px; background: var(--bg3); color: var(--text2); font: 11px 'JetBrains Mono', monospace; cursor: pointer; white-space: nowrap; }
+.exam-schedule-chip[hidden] { display: none; }
+.exam-schedule-chip:hover { border-color: var(--blue); }
+.exam-schedule-dot { width: 7px; height: 7px; border-radius: 50%; background: #d29922; }
+.exam-schedule-chip.is-ready .exam-schedule-dot { background: #3fb950; }
+.exam-schedule-chip.is-ready { border-color: rgba(63,185,80,.45); }
+.exam-schedule-chip.is-pending { border-color: rgba(210,153,34,.5); color: #e3b341; }
+#btn-start-exam.is-confirm { background: #9a6700; border-color: #bf8700; }
+#btn-start-exam.is-secondary { background: transparent; border: 1px solid var(--border2); color: var(--text2); }
+#btn-start-exam.is-secondary svg { fill: currentColor; }
+#btn-start-exam:disabled { opacity: .6; cursor: default; }
+
+/* ── Paper menu ──────────────────────────────────────────────────────────── */
+.exam-paper-menu { position: relative; }
+.exam-paper-btn { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--border2); border-radius: 4px; background: var(--bg3); color: var(--text); font-size: 11px; font-weight: 600; cursor: pointer; }
+.exam-paper-btn:hover, .exam-paper-btn[aria-expanded="true"] { border-color: var(--exam-accent, #b8d86f); }
+.exam-paper-btn:focus-visible { outline: 1px solid var(--blue); }
+.exam-paper-btn.is-new::after { content: ''; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--exam-accent, #b8d86f); box-shadow: 0 0 0 2px var(--bg2, #111511); }
+.exam-paper-chevron { opacity: .7; }
+.exam-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; width: 270px; padding: 5px; border: 1px solid var(--border2); border-radius: 8px; background: #151a15; box-shadow: 0 12px 28px rgba(0,0,0,.55); }
+.exam-menu[hidden] { display: none; }
+.exam-menu-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.exam-menu-item svg { flex-shrink: 0; margin-top: 2px; color: var(--text3); }
+.exam-menu-item span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.exam-menu-item strong { font-size: 12px; font-weight: 600; }
+.exam-menu-item small { font-size: 10.5px; line-height: 1.35; color: var(--text3); }
+.exam-menu-item:hover, .exam-menu-item:focus-visible { background: rgba(255,255,255,.06); outline: none; }
+.exam-menu-item:hover svg { color: var(--text); }
+.exam-menu-item.is-danger strong, .exam-menu-item.is-danger svg { color: #f85149; }
+.exam-menu-item.is-danger:hover { background: rgba(248,81,73,.1); }
+.exam-menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+
+/* ── Settings panel ──────────────────────────────────────────────────────── */
+.exam-settings-pop { position: fixed; top: 52px; right: 14px; z-index: 10040; width: min(430px, calc(100vw - 28px)); max-height: calc(100vh - 70px); display: flex; flex-direction: column; border: 1px solid var(--border2); border-radius: 10px; background: #131813; box-shadow: 0 18px 44px rgba(0,0,0,.6); }
+.exam-settings-pop[hidden] { display: none; }
+.exam-settings-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 10px; font-size: 13px; font-weight: 700; border-bottom: 1px solid var(--border); }
+.exam-settings-body { display: flex; flex-direction: column; gap: 16px; padding: 14px; overflow-y: auto; }
+.exam-settings-note { font-size: 11px; line-height: 1.5; color: var(--text3); }
+.exam-settings-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.exam-settings-foot .exam-btn { padding: 6px 14px; font-size: 12px; height: auto; }
+.exam-settings-lock { margin-right: auto; font-size: 10.5px; color: var(--text3); }
+.exam-settings-pop input:disabled, .exam-settings-pop .exam-toggle:has(input:disabled) { opacity: .45; cursor: not-allowed; }
+
+/* ── Undo toasts ─────────────────────────────────────────────────────────── */
+.exam-undo-stack { position: fixed; left: 16px; bottom: 16px; z-index: 10060; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.exam-undo-toast { position: relative; display: flex; align-items: center; gap: 14px; min-width: 250px; padding: 10px 12px 12px; overflow: hidden; border: 1px solid var(--border2); border-radius: 8px; background: #1a201a; color: var(--text); font-size: 12px; box-shadow: 0 10px 26px rgba(0,0,0,.5); pointer-events: auto; animation: exam-undo-in .18s ease; }
+.exam-undo-toast button { margin-left: auto; padding: 3px 10px; border: 1px solid var(--exam-accent, #b8d86f); border-radius: 4px; background: transparent; color: var(--exam-accent, #b8d86f); font-size: 12px; font-weight: 600; cursor: pointer; }
+.exam-undo-toast button:hover { background: rgba(184,216,111,.12); }
+.exam-undo-toast .exam-undo-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--exam-accent, #b8d86f); transform-origin: left; animation: exam-undo-countdown var(--undo-ms, 3000ms) linear forwards; }
+@keyframes exam-undo-countdown { to { transform: scaleX(0); } }
+@keyframes exam-undo-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .exam-undo-toast { animation: none; } .exam-undo-toast .exam-undo-bar { animation-duration: 0s; } }
+
+/* ── Student console: compact result cards, expandable hidden cases ─────── */
+.exam-tr-head { margin-bottom: 6px; gap: 10px; }
+.exam-tr-verdict { font-size: 14px; }
+.exam-tr-cases { gap: 5px; }
+.exam-tr-case { padding: 6px 9px; border-radius: 6px; }
+.exam-tr-case-head { margin-bottom: 3px; }
+.exam-tr-field { margin-top: 4px; }
+.exam-tr-pre { max-height: 120px; padding: 5px 8px; font-size: 11.5px; }
+details.exam-tr-case > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; margin: 0; user-select: none; }
+details.exam-tr-case > summary::-webkit-details-marker { display: none; }
+details.exam-tr-case > summary .exam-tr-case-title { flex: 1; }
+details.exam-tr-case > summary:hover .exam-tr-case-title { color: #fff; }
+.exam-tr-chevron { width: 7px; height: 7px; border-right: 1.5px solid var(--text3); border-bottom: 1.5px solid var(--text3); transform: rotate(45deg); transition: transform .15s ease; margin: 0 2px 3px 2px; flex-shrink: 0; }
+details.exam-tr-case[open] > summary .exam-tr-chevron { transform: rotate(-135deg); margin-bottom: -2px; }
+.exam-tr-hidden-body { padding-top: 4px; }
+details.exam-tr-case[open] > summary { margin-bottom: 2px; }
+.exam-paper-menu .exam-menu { left: 0; right: auto; }
 
 </style>
 </head>
@@ -16363,6 +16452,10 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
 <!-- Mentor Dashboard -->
 <div class="exam-overlay" id="exam-mentor-dash-panel">
   <div class="exam-topbar">
+    <button type="button" class="exam-discard-btn" id="btn-discard-paper" onclick="ExamPortal.mentor.discardPaper()" title="Discard this paper and delete all its data">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+      Discard
+    </button>
     <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png" width="22" height="22" alt="CodeLeaf"/>
     <span class="exam-topbar-title" id="mentor-dash-title">Exam Room</span>
     <button class="exam-room-copy-pill" type="button" onclick="ExamPortal.mentor.copyRoomId()" title="Copy room ID">
@@ -16374,7 +16467,14 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
       Invite link
     </button>
     <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
+      <button type="button" class="exam-schedule-chip" id="mentor-schedule-chip" hidden onclick="ExamPortal.mentor.openSettings()" title="Change the start time">
+        <span class="exam-schedule-dot" aria-hidden="true"></span><span id="mentor-schedule-chip-text"></span>
+      </button>
       <span class="exam-status-chip exam-chip-waiting" id="mentor-status-chip">WAITING</span>
+      <button class="topbar-btn" id="btn-exam-settings" type="button" onclick="ExamPortal.mentor.openSettings()" title="Time limit, start time, fullscreen, copy &amp; paste" aria-haspopup="dialog">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+        Settings
+      </button>
       <button class="topbar-btn" id="btn-toggle-participants" type="button" onclick="ExamPortal.mentor.toggleParticipantsPanel()" title="Show participants">
         <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.1.8 1.97 1.9 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
         Participants
@@ -16384,8 +16484,8 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
         Removed
       </button>
       <button class="topbar-btn topbar-btn-green" id="btn-start-exam" onclick="ExamPortal.mentor.startExam()" style="display:flex">
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg>
-        Start Exam
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="white" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        <span id="btn-start-exam-label">Start Exam</span>
       </button>
       <button class="topbar-btn topbar-btn-red" id="btn-end-exam" onclick="ExamPortal.mentor.endExam()" style="display:none">
         <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
@@ -16393,6 +16493,60 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
       </button>
     </div>
   </div>
+  <div class="exam-settings-pop" id="exam-settings-pop" role="dialog" aria-labelledby="exam-settings-title" hidden>
+    <div class="exam-settings-head">
+      <span id="exam-settings-title">Exam settings</span>
+      <button type="button" class="console-close-btn" onclick="ExamPortal.mentor.closeSettings()" aria-label="Close settings">&times;</button>
+    </div>
+    <div class="exam-settings-body">
+      <div class="exam-create-section" id="set-start-section">
+        <div class="exam-create-section-title">Start</div>
+        <div class="exam-create-start">
+          <div class="exam-seg" role="radiogroup" aria-label="How the exam starts">
+            <label><input type="radio" name="set-start-mode" id="set-start-manual" value="manual" onchange="ExamPortal.mentor._settingsRefresh()"/><span>Manually</span></label>
+            <label><input type="radio" name="set-start-mode" id="set-start-scheduled" value="scheduled" onchange="ExamPortal.mentor._settingsRefresh()"/><span>At a set time</span></label>
+          </div>
+          <span class="exam-create-inline" id="set-start-at-wrap" style="display:none">
+            <input class="exam-input" id="set-start-at" type="datetime-local" aria-label="Start date and time"/>
+          </span>
+        </div>
+        <div class="exam-settings-note" id="set-start-note"></div>
+      </div>
+      <div class="exam-create-section">
+        <div class="exam-create-section-title">Rules</div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-timed" onchange="ExamPortal.mentor._settingsRefresh()"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Time limit</span>
+          <span class="exam-create-inline" id="set-duration-wrap" style="display:none"><input class="exam-input exam-num-input" id="set-duration" type="number" min="1" max="300" aria-label="Duration in minutes"/> min</span>
+        </div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-fs" onchange="ExamPortal.mentor._settingsRefresh()"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Require fullscreen</span>
+          <span class="exam-create-inline" id="set-fs-wrap" style="display:none">max <input class="exam-input exam-num-input" id="set-fs-max" type="number" min="1" max="20" aria-label="Maximum fullscreen exits"/> exits</span>
+        </div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-cp" onchange="ExamPortal.mentor._settingsRefresh()"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Block copy &amp; paste</span>
+          <span class="exam-create-inline" id="set-cp-wrap" style="display:none">max <input class="exam-input exam-num-input" id="set-cp-max" type="number" min="1" max="50" aria-label="Maximum copy and paste attempts"/> tries</span>
+        </div>
+      </div>
+      <div class="exam-create-section">
+        <div class="exam-create-section-title">Feedback to students</div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-reveal"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Show a failed hidden case</span>
+        </div>
+        <div class="exam-settings-note">After Submit, a student sees the expected and their own output (clipped, never the input) for the first hidden case they fail. Off by default: it lets students learn about hidden tests.</div>
+      </div>
+      <div id="exam-settings-err" class="exam-error-msg" style="display:none"></div>
+    </div>
+    <div class="exam-settings-foot">
+      <span class="exam-settings-lock" id="exam-settings-lock"></span>
+      <button type="button" class="exam-btn exam-btn-secondary" onclick="ExamPortal.mentor.closeSettings()">Cancel</button>
+      <button type="button" class="exam-btn exam-btn-green" id="btn-save-settings" onclick="ExamPortal.mentor.saveSettings()">Save changes</button>
+    </div>
+  </div>
+  <div class="exam-undo-stack" id="exam-undo-stack" aria-live="polite"></div>
   <div class="exam-dash-shell">
     <!-- Left Sidebar -->
     <div class="exam-dash-left">
@@ -16415,19 +16569,6 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
             Time Remaining
           </span>
           <span class="exam-timer-display" id="mentor-timer-display">--:--</span>
-        </div>
-        <div class="exam-schedule-box" id="mentor-schedule-box">
-          <div class="exam-sidebar-row" style="margin:0">
-            <span class="exam-sidebar-key">Auto start</span>
-            <span class="exam-schedule-state" id="mentor-schedule-state"></span>
-          </div>
-          <div class="exam-schedule-text" id="mentor-schedule-text">Not scheduled</div>
-          <input class="exam-input" id="mentor-schedule-input" type="datetime-local" aria-label="Scheduled start date and time"/>
-          <div class="exam-schedule-actions">
-            <button type="button" class="exam-btn exam-btn-green" id="mentor-schedule-save" onclick="ExamPortal.mentor.prepareAndSchedule()">Prepare &amp; confirm</button>
-            <button type="button" class="exam-btn exam-btn-secondary" id="mentor-schedule-clear" onclick="ExamPortal.mentor.clearSchedule()">Clear</button>
-          </div>
-          <div class="exam-schedule-hint" id="mentor-schedule-hint">Prepares the paper (freezes expected answers) and starts the exam on its own at this time.</div>
         </div>
         <div class="exam-sidebar-row" style="margin-top:8px">
           <span class="exam-sidebar-key">Questions</span>
@@ -16477,13 +16618,31 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
           <div class="exam-qlist">
             <div class="exam-qlist-hdr">
               <span class="exam-qlist-hdr-title">Questions <span class="exam-question-summary" id="mentor-questions-summary"></span></span>
-              <div style="display:flex;gap:4px">
-                <button class="phbtn" title="Export Paper (.json) — includes datasets, all question types and media" onclick="ExamPortal.mentor.exportPaper()" id="btn-export-paper-qtab">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 9l-5 5-5-5h3V3h4v6h3z"/></svg>
+              <div class="exam-paper-menu">
+                <button type="button" class="exam-paper-btn" id="btn-paper-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="paper-menu" onclick="ExamPortal.mentor.togglePaperMenu(event)">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z"/></svg>
+                  Paper
+                  <svg class="exam-paper-chevron" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
                 </button>
-                <button class="phbtn" title="Add Query Question" onclick="ExamPortal.mentor.addQuestion('query')" id="btn-add-query-q">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
-                </button>
+                <div class="exam-menu" id="paper-menu" role="menu" hidden>
+                  <button type="button" role="menuitem" class="exam-menu-item" onclick="ExamPortal.mentor.paperMenuAction('export')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+                    <span><strong>Export paper</strong><small>Save it as a .json file to reuse or share</small></span>
+                  </button>
+                  <button type="button" role="menuitem" class="exam-menu-item" onclick="ExamPortal.mentor.paperMenuAction('settings')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+                    <span><strong>Exam settings</strong><small>Time limit, start time, fullscreen, copy &amp; paste</small></span>
+                  </button>
+                  <button type="button" role="menuitem" class="exam-menu-item" onclick="ExamPortal.mentor.paperMenuAction('email')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>
+                    <span><strong>Email me the details</strong><small>The invite link and rules, to your inbox</small></span>
+                  </button>
+                  <div class="exam-menu-sep" role="separator"></div>
+                  <button type="button" role="menuitem" class="exam-menu-item is-danger" id="paper-menu-discard" onclick="ExamPortal.mentor.paperMenuAction('discard')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                    <span><strong>Discard paper</strong><small>Delete this exam and all its data</small></span>
+                  </button>
+                </div>
               </div>
             </div>
             <div class="exam-qlist-body" id="mentor-qlist-body">
@@ -16492,7 +16651,7 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
                 Click + to add Query, SQL, MCQ, or Coding questions
               </div>
             </div>
-            <div style="padding:8px;border-top:1px solid var(--border);display:flex;gap:6px">
+            <div class="exam-qlist-add">
               <button class="qtype-btn" data-type="query" onclick="ExamPortal.mentor.addQuestion('query')">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
                 Query
@@ -17220,6 +17379,9 @@ const ExamPortal = (() => {
       lbInterval: null,
       participantInterval: null,
       participantsOpen: false,
+      revealHiddenFailures: false,
+      pendingDeletes: [],  // questions deleted in the last few seconds, still restorable
+      participantCount: 0,
     },
     // Student
     student: {
@@ -17263,6 +17425,43 @@ const ExamPortal = (() => {
   // Zoom-style room IDs: "123 4567 8901" on screen, digits on the wire.
   const fmtRoomId = id => (window.CodeLeafRoomIds ? CodeLeafRoomIds.format(id) : String(id || ''));
   const normRoomId = id => (window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(id) : String(id || '').trim().toUpperCase());
+
+  // Turns a button into a progress bar with a percentage while a long task
+  // runs. update(done, total, text) moves it; done() restores the button.
+  function createButtonProgress(button) {
+    if (!button) return { update() {}, done() {} };
+    const original = button.innerHTML;
+    const wasDisabled = button.disabled;
+    button.disabled = true;
+    button.classList.add('exam-btn-progress');
+    button.setAttribute('aria-busy', 'true');
+    button.innerHTML = '<span class="exam-btn-progress-fill"></span><span class="exam-btn-progress-label"></span>';
+    const fill = button.querySelector('.exam-btn-progress-fill');
+    const label = button.querySelector('.exam-btn-progress-label');
+    return {
+      update(done, total, text) {
+        const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0;
+        fill.style.width = `${percent}%`;
+        label.textContent = `${text} · ${percent}%`;
+        button.title = `${text}: ${percent}% done`;
+      },
+      done() {
+        button.classList.remove('exam-btn-progress');
+        button.removeAttribute('aria-busy');
+        button.removeAttribute('title');
+        button.innerHTML = original;
+        button.disabled = wasDisabled;
+      }
+    };
+  }
+
+  // The earliest start the server accepts (a minute from now), rounded up to a whole minute.
+  function earliestStart() {
+    const date = new Date(Date.now() + 2 * 60 * 1000);
+    if (date.getSeconds() || date.getMilliseconds()) date.setMinutes(date.getMinutes() + 1);
+    date.setSeconds(0, 0);
+    return date;
+  }
 
   // <input type="datetime-local"> value for a Date, in the browser's time zone.
   function toLocalInput(date) {
@@ -17873,6 +18072,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       isPlayback: false,
       scheduledStartAt: meta.scheduledStartAt ? Number(meta.scheduledStartAt) : null,
       scheduleReady: meta.scheduleReady === '1',
+      revealHiddenFailures: meta.revealHiddenFailures === '1',
     });
     mentor._applyServerSchedule(meta);
     mentor.initDashboard();
@@ -17966,6 +18166,31 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     };
     show();
     return true;
+  }
+
+  const UNDO_WINDOW_MS = 3000;
+
+  // A toast with an Undo button and a draining bar. Returns {dismiss}.
+  function showUndoToast(message, onUndo, ms = UNDO_WINDOW_MS) {
+    const stack = el('exam-undo-stack');
+    if (!stack) return { dismiss() {} };
+    const toast = document.createElement('div');
+    toast.className = 'exam-undo-toast';
+    toast.style.setProperty('--undo-ms', `${ms}ms`);
+    toast.setAttribute('role', 'status');
+    const text = document.createElement('span');
+    text.textContent = message;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Undo';
+    const bar = document.createElement('span');
+    bar.className = 'exam-undo-bar';
+    toast.append(text, button, bar);
+    stack.appendChild(toast);
+    const dismiss = () => { clearTimeout(timer); toast.remove(); };
+    const timer = setTimeout(dismiss, ms + 150);
+    button.addEventListener('click', () => { dismiss(); onUndo(); });
+    return { dismiss };
   }
 
   function showExamToast(message) {
@@ -18209,7 +18434,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     clearInterval(state.student.waitCountdown);
     clearTimeout(state.student.waitStartTimer);
     clearTimeout(state.student.waitWarmTimer);
+    clearTimeout(state.student.waitRetryTimer);
     state.student.scheduleWatchAt = null;
+    state.student.waitScheduleKey = null;
+    state.student.waitStartingSince = null;
     state.student.waitTick = null;
     state.student.testResults = {};
     const roomInput = el('student-room-id');
@@ -18283,6 +18511,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       stdinInput.style.opacity = '1';
     }
 
+    if (typeof studentNS !== 'undefined' && studentNS && studentNS.resetConsoleForQuestion) studentNS.resetConsoleForQuestion();
     const consoleStatus = el('student-console-status');
     if (consoleStatus) {
       consoleStatus.textContent = '— Ready';
@@ -18369,13 +18598,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const field = el('mentor-schedule-field');
       if (field) field.style.display = checked ? '' : 'none';
       const input = el('mentor-schedule-at');
-      if (checked && input && !input.value) {
-        const next = new Date(Date.now() + 24 * 60 * 60 * 1000);
-        next.setMinutes(0, 0, 0);
-        next.setHours(11);
-        input.value = toLocalInput(next);
+      if (!input) return;
+      // Start from "now" (the earliest allowed minute) unless the mentor already chose a time.
+      if (!input.dataset.bound) {
+        input.dataset.bound = '1';
+        input.addEventListener('input', () => { input.dataset.touched = '1'; });
       }
-      if (input) input.min = toLocalInput(new Date(Date.now() + 2 * 60 * 1000));
+      if (checked && input.dataset.touched !== '1') input.value = toLocalInput(earliestStart());
+      input.min = toLocalInput(earliestStart());
     },
 
     copyRoomId() {
@@ -18503,6 +18733,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         state.mentor.roomIdToken = '';
         state.mentor.scheduledStartAt = res.scheduledStartAt ? Number(res.scheduledStartAt) : null;
         state.mentor.scheduleReady = false;
+        state.mentor.revealHiddenFailures = false;
         state.mentor.mentorId = res.mentorId || mentorId;
         state.mentor.title = title;
         state.mentor.timed = timed;
@@ -18521,8 +18752,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
         // If a pre-loaded paper exists, import its questions & datasets now
         if (state.mentor.pendingPaper) {
-          el('btn-create-room').textContent = 'Running & freezing template queries...';
-          await mentor.loadPaperData(state.mentor.roomId, state.mentor.mentorId, state.mentor.pendingPaper);
+          const importProgress = createButtonProgress(el('btn-create-room'));
+          importProgress.update(0, 1, 'Importing paper');
+          try {
+            await mentor.loadPaperData(state.mentor.roomId, state.mentor.mentorId, state.mentor.pendingPaper,
+              (done, total, text) => importProgress.update(done, total, text));
+          } finally {
+            importProgress.done();
+          }
           state.mentor.pendingPaper = null; // Clear it
         }
 
@@ -18583,13 +18820,18 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       input.value = '';
     },
 
-    async loadPaperData(roomId, mentorId, paper) {
+    async loadPaperData(roomId, mentorId, paper, onProgress) {
       try {
         const datasetIdMap = {};
         const paperDatasets = paper.datasets || [];
+        const mediaCount = (paper.questions || []).reduce((n, q) => n + (Array.isArray(q.mediaData) ? q.mediaData.length : 0), 0);
+        const totalSteps = paperDatasets.length + 1 + mediaCount;   // datasets, the question list, images
+        let doneSteps = 0;
+        const report = text => { if (onProgress) onProgress(doneSteps, totalSteps, text); };
 
         // 1. Sequentially upload each dataset
-        for (const ds of paperDatasets) {
+        for (const [dsIndex, ds] of paperDatasets.entries()) {
+          report(`Dataset ${dsIndex + 1} of ${paperDatasets.length}`);
           try {
             const res = await apiCall(`/api/exam/room/${roomId}/dataset`, 'POST', {
               mentorId,
@@ -18608,6 +18850,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           } catch (e) {
             console.error("Failed to load dataset:", ds.name, e);
           }
+          doneSteps++;
         }
 
         // 2. Map dataset IDs inside questions
@@ -18634,10 +18877,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
         // 3. Save the questions to Redis
         state.mentor.questions = questions;
+        report(`Saving ${questions.length} questions`);
         await apiCall(`/api/exam/room/${roomId}/questions`, 'POST', {
           mentorId,
           questions
         });
+        doneSteps++;
 
         // 4. Re-upload embedded media files and rewrite [media:<id>] tokens
         let mediaReuploaded = 0;
@@ -18646,6 +18891,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           if (!mediaList) continue;
           q.media = Array.isArray(q.media) ? q.media : [];
           for (const md of mediaList) {
+            report('Uploading images');
             try {
               const blob = await (await fetch(md.dataUri)).blob();
               const form = new FormData();
@@ -18666,6 +18912,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             } catch (mediaErr) {
               console.error('Failed to re-upload media for question', q.id, mediaErr);
             }
+            doneSteps++;
           }
         }
         if (mediaReuploaded > 0) {
@@ -18731,6 +18978,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (typeof mentor._cleanupMentorMiniEditors === 'function') mentor._cleanupMentorMiniEditors();
       state.mentor.currentQId = null;
       state.mentor.lb = null;
+      state.mentor.lbRowsById = {};
+      mentor._clearPendingDeletes();
+      state.mentor.lastSavedBody = null;
+      state.mentor.participantCount = 0;
       state.mentor.lbPrev = null;
       state.mentor.leaderboardData = [];
       const qeditor = el('mentor-qeditor');
@@ -18753,11 +19004,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       el('mentor-dash-title').textContent = title || 'Exam Room';
       if (el('mentor-dash-room-id')) el('mentor-dash-room-id').textContent = fmtRoomId(roomId);
       if (el('mentor-top-room-id')) el('mentor-top-room-id').textContent = fmtRoomId(roomId);
-      const scheduleInput = el('mentor-schedule-input');
-      if (scheduleInput) {
-        scheduleInput.dataset.dirty = '';
-        scheduleInput.oninput = () => { scheduleInput.dataset.dirty = '1'; };
-      }
       clearInterval(state.mentor.scheduleTimer);
       state.mentor.scheduleTimer = setInterval(() => mentor._renderSchedule(), 1000);
 
@@ -18784,7 +19030,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
     },
 
-    // ── Scheduled start ────────────────────────────────────────────────────
+    // ── Scheduled start, settings, paper menu, discard ─────────────────────
     _serverNow() {
       return Date.now() + (Number(state.mentor.clockOffset) || 0);
     },
@@ -18793,104 +19039,361 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (!meta) return;
       if (meta.serverTime) state.mentor.clockOffset = Number(meta.serverTime) * 1000 - Date.now();
       state.mentor.scheduledStartAt = meta.scheduledStartAt ? Number(meta.scheduledStartAt) : null;
-      state.mentor.scheduleReady = meta.scheduleReady === '1' || meta.scheduleReady === true;
+      mentor._setScheduleReady(meta.scheduleReady === '1' || meta.scheduleReady === true);
     },
 
+    // The server withdraws the confirmation when the paper changes; say so once.
+    _setScheduleReady(ready) {
+      const was = !!state.mentor.scheduleReady;
+      state.mentor.scheduleReady = !!ready;
+      if (was && !ready && state.mentor.scheduledStartAt && !state.mentor.confirming && state.mentor.status === 'waiting') {
+        showExamToast('The paper changed, so the schedule needs confirming again.');
+      }
+      mentor._renderSchedule();
+    },
+
+    _applyServerSettings(meta) {
+      const pop = el('exam-settings-pop');
+      if (!meta || (pop && !pop.hidden)) return;   // never overwrite what the mentor is editing
+      const on = value => value === '1' || value === 1 || value === true;
+      Object.assign(state.mentor, {
+        timed: on(meta.timed),
+        duration: parseInt(meta.duration, 10) || 60,
+        fullscreenMode: on(meta.fullscreenMode),
+        blockCopyPaste: on(meta.blockCopyPaste),
+        maxFullscreenExits: parseInt(meta.maxFullscreenExits, 10) || 5,
+        maxCopyPasteAttempts: parseInt(meta.maxCopyPasteAttempts, 10) || 3,
+        revealHiddenFailures: on(meta.revealHiddenFailures),
+      });
+    },
+
+    // Top-bar schedule chip and the main button follow the schedule's state.
     _renderSchedule() {
-      const box = el('mentor-schedule-box');
-      if (!box) return;
-      const waiting = state.mentor.status === 'waiting' && !state.mentor.isPlayback;
-      box.style.display = waiting ? '' : 'none';
-      if (!waiting) return;
+      const m = state.mentor;
+      const waiting = m.status === 'waiting' && !m.isPlayback;
+      const at = Number(m.scheduledStartAt || 0);
+      const ready = !!m.scheduleReady;
+      const now = mentor._serverNow();
+      const chip = el('mentor-schedule-chip');
+      if (chip) {
+        const show = waiting && !!at;
+        chip.hidden = !show;
+        if (show) {
+          const remaining = at * 1000 - now;
+          chip.classList.toggle('is-ready', ready);
+          chip.classList.toggle('is-pending', !ready);
+          el('mentor-schedule-chip-text').textContent = ready
+            ? `${fmtWhen(at)} · ${remaining > 0 ? 'in ' + fmtCountdown(remaining) : 'starting…'}`
+            : `${fmtWhen(at)} · not confirmed`;
+          chip.title = ready
+            ? 'The exam opens by itself at this time. Click to change it.'
+            : 'Students wait until you confirm the schedule. Click to change the time.';
+        }
+      }
+      mentor._syncStartButton(waiting, at, ready, now);
+    },
+
+    _syncStartButton(waiting, at, ready, now) {
+      const button = el('btn-start-exam');
+      const label = el('btn-start-exam-label');
+      if (!button || !label || button.classList.contains('exam-btn-progress')) return;   // a task is running
+      button.classList.remove('is-confirm', 'is-secondary');
+      button.disabled = false;
+      let text = 'Start Exam';
+      let title = '';
+      if (waiting && at) {
+        const remaining = at * 1000 - now;
+        if (remaining > 0 && !ready) {
+          text = 'Confirm schedule';
+          title = 'Prepare the paper so the exam can open by itself at the scheduled time';
+          button.classList.add('is-confirm');
+        } else if (remaining > 0) {
+          text = 'Start now';
+          title = 'Start before the scheduled time';
+          button.classList.add('is-secondary');
+        } else if (ready) {
+          text = 'Starting…';
+          button.disabled = true;
+        } else {
+          title = 'The scheduled time passed without a confirmation: start the exam yourself';
+        }
+      }
+      label.textContent = text;
+      button.title = title;
+    },
+
+    // Prepares the paper (freezes expected answers) and confirms the schedule,
+    // so the exam opens by itself at the scheduled time.
+    async confirmSchedule() {
       const at = Number(state.mentor.scheduledStartAt || 0);
-      const ready = !!state.mentor.scheduleReady;
-      const text = el('mentor-schedule-text');
-      const badge = el('mentor-schedule-state');
-      const input = el('mentor-schedule-input');
-      const save = el('mentor-schedule-save');
-      const clear = el('mentor-schedule-clear');
-      const hint = el('mentor-schedule-hint');
-      if (input && document.activeElement !== input && input.dataset.dirty !== '1') {
-        input.value = at ? toLocalInput(new Date(at * 1000)) : '';
-      }
-      if (input) input.min = toLocalInput(new Date(Date.now() + 2 * 60 * 1000));
-      if (clear) clear.style.display = at ? '' : 'none';
-      if (!at) {
-        if (text) text.textContent = 'Not scheduled — start it manually, or pick a time';
-        if (badge) { badge.textContent = ''; badge.className = 'exam-schedule-state'; }
-        if (save) save.textContent = 'Prepare & schedule';
-        if (hint) hint.textContent = 'Prepares the paper (freezes expected answers) and starts the exam on its own at this time.';
-        return;
-      }
-      const remaining = at * 1000 - mentor._serverNow();
-      if (text) text.textContent = `${fmtWhen(at)} · ${remaining > 0 ? 'in ' + fmtCountdown(remaining) : 'starting…'}`;
-      if (badge) {
-        badge.textContent = ready ? 'Ready' : 'Needs preparing';
-        badge.className = 'exam-schedule-state ' + (ready ? 'is-ready' : 'is-pending');
-      }
-      if (save) save.textContent = ready ? 'Update' : 'Prepare & confirm';
-      if (hint) {
-        hint.textContent = ready
-          ? 'The exam starts on its own at this time. Editing questions needs preparing again.'
-          : 'Not ready: click “Prepare & confirm” after adding questions, or the exam will not start on its own.';
-      }
-    },
-
-    async prepareAndSchedule() {
-      const input = el('mentor-schedule-input');
-      const when = input && input.value ? new Date(input.value).getTime() : NaN;
-      if (!Number.isFinite(when)) {
-        showExamAlert('Pick the date and time the exam should start.', { title: 'Schedule Exam' });
-        return;
-      }
-      if (when < Date.now() + 60 * 1000) {
-        showExamAlert('Pick a start time at least a minute from now.', { title: 'Schedule Exam', danger: true });
-        return;
-      }
+      if (!at) { mentor.openSettings(); return; }
       if (!state.mentor.questions.length) {
-        showExamAlert('Add at least one question before scheduling the exam.', { title: 'No Questions', danger: true });
+        showExamAlert('Add at least one question before confirming the schedule.', { title: 'No Questions', danger: true });
         return;
       }
-      const save = el('mentor-schedule-save');
-      if (!(await mentor._prepareQuestions({ button: save, verb: 'scheduling the exam' }))) return;
-      const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/schedule`, 'POST', {
-        mentorId: state.mentor.mentorId,
-        scheduledStartAt: Math.floor(when / 1000),
-        ready: true,
-        ...tzInfo(when),
-      });
-      if (res.status !== 'ok') {
-        showExamAlert(res.error || 'Could not schedule the exam.', { title: 'Schedule Failed', danger: true });
+      if (at * 1000 < mentor._serverNow() + 60 * 1000) {
+        showExamAlert('The start time is less than a minute away or has passed. Open Settings to pick a new time, or choose Start Exam to begin now.', { title: 'Schedule Too Close', danger: true });
         return;
       }
-      state.mentor.scheduledStartAt = res.scheduledStartAt ? Number(res.scheduledStartAt) : null;
-      state.mentor.scheduleReady = !!res.scheduleReady;
-      if (input) input.dataset.dirty = '';
-      mentor._renderSchedule();
-      showExamToast(`Scheduled: the exam starts on its own ${fmtWhen(state.mentor.scheduledStartAt)}`);
-      setTimeout(() => reportMentorMail(res.mail), 3300);
+      state.mentor.confirming = true;
+      try {
+        await mentor.flushPendingDeletes();
+        if (!(await mentor._prepareQuestions({ button: el('btn-start-exam'), verb: 'confirming the schedule' }))) return;
+        const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/schedule`, 'POST', {
+          mentorId: state.mentor.mentorId,
+          scheduledStartAt: at,
+          ready: true,
+          ...tzInfo(at * 1000),
+        });
+        if (res.status !== 'ok') {
+          showExamAlert(res.error || 'Could not confirm the schedule.', { title: 'Schedule Failed', danger: true });
+          return;
+        }
+        state.mentor.scheduledStartAt = res.scheduledStartAt ? Number(res.scheduledStartAt) : null;
+        state.mentor.scheduleReady = !!res.scheduleReady;
+        showExamToast(`Confirmed: the exam opens by itself ${fmtWhen(state.mentor.scheduledStartAt)}`);
+        setTimeout(() => reportMentorMail(res.mail), 3300);
+      } finally {
+        state.mentor.confirming = false;
+        mentor._renderSchedule();
+      }
     },
 
-    async clearSchedule() {
-      if (!(await showExamConfirm('Remove the scheduled start? You can still start the exam manually.', { title: 'Clear Schedule', confirmText: 'Clear', cancelText: 'Keep' }))) return;
-      const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/schedule`, 'POST', {
-        mentorId: state.mentor.mentorId,
-        scheduledStartAt: null,
+    // ── Paper menu ─────────────────────────────────────────────────────────
+    togglePaperMenu(event) {
+      if (event) event.stopPropagation();
+      const menu = el('paper-menu');
+      const button = el('btn-paper-menu');
+      if (!menu || !button) return;
+      if (!menu.hidden) { mentor.closePaperMenu(); return; }
+      mentor.closeSettings();
+      menu.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      button.classList.remove('is-new');
+      try { localStorage.setItem('codeleaf.paperMenuSeen', '1'); } catch (e) { /* storage unavailable */ }
+      const items = () => [...menu.querySelectorAll('.exam-menu-item')].filter(item => item.offsetParent !== null);
+      const onKey = e => {
+        if (e.key === 'Escape') { mentor.closePaperMenu(); button.focus(); }
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const list = items();
+          const at = list.indexOf(document.activeElement);
+          list[(at + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length].focus();
+        }
+      };
+      const onOutside = e => { if (!menu.contains(e.target) && !button.contains(e.target)) mentor.closePaperMenu(); };
+      mentor._paperMenuOff = () => {
+        document.removeEventListener('keydown', onKey, true);
+        document.removeEventListener('mousedown', onOutside, true);
+      };
+      document.addEventListener('keydown', onKey, true);
+      document.addEventListener('mousedown', onOutside, true);
+      const first = items()[0];
+      if (first) first.focus();
+    },
+
+    closePaperMenu() {
+      const menu = el('paper-menu');
+      const button = el('btn-paper-menu');
+      if (menu) menu.hidden = true;
+      if (button) button.setAttribute('aria-expanded', 'false');
+      if (mentor._paperMenuOff) { mentor._paperMenuOff(); mentor._paperMenuOff = null; }
+    },
+
+    paperMenuAction(action) {
+      mentor.closePaperMenu();
+      const run = { export: () => mentor.exportPaper(), settings: () => mentor.openSettings(), email: () => mentor.emailDetails(), discard: () => mentor.discardPaper() }[action];
+      if (run) run();
+    },
+
+    // ── Exam settings ──────────────────────────────────────────────────────
+    openSettings() {
+      const m = state.mentor;
+      const pop = el('exam-settings-pop');
+      if (!pop || m.isPlayback || m.status === 'ended') return;
+      mentor.closePaperMenu();
+      const live = m.status === 'live';
+      el('set-timed').checked = !!m.timed;
+      el('set-duration').value = m.duration || 60;
+      el('set-fs').checked = !!m.fullscreenMode;
+      el('set-fs-max').value = m.maxFullscreenExits || 5;
+      el('set-cp').checked = !!m.blockCopyPaste;
+      el('set-cp-max').value = m.maxCopyPasteAttempts || 3;
+      el('set-reveal').checked = !!m.revealHiddenFailures;
+      const at = Number(m.scheduledStartAt || 0);
+      el(at ? 'set-start-scheduled' : 'set-start-manual').checked = true;
+      el('set-start-at').min = toLocalInput(earliestStart());
+      el('set-start-at').value = toLocalInput(at ? new Date(at * 1000) : earliestStart());
+      ['set-timed', 'set-duration', 'set-fs', 'set-cp'].forEach(id => { el(id).disabled = live; });
+      el('set-start-section').style.display = live ? 'none' : '';
+      el('exam-settings-lock').textContent = live ? 'Time limit, fullscreen and copy & paste are locked while the exam runs.' : '';
+      el('exam-settings-err').style.display = 'none';
+      pop.hidden = false;
+      mentor._settingsRefresh();
+      const onKey = e => { if (e.key === 'Escape') mentor.closeSettings(); };
+      const onOutside = e => {
+        if (!pop.contains(e.target) && !e.target.closest('#btn-exam-settings, #mentor-schedule-chip, #paper-menu, .exam-modal')) mentor.closeSettings();
+      };
+      mentor._settingsOff = () => {
+        document.removeEventListener('keydown', onKey, true);
+        document.removeEventListener('mousedown', onOutside, true);
+      };
+      document.addEventListener('keydown', onKey, true);
+      document.addEventListener('mousedown', onOutside, true);
+      setTimeout(() => { const first = pop.querySelector('input:not(:disabled)'); if (first) first.focus(); }, 30);
+    },
+
+    closeSettings() {
+      const pop = el('exam-settings-pop');
+      if (pop) pop.hidden = true;
+      if (mentor._settingsOff) { mentor._settingsOff(); mentor._settingsOff = null; }
+    },
+
+    // Shows the inputs that belong to the switches that are on.
+    _settingsRefresh() {
+      const show = (id, on) => { const node = el(id); if (node) node.style.display = on ? '' : 'none'; };
+      const scheduled = el('set-start-scheduled').checked;
+      show('set-duration-wrap', el('set-timed').checked);
+      show('set-fs-wrap', el('set-fs').checked);
+      show('set-cp-wrap', el('set-cp').checked);
+      show('set-start-at-wrap', scheduled);
+      const at = Number(state.mentor.scheduledStartAt || 0);
+      const note = el('set-start-note');
+      if (!note) return;
+      if (!scheduled) note.textContent = 'You start the exam yourself with the Start Exam button.';
+      else if (at && state.mentor.scheduleReady) note.textContent = 'Confirmed: the exam opens by itself at this time. Changing the paper needs a new confirmation.';
+      else note.textContent = 'After saving, click “Confirm schedule”. Until you do, students wait even when the time arrives.';
+    },
+
+    async saveSettings() {
+      const m = state.mentor;
+      const live = m.status === 'live';
+      const fail = message => {
+        const box = el('exam-settings-err');
+        box.textContent = message;
+        box.style.display = 'block';
+      };
+      const whole = (id, low, high, label) => {
+        const value = parseInt(el(id).value, 10);
+        if (!Number.isFinite(value) || value < low || value > high) { fail(`${label} must be between ${low} and ${high}.`); return null; }
+        return value;
+      };
+      const patch = { revealHiddenFailures: el('set-reveal').checked };
+      const exits = whole('set-fs-max', 1, 20, 'Maximum fullscreen exits');
+      const tries = whole('set-cp-max', 1, 50, 'Maximum copy & paste attempts');
+      if (exits === null || tries === null) return;
+      patch.maxFullscreenExits = exits;
+      patch.maxCopyPasteAttempts = tries;
+      if (!live) {
+        const minutes = whole('set-duration', 1, 300, 'The time limit');
+        if (minutes === null) return;
+        Object.assign(patch, { timed: el('set-timed').checked, duration: minutes, fullscreenMode: el('set-fs').checked, blockCopyPaste: el('set-cp').checked });
+      }
+      let when = null;
+      const scheduled = !live && el('set-start-scheduled').checked;
+      if (scheduled) {
+        when = el('set-start-at').value ? new Date(el('set-start-at').value).getTime() : NaN;
+        // Only a time the mentor actually changed has to be in the future; an
+        // unchanged one must not block saving the other settings.
+        const changed = !Number.isFinite(when) || Math.floor(when / 1000) !== Number(m.scheduledStartAt || 0);
+        if (!Number.isFinite(when) || (changed && when < mentor._serverNow() + 60 * 1000)) { fail('Pick a start time at least a minute from now.'); return; }
+      }
+      const save = el('btn-save-settings');
+      save.disabled = true;
+      try {
+        const res = await apiCall(`/api/exam/room/${m.roomId}/settings`, 'POST', { mentorId: m.mentorId, settings: patch });
+        if (res.status !== 'ok') { fail(res.error || 'Could not save the settings.'); return; }
+        Object.assign(m, patch);
+        if (!live) {
+          const current = Number(m.scheduledStartAt || 0);
+          const epoch = scheduled ? Math.floor(when / 1000) : 0;
+          if (epoch !== current) {
+            const sched = await apiCall(`/api/exam/room/${m.roomId}/schedule`, 'POST', {
+              mentorId: m.mentorId,
+              scheduledStartAt: epoch || null,
+              ready: epoch && current ? !!m.scheduleReady : false,   // a new time keeps an existing confirmation
+              ...tzInfo(when || Date.now()),
+            });
+            if (sched.status !== 'ok') { fail(sched.error || 'The settings were saved, but the start time could not be changed.'); return; }
+            m.scheduledStartAt = sched.scheduledStartAt ? Number(sched.scheduledStartAt) : null;
+            m.scheduleReady = !!sched.scheduleReady;
+            if (sched.mail) setTimeout(() => reportMentorMail(sched.mail), 3300);
+          }
+        }
+        mentor.closeSettings();
+        mentor._renderSchedule();
+        showExamToast('Settings saved');
+      } finally {
+        save.disabled = false;
+      }
+    },
+
+    // ── Discard ────────────────────────────────────────────────────────────
+    // One teardown for every way a room stops being the mentor's current room.
+    _teardownMentorRoom() {
+      ['participantInterval', 'lbInterval', 'timerInterval', 'scheduleTimer'].forEach(key => {
+        clearInterval(state.mentor[key]);
+        state.mentor[key] = null;
       });
-      if (res.status !== 'ok') {
-        showExamAlert(res.error || 'Could not clear the schedule.', { title: 'Schedule', danger: true });
+      mentor._clearPendingDeletes();
+      mentor.closeSettings();
+      mentor.closePaperMenu();
+      if (typeof mentor._cleanupMentorMiniEditors === 'function') mentor._cleanupMentorMiniEditors();
+      clearExamSession('mentor');
+      try {
+        localStorage.removeItem('exam_mentor_id');
+        localStorage.removeItem('exam_room_id');
+      } catch (e) { /* storage unavailable */ }
+      Object.assign(state.mentor, {
+        roomId: null, roomIdToken: '', title: '', questions: [], datasets: [], pendingPaper: null, currentQId: null,
+        renderedRoomId: null, status: 'waiting', startedAt: null, scheduledStartAt: null, scheduleReady: false,
+        revealHiddenFailures: false, lbRowsById: {}, lbPrev: null, lb: null, lastSavedBody: null, participantCount: 0,
+      });
+    },
+
+    async discardPaper() {
+      const m = state.mentor;
+      if (m.isPlayback || m.status !== 'waiting' || !m.roomId) return;
+      mentor.closePaperMenu();
+      const targetRoom = m.roomId;
+      const joined = Number(m.participantCount || 0);
+      const message = `Discard “${m.title || 'this exam'}”?\\n\\nThe paper, its datasets and images${joined ? ` and the ${joined} student${joined === 1 ? '' : 's'} who already joined` : ''} are deleted permanently.${m.scheduleReady ? '\\n\\nThe invite link and email you already have will stop working.' : ''}\\n\\nThis cannot be undone.`;
+      if (!(await showExamConfirm(message, { title: 'Discard paper', danger: true, confirmText: 'Discard paper', cancelText: 'Keep editing' }))) return;
+      // The exam may have started while the dialog was open (a scheduled start).
+      if (m.roomId !== targetRoom) return;
+      if (m.status !== 'waiting') {
+        showExamAlert('The exam has already started, so the paper can no longer be discarded.', { title: 'Discard unavailable' });
         return;
       }
-      state.mentor.scheduledStartAt = null;
-      state.mentor.scheduleReady = false;
-      const input = el('mentor-schedule-input');
-      if (input) { input.dataset.dirty = ''; input.value = ''; }
-      mentor._renderSchedule();
+      const res = await apiCall(`/api/exam/room/${targetRoom}`, 'DELETE', { mentorId: m.mentorId });
+      if (res.code === 'STARTED') {
+        showExamAlert('The exam has already started, so the paper can no longer be discarded.', { title: 'Discard unavailable' });
+        return;
+      }
+      if (res.status !== 'ok' && !roomIsGone(res)) {
+        showExamAlert(res.error || 'Could not discard the paper. Nothing was deleted; try again.', { title: 'Discard Failed', danger: true });
+        return;
+      }
+      mentor._teardownMentorRoom();
+      showRoleSelection();
+      showExamToast('Paper discarded');
     },
 
     _updateStatusUI(status) {
       state.mentor.status = status;
       setTimeout(() => mentor._renderSchedule(), 0);
+      const waitingNow = status === 'waiting' && !state.mentor.isPlayback;
+      const hideWhen = (id, hidden) => { const node = el(id); if (node) node.style.display = hidden ? 'none' : ''; };
+      hideWhen('btn-discard-paper', !waitingNow);
+      hideWhen('paper-menu-discard', !waitingNow);
+      hideWhen('btn-exam-settings', status === 'ended' || state.mentor.isPlayback);
+      hideWhen('btn-paper-menu', state.mentor.isPlayback);
+      const paperButton = el('btn-paper-menu');
+      if (paperButton) {
+        let seen = false;
+        try { seen = !!localStorage.getItem('codeleaf.paperMenuSeen'); } catch (e) { /* storage unavailable */ }
+        paperButton.classList.toggle('is-new', !seen);
+      }
       const chips = [el('mentor-status-chip'), el('mentor-sidebar-chip')];
       chips.forEach(chip => {
         if (!chip) return;
@@ -18959,7 +19462,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       clearInterval(state.mentor.timerInterval);
       state.mentor.timerInterval = setInterval(() => {
-        const elapsed = Math.floor((Date.now() / 1000) - startedAt);
+        const elapsed = Math.floor((mentor._serverNow() / 1000) - startedAt);
         const remaining = (duration * 60) - elapsed;
         const timerEl = el('mentor-timer-display');
         if (!timerEl) return;
@@ -19030,15 +19533,72 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       mentor._saveQuestions();
     },
 
+    // Deleting hides the question at once but only tells the server after the
+    // undo window, so Undo needs no server work and nothing is lost or re-frozen.
     deleteQuestion(qId) {
-      state.mentor.questions = state.mentor.questions.filter(q => q.id !== qId);
+      const shown = state.mentor.questions.findIndex(q => q.id === qId);
+      if (shown < 0) return;
+      // The position is recorded in the full list (visible questions plus any
+      // delete still inside its undo window), so several quick deletes can be
+      // undone in any order and still land where they were.
+      const index = mentor._payloadQuestions().findIndex(q => q.id === qId);
+      const [removed] = state.mentor.questions.splice(shown, 1);
+      const entry = { q: removed, index, roomId: state.mentor.roomId, timer: null, toast: null };
+      state.mentor.pendingDeletes.push(entry);
       if (state.mentor.currentQId === qId) {
         state.mentor.currentQId = null;
-        el('mentor-qeditor').innerHTML = '<div class="exam-qeditor-empty" id="mentor-qeditor-empty"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.5"><path stroke-linecap="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg><div style="font-size:13px;color:var(--text3);text-align:center;font-family:\\'JetBrains Mono\\',monospace">// Select or add a question to edit it</div></div>';
+        if (typeof mentor._cleanupMentorMiniEditors === 'function') mentor._cleanupMentorMiniEditors();
+        const editor = el('mentor-qeditor');
+        if (editor && MENTOR_QEDITOR_EMPTY) editor.innerHTML = MENTOR_QEDITOR_EMPTY;
       }
       mentor._renderQList();
       mentor._updateQCounts();
-      mentor._saveQuestions();
+      entry.toast = showUndoToast(`Question ${index + 1} deleted`, () => mentor._undoDelete(entry), UNDO_WINDOW_MS);
+      entry.timer = setTimeout(() => mentor._commitDelete(entry), UNDO_WINDOW_MS);
+    },
+
+    _undoDelete(entry) {
+      clearTimeout(entry.timer);
+      const at = state.mentor.pendingDeletes.indexOf(entry);
+      if (at < 0 || entry.roomId !== state.mentor.roomId) return;
+      state.mentor.pendingDeletes.splice(at, 1);
+      const before = state.mentor.pendingDeletes.filter(other => other.index < entry.index).length;
+      state.mentor.questions.splice(Math.min(Math.max(0, entry.index - before), state.mentor.questions.length), 0, entry.q);
+      mentor._renderQList();
+      mentor._updateQCounts();
+      mentor.selectQuestion(entry.q.id);
+    },
+
+    async _commitDelete(entry) {
+      const at = state.mentor.pendingDeletes.indexOf(entry);
+      if (at < 0) return;
+      state.mentor.pendingDeletes.splice(at, 1);
+      if (entry.toast) entry.toast.dismiss();   // the window is over: Undo no longer applies
+      if (entry.roomId === state.mentor.roomId) await mentor._saveQuestions();
+    },
+
+    _clearPendingDeletes() {
+      (state.mentor.pendingDeletes || []).forEach(entry => {
+        clearTimeout(entry.timer);
+        if (entry.toast) entry.toast.dismiss();
+      });
+      state.mentor.pendingDeletes = [];
+    },
+
+    // Make every pending delete final (before starting, confirming or leaving).
+    async flushPendingDeletes() {
+      const entries = state.mentor.pendingDeletes || [];
+      if (!entries.length) return;
+      mentor._clearPendingDeletes();
+      await mentor._saveQuestions();
+    },
+
+    // What the server should hold: the list plus any delete still inside its undo window.
+    _payloadQuestions() {
+      const list = state.mentor.questions.slice();
+      [...(state.mentor.pendingDeletes || [])].sort((a, b) => a.index - b.index)
+        .forEach(entry => list.splice(Math.min(entry.index, list.length), 0, entry.q));
+      return list;
     },
 
     _renderQList() {
@@ -19928,12 +20488,27 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     async _saveQuestions() {
-      if (!state.mentor.roomId || !state.mentor.mentorId) return;
-      await apiCall(`/api/exam/room/${state.mentor.roomId}/questions`, 'POST', {
-        mentorId: state.mentor.mentorId,
-        questions: state.mentor.questions,
-      });
-      mentor._updateQCounts();
+      if (!state.mentor.roomId || !state.mentor.mentorId) return false;
+      const roomId = state.mentor.roomId;
+      const run = async () => {
+        if (roomId !== state.mentor.roomId) return false;
+        const questions = mentor._payloadQuestions();
+        const body = JSON.stringify(questions);
+        if (body === state.mentor.lastSavedBody) return true;      // nothing changed since the last save
+        const res = await apiCall(`/api/exam/room/${roomId}/questions`, 'POST', { mentorId: state.mentor.mentorId, questions });
+        if (!res || res.status !== 'ok') {
+          showExamToast((res && res.error) ? `Could not save the paper: ${res.error}` : 'Could not save the paper. Check your connection.');
+          return false;
+        }
+        state.mentor.lastSavedBody = body;
+        mentor._updateQCounts();
+        if (typeof res.scheduleReady === 'boolean') mentor._setScheduleReady(res.scheduleReady);
+        return true;
+      };
+      // Saves run one after another, so an older answer can never overwrite a newer list.
+      const queued = (state.mentor.saveChain || Promise.resolve()).then(run, run);
+      state.mentor.saveChain = queued.catch(() => false);
+      return queued;
     },
 
     async runSqlPreview(qId) {
@@ -20220,9 +20795,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     // Freeze expected answers for every question (shared by Start and
     // Schedule). Resolves false when the mentor chooses to go back.
     async _prepareQuestions({ button = null, verb = 'starting the exam' } = {}) {
-      const btn = button;
-      const btnOriginal = btn ? btn.innerHTML : '';
       const freezeFailures = [];
+      const progress = createButtonProgress(button);
+      const totalUnits = state.mentor.questions.length + 1;   // one per question, plus saving
       const qLabel = (q) => {
         const n = state.mentor.questions.indexOf(q);
         const title = (q.title || '').replace(/\\s+/g, ' ').trim();
@@ -20232,8 +20807,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       // Auto-generate and freeze expected outputs for every question type
       try {
-        for (const q of state.mentor.questions) {
-          if (btn) { btn.disabled = true; btn.textContent = `Freezing: ${qLabel(q)}`.slice(0, 40); }
+        for (const [qIndex, q] of state.mentor.questions.entries()) {
+          progress.update(qIndex, totalUnits, `Preparing Q${qIndex + 1} of ${state.mentor.questions.length}`);
 
           if (isDataQuestion(q)) {
             if (q.answerFrozen) continue;
@@ -20271,7 +20846,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
               continue;
             }
             const langs = q.allowedLanguages && q.allowedLanguages.length ? q.allowedLanguages : ['python'];
-            for (const lang of langs) {
+            for (const [langIndex, lang] of langs.entries()) {
+              progress.update(qIndex + langIndex / langs.length, totalUnits, `Q${qIndex + 1} · ${lang.toUpperCase()}`);
               clearGenerationLog(q.id);
               const tpl = (q.templates && q.templates[lang]) ? q.templates[lang] : null;
               const editorialCode = tpl ? tpl.editorialCode : '';
@@ -20309,11 +20885,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           }
         }
 
+        progress.update(state.mentor.questions.length, totalUnits, 'Saving');
         await mentor._saveQuestions();
         mentor._renderQList();
         if (state.mentor.currentQId) mentor._renderQEditor(state.mentor.currentQId);
       } finally {
-        if (btn) { btn.disabled = false; btn.innerHTML = btnOriginal; }
+        progress.done();
       }
 
       const unfrozen = state.mentor.questions.filter(q => isDataQuestion(q) && !q.answerFrozen);
@@ -20331,22 +20908,54 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       return true;
     },
 
+    // The top-bar button: Start Exam, Confirm schedule or Start now, depending on
+    // the schedule. A pending schedule can never be skipped by accident.
     async startExam() {
       if (state.mentor.questions.length === 0) {
         showExamAlert('Add at least one question before starting the exam.', { title: 'No Questions', danger: true });
         return;
       }
-      if (!(await mentor._prepareQuestions({ button: el('btn-start-exam'), verb: 'starting the exam' }))) return;
+      const at = Number(state.mentor.scheduledStartAt || 0);
+      const pending = at && at * 1000 > mentor._serverNow();
+      if (pending && !state.mentor.scheduleReady) return mentor.confirmSchedule();
+      if (pending) return mentor.startExamNow();
+      return mentor._startExamRequest(false);
+    },
 
+    async startExamNow() {
+      const at = Number(state.mentor.scheduledStartAt || 0);
+      if (at && at * 1000 > mentor._serverNow()) {
+        const ok = await showExamConfirm(`This exam is scheduled for ${fmtWhen(at)}.\\n\\nStarting now lets every waiting student in immediately and removes the schedule.`, {
+          title: 'Start now?', danger: true, confirmText: 'Start now', cancelText: 'Keep the schedule',
+        });
+        if (!ok) return;
+        return mentor._startExamRequest(true);
+      }
+      return mentor._startExamRequest(false);
+    },
+
+    async _startExamRequest(overrideSchedule) {
+      await mentor.flushPendingDeletes();
+      if (!(await mentor._prepareQuestions({ button: el('btn-start-exam'), verb: 'starting the exam' }))) return;
       const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/start`, 'POST', {
         mentorId: state.mentor.mentorId,
+        overrideSchedule: !!overrideSchedule,
         ...tzInfo(),
       });
       if (res.status === 'ok') {
         state.mentor.startedAt = res.startedAt;
+        state.mentor.scheduledStartAt = null;
+        state.mentor.scheduleReady = false;
         mentor._updateStatusUI('live');
         reportMentorMail(res.mail);
+        return;
       }
+      if (res.code === 'SCHEDULED') {
+        // The server knows about a schedule this page did not (another tab changed it).
+        state.mentor.scheduledStartAt = Number(res.scheduledStartAt) || null;
+        return mentor.startExamNow();
+      }
+      showExamAlert(res.error || 'Could not start the exam.', { title: 'Start Failed', danger: true });
     },
 
     async emailDetails() {
@@ -20376,21 +20985,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
     },
 
-    async deleteRoom() {
-      if (!(await showExamConfirm('Are you sure you want to completely close and delete this exam room?\\n\\nAll room data and student submissions will be permanently wiped from the database.', { title: 'Delete Exam Room', danger: true, confirmText: 'Delete Room', cancelText: 'Cancel' }))) return;
-      const res = await apiCall(`/api/exam/room/${state.mentor.roomId}?mentorId=${state.mentor.mentorId}`, 'DELETE');
-      if (res.status === 'ok') {
-        clearInterval(state.mentor.participantInterval);
-        clearInterval(state.mentor.lbInterval);
-        clearInterval(state.mentor.timerInterval);
-        localStorage.removeItem('exam_room_id');
-        localStorage.removeItem('exam_mentor_id');
-        showPanel('exam-mentor-create-panel');
-      } else {
-        showExamAlert(res.error || 'Failed to delete room', { title: 'Delete Failed', danger: true });
-      }
-    },
-
     // ── Participants Polling ───────────────────────────────────────────────
 
     _startParticipantPoll() {
@@ -20406,7 +21000,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const res = await apiCall(`/api/exam/room/${roomId}?participantsLimit=${PARTICIPANT_PANEL_LIMIT}`);
       if (res.status === 'ok') {
         renderParticipants(res.participants || [], 'mentor-participants-body', 'mentor-participants-count', res.participantCount);
+        state.mentor.participantCount = Number(res.participantCount || 0);
         if (res.meta) {
+          mentor._applyServerSettings(res.meta);
           mentor._applyServerSchedule(res.meta);
           if (res.meta.status === 'live' && state.mentor.status === 'waiting') {
             // The scheduled start happened (this poll may have triggered it).
@@ -20532,6 +21128,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       // Rows arrive already ordered (by the server, or by _renderPlaybackPage).
       const sorted = data;
+      // Remember the rows by student: View and Remove look the student up here
+      // (the live leaderboard is paged on the server, so there is no full list).
+      state.mentor.lbRowsById = state.mentor.lbRowsById || {};
+      sorted.forEach(row => { state.mentor.lbRowsById[String(row.studentId)] = row; });
       const totalQuestions = (state.mentor.questions || []).length;
 
       // FLIP, step 1: remember where each student's row is and what rank it
@@ -20694,23 +21294,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     async cleanupRoom() {
       if (state.mentor.isPlayback) {
         state.mentor.isPlayback = false;
-        state.mentor.roomId = null;
-        state.mentor.title = null;
-        state.mentor.status = null;
-        state.mentor.questions = [];
+        mentor._teardownMentorRoom();
         state.mentor.participants = [];
         state.mentor.leaderboardData = [];
         state.mentor.offlineSubmissions = {};
         showRoleSelection();
         return;
       }
-      if (!(await showExamConfirm('Delete all room data from Redis? This cannot be undone.', { title: 'Clear Room Data', danger: true, confirmText: 'Delete Data', cancelText: 'Cancel' }))) return;
-      await apiCall(`/api/exam/room/${state.mentor.roomId}/cleanup`, 'DELETE', {
-        mentorId: state.mentor.mentorId,
-      });
-      localStorage.removeItem('exam_mentor_id');
-      localStorage.removeItem('exam_room_id');
-      clearExamSession('mentor');
+      if (!(await showExamConfirm('Delete this exam and all its data (questions, datasets, images and every student\\'s answers)? This cannot be undone. Download the archive first if you need the results.', { title: 'Delete Exam Data', danger: true, confirmText: 'Delete Data', cancelText: 'Cancel' }))) return;
+      const res = await apiCall(`/api/exam/room/${state.mentor.roomId}/cleanup`, 'DELETE', { mentorId: state.mentor.mentorId });
+      if (res.status !== 'ok' && !roomIsGone(res)) {
+        showExamAlert(res.error || 'Could not delete the exam data. Nothing was removed; try again.', { title: 'Delete Failed', danger: true });
+        return;
+      }
+      mentor._teardownMentorRoom();
       showRoleSelection();
     },
 
@@ -20883,7 +21480,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     async removeStudent(studentId, studentName) {
       if (!studentName) {
-        const found = (state.mentor.leaderboardData || []).find(x => x.studentId === studentId);
+        const found = mentor._leaderboardRow(studentId);
         studentName = found ? found.name : 'this student';
       }
       if (!(await showExamConfirm(`Are you sure you want to remove ${studentName} from the test?\\n\\nThey will be blocked and notified immediately.`, { title: 'Remove Student', danger: true, confirmText: 'Remove', cancelText: 'Cancel' }))) return;
@@ -20949,9 +21546,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     // ── Submission Viewing ───────────────────────────────────────────────────
 
+    _leaderboardRow(studentId) {
+      const id = String(studentId);
+      return (state.mentor.lbRowsById || {})[id]
+        || (state.mentor.leaderboardData || []).find(x => String(x.studentId) === id)
+        || null;
+    },
+
     async viewSubmission(studentId) {
-      const student = (state.mentor.leaderboardData || []).find(x => x.studentId === studentId);
-      if (!student) return;
+      // Never fail silently: even without a cached row, fetch the submissions.
+      const student = mentor._leaderboardRow(studentId) || { studentId, name: 'Student', rollNo: '' };
 
       let submissions = {};
       if (state.mentor.isPlayback) {
@@ -20970,7 +21574,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.mentor.viewingStudent = student;
       state.mentor.viewingSubmissions = submissions;
       
-      el('mentor-sub-title').textContent = `Viewing Submission: ${student.name} (${student.rollNo})`;
+      el('mentor-sub-title').textContent = `Viewing Submission: ${student.name}${student.rollNo ? ` (${student.rollNo})` : ''}`;
       
       // Initialize read-only editor if not exists
       if (!state.mentor.submissionEditor) {
@@ -21340,6 +21944,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     initWaitingRoom(roomId, roomTitle) {
+      state.student.roomTitle = roomTitle || roomId;
       if (el('wait-room-id-display')) el('wait-room-id-display').textContent = fmtRoomId(roomId);
       if (el('wait-room-name')) el('wait-room-name').textContent = roomTitle || roomId;
       if (el('wait-room-title')) el('wait-room-title').textContent = roomTitle || roomId;
@@ -21352,6 +21957,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       clearInterval(state.student.pollInterval);
       const tick = async () => {
         const res = await apiCall(`/api/exam/room/${roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
+        if (roomIsGone(res)) { studentNS._roomGone(); return; }
         if (res.status === 'ok') {
           if (isStudentKicked(res.kicked, state.student.studentId)) {
             const reason = res.kicked[state.student.studentId];
@@ -21362,6 +21968,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             return;
           }
           renderParticipants(res.participants || [], 'wait-participants-body', 'wait-participants-count', res.participantCount);
+          if (res.meta && res.meta.status === 'ended') {
+            clearInterval(state.student.pollInterval);
+            studentNS._clearWaitSchedule();
+            showPanel('exam-thankyou-panel');
+            return;
+          }
           if (res.meta && res.meta.status === 'live') {
             clearInterval(state.student.pollInterval);
             studentNS._clearWaitSchedule();
@@ -21376,53 +21988,104 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       tick();
     },
 
+    // The mentor discarded the exam while this student was waiting or writing.
+    _roomGone() {
+      clearInterval(state.student.pollInterval);
+      clearInterval(state.student.timerInterval);
+      clearInterval(state.student.fullscreenWatchInterval);
+      clearTimeout(state.student.autoSaveTimeout);
+      studentNS._clearWaitSchedule();
+      state.student.roomId = null;
+      clearExamSession('student');
+      try {
+        localStorage.removeItem('exam_student_id');
+        localStorage.removeItem('exam_student_room');
+      } catch (e) { /* storage unavailable */ }
+      showExamToast('The mentor cancelled this exam.');
+      resetStudentState();
+      showRoleSelection();
+    },
+
     _clearWaitSchedule() {
       clearInterval(state.student.waitCountdown);
       clearTimeout(state.student.waitStartTimer);
       clearTimeout(state.student.waitWarmTimer);
+      clearTimeout(state.student.waitRetryTimer);
       state.student.waitCountdown = null;
       state.student.scheduleWatchAt = null;
+      state.student.waitScheduleKey = null;
+      state.student.waitStartingSince = null;
       const box = el('wait-schedule');
       if (box) box.hidden = true;
+      const status = el('wait-status-text');
+      if (status) status.innerHTML = '// Waiting for the mentor to start the exam...<span class="exam-blink">_</span>';
     },
 
-    // A scheduled exam: show a countdown, poll once just after the start (with
-    // jitter so a full class does not arrive in the same instant), and warm a
-    // server instance once, at a random moment 30-150 s before the start.
+    // Waiting-room state, derived from the server on every poll:
+    //   no schedule, or schedule not yet confirmed -> "not started yet" (no timer)
+    //   confirmed schedule in the future            -> countdown to the start
+    //   confirmed schedule just reached             -> "Starting…" for a short, bounded time
+    // The countdown only appears once the mentor has confirmed the exam, so a
+    // mentor who leaves the paper editor never leaves students on a clock.
     _updateWaitSchedule(roomId, meta) {
-      const box = el('wait-schedule');
       const at = Number(meta.scheduledStartAt || 0);
+      const ready = String(meta.scheduleReady) === '1' || meta.scheduleReady === true;
       if (meta.serverTime) state.student.clockOffset = Number(meta.serverTime) * 1000 - Date.now();
-      if (!at) {
-        studentNS._clearWaitSchedule();
+      const serverNow = () => Date.now() + (Number(state.student.clockOffset) || 0);
+      const box = el('wait-schedule');
+      const status = el('wait-status-text');
+      const BLINK = '<span class="exam-blink">_</span>';
+      const key = (at && ready) ? String(at) : '';
+
+      if (!key) {
+        // Not started: hide any previous countdown and stop its timers.
+        if (state.student.waitScheduleKey) studentNS._clearWaitSchedule();
+        if (box) box.hidden = true;
+        if (status) {
+          status.innerHTML = at
+            ? '// The exam has not been started yet. The mentor is still preparing it' + BLINK
+            : '// The exam has not been started yet. Waiting for the mentor' + BLINK;
+        }
         return;
       }
-      const serverNow = () => Date.now() + (Number(state.student.clockOffset) || 0);
+
       const render = () => {
         const remaining = at * 1000 - serverNow();
         if (el('wait-schedule-label')) el('wait-schedule-label').textContent = `Starts automatically · ${fmtWhen(at)}`;
-        if (el('wait-schedule-countdown')) el('wait-schedule-countdown').textContent = remaining > 0 ? fmtCountdown(remaining) : 'Starting…';
-        if (el('wait-status-text')) {
-          el('wait-status-text').innerHTML = remaining > -60000
-            ? '// Stay on this page: the exam opens automatically<span class="exam-blink">_</span>'
-            : '// Waiting for the mentor to start the exam...<span class="exam-blink">_</span>';
+        if (remaining > 0) {
+          state.student.waitStartingSince = null;
+          if (el('wait-schedule-countdown')) el('wait-schedule-countdown').textContent = fmtCountdown(remaining);
+          if (status) status.innerHTML = '// Stay on this page: the exam opens automatically' + BLINK;
+          if (box) box.hidden = false;
+          return;
+        }
+        // Start time reached. "Starting…" is only shown briefly; if the exam
+        // has not opened shortly after, fall back to the plain waiting state.
+        if (!state.student.waitStartingSince) state.student.waitStartingSince = Date.now();
+        if (Date.now() - state.student.waitStartingSince < 90000) {
+          if (el('wait-schedule-countdown')) el('wait-schedule-countdown').textContent = 'Starting…';
+          if (status) status.innerHTML = '// The exam is starting' + BLINK;
+          if (box) box.hidden = false;
+        } else {
+          if (box) box.hidden = true;
+          if (status) status.innerHTML = '// Waiting for the mentor to start the exam...' + BLINK;
         }
       };
-      if (box) box.hidden = false;
-      if (state.student.scheduleWatchAt === at) return;
+
+      if (state.student.waitScheduleKey === key) { render(); return; }
+      studentNS._clearWaitSchedule();
+      state.student.waitScheduleKey = key;
       state.student.scheduleWatchAt = at;
-      clearInterval(state.student.waitCountdown);
       state.student.waitCountdown = setInterval(render, 1000);
       render();
       const msUntil = at * 1000 - serverNow();
       const MAX_TIMEOUT = 2147000000;
-      clearTimeout(state.student.waitStartTimer);
       if (msUntil < MAX_TIMEOUT) {
+        // Poll just after the start, with jitter so a class does not arrive at once.
         state.student.waitStartTimer = setTimeout(() => {
           if (state.student.waitTick) state.student.waitTick();
         }, Math.max(0, msUntil) + 400 + Math.random() * 2600);
       }
-      clearTimeout(state.student.waitWarmTimer);
       const warmIn = msUntil - (30000 + Math.random() * 120000);
       if (msUntil > 20000 && warmIn < MAX_TIMEOUT) {
         state.student.waitWarmTimer = setTimeout(() => {
@@ -21433,13 +22096,27 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     async initExam(roomId) {
       const res = await apiCall(`/api/exam/room/${roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
-      if (res.status !== 'ok') return;
+      if (roomIsGone(res)) { studentNS._roomGone(); return; }
+      if (res.status !== 'ok') {
+        // Transient failure: go back to waiting, which keeps polling.
+        clearTimeout(state.student.waitRetryTimer);
+        state.student.waitRetryTimer = setTimeout(() => studentNS.initWaitingRoom(roomId, state.student.roomTitle || roomId), 3000);
+        return;
+      }
       if (isStudentKicked(res.kicked, state.student.studentId)) {
         const reason = res.kicked[state.student.studentId];
         await studentNS.autoSaveAllResponses();
         studentNS.handleKicked(reason);
         return;
       }
+      if (res.meta && res.meta.status === 'ended') { showPanel('exam-thankyou-panel'); return; }
+      if (!res.meta || res.meta.status !== 'live' || !(res.questions || []).length) {
+        // Not started (or the paper is not delivered yet): keep waiting.
+        clearTimeout(state.student.waitRetryTimer);
+        state.student.waitRetryTimer = setTimeout(() => studentNS.initWaitingRoom(roomId, (res.meta && res.meta.title) || roomId), 3000);
+        return;
+      }
+      if (res.meta.serverTime) state.student.clockOffset = Number(res.meta.serverTime) * 1000 - Date.now();
 
       state.student.roomId = roomId;
       state.student.questions = res.questions || [];
@@ -21519,7 +22196,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       clearInterval(state.student.pollInterval);
       state.student.pollInterval = setInterval(async () => {
         const statusRes = await apiCall(`/api/exam/room/${roomId}/status?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(statusRes);
+        if (roomIsGone(statusRes)) { studentNS._roomGone(); return; }
         if (statusRes.status === 'ok') {
+          if (statusRes.serverTime) state.student.clockOffset = Number(statusRes.serverTime) * 1000 - Date.now();
           if (isStudentKicked(statusRes.kicked, state.student.studentId)) {
             const reason = statusRes.kicked[state.student.studentId];
             clearInterval(state.student.pollInterval);
@@ -21617,7 +22296,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       clearInterval(state.student.timerInterval);
       state.student.timerInterval = setInterval(() => {
-        const elapsed = Math.floor((Date.now() / 1000) - startedAt);
+        const elapsed = Math.floor(((Date.now() + (Number(state.student.clockOffset) || 0)) / 1000) - startedAt);
         const remaining = (durationMin * 60) - elapsed;
         timerEl.textContent = formatTime(Math.max(0, remaining));
         timerEl.style.color = remaining <= 60 ? 'var(--red)' : remaining <= 300 ? 'var(--yellow)' : 'var(--green2)';
@@ -21847,6 +22526,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       state.student.currentQIdx = idx;
       const q = qs[idx];
+      studentNS.resetConsoleForQuestion();
 
       // Update header
       let typeLabel = 'QUERY';
@@ -21891,6 +22571,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
         if (isQuery) {
           el('student-console-title-text').textContent = 'Query Output Comparison';
+          el('student-console-title-text').style.display = '';
           el('student-console-tabs-bar').style.display = 'none';
           el('student-pane-left-title').textContent = 'Your Output';
           el('student-pane-right-title').textContent = 'Expected Output (Preview)';
@@ -21926,7 +22607,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           studentNS._fetchExpectedPreview(q.id);
         } else {
           // Coding question
-          el('student-console-title-text').textContent = 'Coding Console';
+          // The tabs (Test Result / Case N / Custom Input) are the console's
+          // header; a "Coding Console" title next to them only repeated it.
+          el('student-console-title-text').textContent = '';
+          el('student-console-title-text').style.display = 'none';
+          el('student-console-tabs-bar').style.marginLeft = '0';
           el('student-console-tabs-bar').style.display = 'flex';
 
           // Populate allowed languages select dropdown
@@ -22219,6 +22904,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const res = await runExamSql(state.student.roomId, datasetIds, query, 10000, { signal: execution.controller.signal });
         if (studentExecutionStopped(execution)) return;
         setStudentRunButton(false);
+        if (!studentNS.isCurrentQ(q)) return;
         if (res.status === 'ok') {
           state.student.sqlResult = res;
           q._studentResult = res;
@@ -22273,8 +22959,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             };
             state.student.hasRunOnce = true;
             customProgress.finish('done', 'Execution finished');
-            studentNS.initConsoleTabs();
-            studentNS.selectConsoleTab('custom');
+            if (studentNS.isCurrentQ(q)) {
+              studentNS.initConsoleTabs();
+              studentNS.selectConsoleTab('custom');
+            }
           } else {
             customProgress.finish(customResult.aborted ? 'stopped' : 'error', customResult.aborted ? 'Execution stopped' : 'Execution failed');
             if (!customResult.aborted) showExamAlert('Failed to run: ' + (customResult.error || 'Unknown error'), { title: 'Run Failed', danger: true });
@@ -22304,8 +22992,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           // No sample cases: just show what the program printed.
           state.student.runResults[`${q.id}-custom`] = sampled.plain || { stdout: '', stderr: '', code: 0 };
           runProgress.finish('done', 'Execution finished');
-          studentNS.initConsoleTabs();
-          studentNS.selectConsoleTab('custom');
+          if (studentNS.isCurrentQ(q)) {
+            studentNS.initConsoleTabs();
+            studentNS.selectConsoleTab('custom');
+          }
           finishStudentExecutionCard();
           return;
         }
@@ -22316,9 +23006,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             code: c.verdict === 'Accepted' || c.verdict === 'Wrong Answer' ? 0 : 1
           };
         });
-        runProgress.finish('done', `${sampled.passed}/${sampled.total} sample cases match`);
-        studentNS.initConsoleTabs();
-        studentNS.selectConsoleTab('result');
+        runProgress.finish('done', 'Sample run finished');
+        if (studentNS.isCurrentQ(q)) {
+          studentNS.initConsoleTabs();
+          studentNS.selectConsoleTab('result');
+        }
         finishStudentExecutionCard();
         return;
       }
@@ -22343,6 +23035,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
       el('student-run-btn').disabled = false;
+      if (!studentNS.isCurrentQ(q)) return;
 
       if (res.status === 'ok' || res.data || res.results) {
         const results = res.results !== undefined ? res.results : (res.data || []);
@@ -22356,7 +23049,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       } else {
         el('student-console-status').textContent = '— Error';
         el('student-console-status').style.color = 'var(--red)';
-        el('student-pane-yours').innerHTML = `<span style="color:var(--red)">${res.error || '// Unknown error'}</span>`;
+        el('student-pane-yours').innerHTML = `<span style="color:var(--red)">${escapeExamHtml(res.error || '// Unknown error')}</span>`;
       }
 
       // Run only shows the output next to the expected-output preview; the
@@ -22553,8 +23246,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           const passed = res.passedCount !== undefined ? res.passedCount : (isCorrect ? (q.testCases || []).length : 0);
           const total = res.totalCount !== undefined ? res.totalCount : (q.testCases || []).length;
           
-          el('student-console-status').textContent = isCorrect ? `— Accepted (${passed}/${total} passed)` : `— Wrong Answer (${passed}/${total} passed)`;
-          el('student-console-status').style.color = isCorrect ? 'var(--green3)' : 'var(--red)';
+          if (studentNS.isCurrentQ(q)) {
+            el('student-console-status').textContent = isCorrect ? '— Accepted' : '— Wrong Answer';
+            el('student-console-status').style.color = isCorrect ? 'var(--green3)' : 'var(--red)';
+          }
           
           q._studentDrafts = q._studentDrafts || {};
           q._studentDrafts[q.language] = body.code;
@@ -22569,16 +23264,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
               passed: res.passedCount !== undefined ? res.passedCount : res.cases.filter(c => c.passed).length,
               total: res.totalCount !== undefined ? res.totalCount : res.cases.length
             };
-            studentNS.initConsoleTabs();
-            studentNS.selectConsoleTab('result');
+            if (studentNS.isCurrentQ(q)) {
+              studentNS.initConsoleTabs();
+              studentNS.selectConsoleTab('result');
+            }
           } else {
             // A question without test cases: nothing to list.
-            const outputArea = el('student-pane-expected');
+            const outputArea = studentNS.isCurrentQ(q) ? el('student-pane-expected') : null;
             if (outputArea) outputArea.innerHTML = `<div style="color:var(--green3);font-weight:bold;font-size:12px">Submitted</div><div style="margin-top:6px;font-size:11px;color:var(--text3)">Score: ${res.score} / ${q.marks}</div>`;
           }
         } else {
-          el('student-console-status').textContent = isCorrect ? '— Accepted' : '— Wrong Answer';
-          el('student-console-status').style.color = isCorrect ? 'var(--green3)' : 'var(--red)';
+          if (studentNS.isCurrentQ(q)) {
+            el('student-console-status').textContent = isCorrect ? '— Accepted' : '— Wrong Answer';
+            el('student-console-status').style.color = isCorrect ? 'var(--green3)' : 'var(--red)';
+          }
           q._studentDraft = body.query;
           studentNS._fetchExpectedPreview(q.id);
         }
@@ -22593,7 +23292,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         if (isMCQ) {
           el('student-mcq-status').textContent = res.error || '// Submission failed';
           el('student-mcq-status').style.color = 'var(--red)';
-        } else {
+        } else if (studentNS.isCurrentQ(q)) {
           el('student-console-status').textContent = '— Submission failed';
           el('student-console-status').style.color = 'var(--red)';
         }
@@ -22857,17 +23556,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       pane.innerHTML = '<span style="color:var(--text3)">// Fetching expected output preview...</span>';
 
       const res = await apiCall(`/api/exam/room/${state.student.roomId}/question/${questionId}/expected-preview`);
+      // The student may have moved to another question while this loaded.
+      const stillHere = studentNS.isCurrentQ({ id: questionId });
       if (res.status === 'ok') {
         const docs = res.preview || [];
         const count = res.docCount || 0;
         state.student.expectedPreview[questionId] = docs;
+        if (!stillHere) return;
         pane.innerHTML = `
           <pre style="color:var(--text);font-size:11px;white-space:pre-wrap">${JSON.stringify(docs, null, 2)}</pre>
           <div class="exam-console-hint">// Showing first ${docs.length} of ${count} documents — full result hidden</div>
         `;
       } else {
         delete state.student.expectedPreview[questionId];
-        pane.innerHTML = '<span style="color:var(--text3)">// Expected output preview not available</span>';
+        if (stillHere) pane.innerHTML = '<span style="color:var(--text3)">// Expected output preview not available</span>';
       }
     },
 
@@ -23048,31 +23750,71 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       studentNS.renderWorkspaceTabs(q);
     },
 
-    // Result of Run (sample cases, temporary) or Submit (every case, graded).
-    // Hidden cases only ever appear as "Hidden case N" with a verdict.
+    // True while `q` is still the question on screen. Runs, submissions and
+    // preview fetches finish asynchronously; their results are kept per
+    // question but only drawn when the student is still looking at it.
+    isCurrentQ(q) {
+      const cur = state.student.questions[state.student.currentQIdx];
+      return !!q && !!cur && cur.id === (q.id || q);
+    },
+
+    // The console belongs to one question at a time. Switching questions
+    // clears every piece of console state so nothing from the previous
+    // question (a coding result, a custom input, a verdict) can show up on
+    // the next one.
+    resetConsoleForQuestion() {
+      state.student.activeConsoleTab = null;
+      state.student.sampleCases = [];
+      state.student.customStdin = '';
+      state.student.sqlResult = null;
+      state.student.lastRunOutput = null;
+      state.student.hasRunOnce = false;
+      const results = el('student-test-results');
+      if (results) { results.hidden = true; results.innerHTML = ''; }
+      const panes = el('student-console-panes-box');
+      if (panes) panes.style.display = 'flex';
+      const tabs = el('student-console-tabs-bar');
+      if (tabs) { tabs.innerHTML = ''; tabs.style.display = 'none'; tabs.style.marginLeft = '16px'; }
+      const title = el('student-console-title-text');
+      if (title) { title.style.display = ''; }
+      const stdin = el('student-stdin-input');
+      if (stdin) { stdin.value = ''; stdin.readOnly = false; stdin.style.opacity = '1'; }
+      const yours = el('student-pane-yours');
+      if (yours) yours.innerHTML = '<span style="color:var(--text3)">// Run a query to see output here</span>';
+      const expected = el('student-pane-expected');
+      if (expected) expected.innerHTML = '';
+      const status = el('student-console-status');
+      if (status) {
+        status.textContent = '— Ready';
+        status.style.color = 'var(--text3)';
+        status.classList.remove('exam-query-verdict', 'is-accepted', 'is-wrong');
+      }
+    },
+
+    // Result of Run (sample cases, ungraded) or Submit (every case, graded).
+    // Hidden cases only ever appear as "Hidden case N" with a verdict; their
+    // details exist here only when the server chose to send them.
     _renderTestResults() {
       const box = el('student-test-results');
       const q = state.student.questions[state.student.currentQIdx];
       const tested = q && state.student.testResults && state.student.testResults[q.id];
       if (!box) return;
       if (!tested) {
-        box.innerHTML = '<div class="exam-tr-empty">Run your code to check the sample cases, or Submit to grade every test case.</div>';
+        box.innerHTML = '<div class="exam-tr-empty">Run to check the sample cases, or Submit to grade every test case.</div>';
         return;
       }
       const e = escapeExamHtml;
       const graded = !!tested.graded;
       const ok = graded ? tested.verdict === 'Accepted' : tested.passed === tested.total;
       // A sample run is not a grade: its cases "match" or "don't match".
-      const word = c => (graded ? c.verdict : (c.verdict === 'Accepted' ? 'Matches expected' : c.verdict === 'Wrong Answer' ? "Doesn't match" : c.verdict));
-      const noun = graded ? 'test cases passed' : 'sample cases match';
-      const score = graded && tested.score !== undefined ? ` · Score ${tested.score} / ${tested.maxMarks}` : '';
+      const word = c => (graded ? c.verdict : (c.verdict === 'Accepted' ? 'Matches' : c.verdict === 'Wrong Answer' ? "Doesn't match" : c.verdict));
 
+      // The verdict and counts appear once, in the graded header below; a
+      // sample run needs none because each case carries its own mark.
       const statusEl = el('student-console-status');
       if (statusEl && !state.student.progressBarActive) {
         statusEl.style.color = '';
-        statusEl.innerHTML = graded
-          ? `— <span class="exam-verdict exam-verdict-${ok ? 'accepted' : 'wrong'}">${e(tested.verdict)}</span> · ${tested.passed}/${tested.total}`
-          : `— Sample run · ${tested.passed}/${tested.total}`;
+        statusEl.textContent = '';   // the result below already leads with the verdict
       }
 
       const block = (label, value, cls = '') => `
@@ -23082,29 +23824,35 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         </div>`;
       const cards = tested.cases.map((c, i) => {
         const tone = c.passed ? 'is-pass' : 'is-fail';
-        const head = `<header class="exam-tr-case-head"><span class="exam-tr-case-title">${e(c.label)}</span><span class="exam-tr-badge ${tone}">${c.passed ? '✓' : '✗'} ${e(word(c))}</span></header>`;
+        const titleHtml = `<span class="exam-tr-case-title">${e(c.label)}</span><span class="exam-tr-badge ${tone}">${c.passed ? '✓' : '✗'} ${e(word(c))}</span>`;
         if (c.kind !== 'sample') {
-          return `<section class="exam-tr-case ${tone} is-hidden" id="exam-tr-case-${i}">${head}<div class="exam-tr-hidden-note">Hidden test case: its input and expected output are not shown.</div></section>`;
+          // Hidden case: click to expand. Only what the server sent is shown.
+          const d = c.detail;
+          const body = d
+            ? `${block('Expected output', d.expected)}${block('Your output', d.stdout, c.passed ? '' : 'is-diff')}${d.truncated ? '<div class="exam-tr-hidden-note">Long output is shortened.</div>' : ''}`
+            : `<div class="exam-tr-hidden-note">${c.passed ? 'Your output matched the expected output.' : 'This hidden test case failed. Its input and expected output are not shared.'}</div>`;
+          return `<details class="exam-tr-case ${tone} is-hidden" id="exam-tr-case-${i}">
+            <summary class="exam-tr-case-head">${titleHtml}<span class="exam-tr-chevron" aria-hidden="true"></span></summary>
+            <div class="exam-tr-hidden-body">${body}</div>
+          </details>`;
         }
-        return `<section class="exam-tr-case ${tone}" id="exam-tr-case-${i}">${head}
+        return `<section class="exam-tr-case ${tone}" id="exam-tr-case-${i}">
+          <header class="exam-tr-case-head">${titleHtml}</header>
           ${block('Input', c.input)}
           ${block('Expected output', c.expected)}
           ${block('Your output', c.stdout, c.passed ? '' : 'is-diff')}
           ${c.stderr ? block('Errors', c.stderr, 'is-err') : ''}
         </section>`;
       }).join('');
-      const pills = tested.cases.map((c, i) => `
-        <button type="button" class="exam-tr-pill ${c.passed ? 'is-pass' : 'is-fail'}" onclick="document.getElementById('exam-tr-case-${i}').scrollIntoView({ block: 'nearest', behavior: 'smooth' })">
-          <span aria-hidden="true">${c.passed ? '✓' : '✗'}</span> ${e(c.label)}
-        </button>`).join('');
-      box.innerHTML = `
+      const score = graded && tested.score !== undefined ? ` · Score ${tested.score} / ${tested.maxMarks}` : '';
+      const head = graded ? `
         <div class="exam-tr-head">
-          <span class="exam-tr-verdict ${graded ? (ok ? 'is-pass' : 'is-fail') : 'is-neutral'}">${graded ? e(tested.verdict) : 'Sample run'}</span>
-          <span class="exam-tr-meta">${tested.passed}/${tested.total} ${noun}${score}${tested.runtimeMs ? ` · ${tested.runtimeMs} ms` : ''}</span>
-        </div>
-        ${graded ? '' : '<div class="exam-tr-note">Temporary result, not graded. Run checks the sample cases only; Submit grades every test case, including hidden ones.</div>'}
+          <span class="exam-tr-verdict ${ok ? 'is-pass' : 'is-fail'}">${e(tested.verdict)}</span>
+          <span class="exam-tr-meta">${tested.passed}/${tested.total} passed${score}${tested.runtimeMs ? ` · ${tested.runtimeMs} ms` : ''}</span>
+        </div>` : '';
+      box.innerHTML = `
+        ${head}
         ${tested.error ? `<pre class="exam-tr-pre is-err exam-tr-shared-error">${e(tested.error)}</pre>` : ''}
-        <div class="exam-tr-pills">${pills}</div>
         <div class="exam-tr-cases">${cards}</div>`;
     },
 
@@ -23112,7 +23860,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (!q) {
         q = state.student.questions[state.student.currentQIdx];
       }
-      if (!q) return;
+      if (!q || q.type !== 'coding') return;
 
       // Only explicitly marked sample cases are exposed in the student UI.
       // Never fall back to the first hidden cases: their inputs must remain
@@ -23124,7 +23872,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (tabsBar) {
         const tested = state.student.testResults && state.student.testResults[q.id];
         let tabsHtml = tested
-          ? `<div class="console-tabbar-item" id="c-tab-result" onclick="ExamPortal.student.selectConsoleTab('result')" style="display:flex;align-items:center">Test Result<span class="exam-tr-tab-count ${tested.graded ? (tested.passed === tested.total ? 'is-pass' : 'is-fail') : 'is-neutral'}">${tested.passed}/${tested.total}</span></div>`
+          ? `<div class="console-tabbar-item" id="c-tab-result" onclick="ExamPortal.student.selectConsoleTab('result')" style="display:flex;align-items:center">Test Result</div>`
           : '';
         sampleCases.forEach((tc, i) => {
           const cached = state.student.runResults && state.student.runResults[`${q.id}-case-${i}`];
@@ -23161,10 +23909,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         tabsBar.innerHTML = tabsHtml;
       }
 
-      let defaultTab = state.student.activeConsoleTab || (sampleCases.length > 0 ? 'case-0' : 'custom');
-      if (defaultTab === 'result' && !(state.student.testResults && state.student.testResults[q.id])) {
-        defaultTab = sampleCases.length > 0 ? 'case-0' : 'custom';
-      }
+      // Land on a tab that exists for this question: the graded/sample result
+      // when there is one, otherwise the first sample case (or custom input).
+      const hasResult = !!(state.student.testResults && state.student.testResults[q.id]);
+      const fallback = hasResult ? 'result' : (sampleCases.length > 0 ? 'case-0' : 'custom');
+      let defaultTab = state.student.activeConsoleTab || fallback;
+      if (defaultTab === 'result' && !hasResult) defaultTab = fallback;
+      if (defaultTab.startsWith('case-') && !sampleCases[parseInt(defaultTab.split('-')[1], 10)]) defaultTab = fallback;
       studentNS.selectConsoleTab(defaultTab);
     },
 
@@ -23339,12 +24090,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           ${isError ? `
             <div style="margin-bottom:12px;border:1px solid var(--red);border-radius:4px;background:rgba(239, 68, 68, 0.08);padding:10px;overflow-x:auto">
               <div style="color:var(--red);font-weight:700;font-size:10px;margin-bottom:4px;text-transform:uppercase">Error Output:</div>
-              <pre style="color:#fca5a5;font-family:monospace;white-space:pre-wrap;font-size:11px;margin:0">${stderr}</pre>
+              <pre style="color:#fca5a5;font-family:monospace;white-space:pre-wrap;font-size:11px;margin:0">${escapeExamHtml(stderr)}</pre>
             </div>
           ` : ''}
 
-          <div style="margin-bottom:6px"><strong>Expected Output:</strong><pre style="background:var(--bg3);padding:6px;border-radius:4px;font-family:monospace;margin:4px 0">${expected || `${cmt} No output`}</pre></div>
-          <div style="margin-bottom:6px"><strong>Your Output:</strong><pre style="background:var(--bg3);padding:6px;border-radius:4px;font-family:monospace;margin:4px 0;color:${isError ? 'var(--red)' : matched ? 'var(--green2)' : 'var(--red)'}">${stdout || `${cmt} No output`}</pre></div>
+          <div style="margin-bottom:6px"><strong>Expected Output:</strong><pre style="background:var(--bg3);padding:6px;border-radius:4px;font-family:monospace;margin:4px 0">${escapeExamHtml(expected || `${cmt} No output`)}</pre></div>
+          <div style="margin-bottom:6px"><strong>Your Output:</strong><pre style="background:var(--bg3);padding:6px;border-radius:4px;font-family:monospace;margin:4px 0;color:${isError ? 'var(--red)' : matched ? 'var(--green2)' : 'var(--red)'}">${escapeExamHtml(stdout || `${cmt} No output`)}</pre></div>
         `;
       } else {
         if (res.customVerdict) {
@@ -23363,13 +24114,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             <div style="color:var(--red);font-weight:bold;margin-bottom:8px;font-size:12px;text-transform:uppercase">Execution Error</div>
             <div style="margin-bottom:12px;border:1px solid var(--red);border-radius:4px;background:rgba(239, 68, 68, 0.08);padding:10px;overflow-x:auto">
               <div style="color:var(--red);font-weight:700;font-size:10px;margin-bottom:4px;text-transform:uppercase">Error Output:</div>
-              <pre style="color:#fca5a5;font-family:monospace;white-space:pre-wrap;font-size:11px;margin:0">${stderr}</pre>
+              <pre style="color:#fca5a5;font-family:monospace;white-space:pre-wrap;font-size:11px;margin:0">${escapeExamHtml(stderr)}</pre>
             </div>
-            ${stdout ? `<div><strong>Stdout:</strong><pre style="background:var(--bg3);padding:6px;border-radius:4px;font-family:monospace;margin:4px 0">${stdout}</pre></div>` : ''}
+            ${stdout ? `<div><strong>Stdout:</strong><pre style="background:var(--bg3);padding:6px;border-radius:4px;font-family:monospace;margin:4px 0">${escapeExamHtml(stdout)}</pre></div>` : ''}
           `;
         } else {
           outputArea.innerHTML = `
-            <div style="margin-bottom:6px"><strong>Stdout:</strong><pre style="background:var(--bg3);padding:6px;border-radius:4px;font-family:monospace;margin:4px 0">${stdout || `${cmt} No output`}</pre></div>
+            <div style="margin-bottom:6px"><strong>Stdout:</strong><pre style="background:var(--bg3);padding:6px;border-radius:4px;font-family:monospace;margin:4px 0">${escapeExamHtml(stdout || `${cmt} No output`)}</pre></div>
           `;
         }
       }

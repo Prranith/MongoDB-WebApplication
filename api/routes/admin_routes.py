@@ -33,6 +33,7 @@ from services.execution.job_queue import (
 )
 from services.meeting.meeting_service import MeetingService
 from services.exam.media_service import QuestionMediaService
+from services.exam.room_service import RoomService
 from utils.logger import get_logger, bind_component
 
 
@@ -464,14 +465,13 @@ def admin_delete_exam(room_id):
     room = rooms.find_one({"_id": room_key}, {"mentorId": 1, "title": 1})
     if not room:
         return jsonify({"error": "Exam room not found"}), 404
-    if os.getenv("MONGO_URI", "").strip():
-        try:
-            QuestionMediaService.delete_room_media(room_key)
-        except Exception as exc:
-            log.warning("admin_exam_media_cleanup_failed", room_id=room_key, error=str(exc))
-    result = rooms.delete_one({"_id": room_key})
-    if not result.deleted_count:
-        return jsonify({"error": "Exam room was already removed"}), 404
+    try:
+        RoomService.purge_room(room_key)   # media, members, caches, then the room itself
+    except Exception as exc:
+        log.warning("admin_exam_purge_failed", room_id=room_key, error=str(exc))
+        return jsonify({"error": "Could not remove all of the exam's data; try again"}), 500
+    if rooms.find_one({"_id": room_key}, {"_id": 1}):
+        return jsonify({"error": "Exam room could not be removed"}), 500
     _audit("admin_delete_exam", room_key, metadata={"title": room.get("title", "")})
     log.warning("admin_exam_deleted", room_id=room_key, title=room.get("title", ""))
     return jsonify({"deleted": True, "roomId": room_key})

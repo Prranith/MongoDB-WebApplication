@@ -12,7 +12,7 @@ from flask import Blueprint, request, jsonify, g, Response, stream_with_context
 ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from services.exam.room_service import RoomService
+from services.exam.room_service import RoomService, ScheduledStartError
 from services.submission.submission_service import SubmissionService
 from services.proctoring.proctoring_service import ProctoringService
 from services.leaderboard.leaderboard_service import LeaderboardService
@@ -46,16 +46,16 @@ run_piston_code = CompilerService.run_piston_code
 _exam_idem = get_persistent_idempotency_handler(ttl_seconds=900)
 
 
-def _exam_replay():
+def _exam_replay(scope: str = ""):
     key = get_idempotency_key_from_request(request)
-    replay = _exam_idem.check_replay(key, method=request.method, path=request.path)
+    replay = _exam_idem.check_replay(key, method=request.method, path=f"{request.path}|{scope}")
     return (jsonify(replay[1]), replay[0]) if replay else None
 
 
-def _exam_record(payload, status=200):
+def _exam_record(payload, status=200, scope: str = ""):
     _exam_idem.record_response(
         get_idempotency_key_from_request(request), method=request.method,
-        path=request.path, status_code=status, body=serialize_idempotency_body(payload),
+        path=f"{request.path}|{scope}", status_code=status, body=serialize_idempotency_body(payload),
     )
 
 
@@ -128,12 +128,16 @@ def api_exam_create_room():
     # The authenticated account is the authority; never trust a mentor ID
     # supplied by the browser.
     mentor_id = _account_id(body.get("mentorId", ""))
-    timed = bool(body.get("timed", False))
-    duration = int(body.get("duration", 60))
-    fullscreen_mode = bool(body.get("fullscreenMode", False))
-    block_copypaste = bool(body.get("blockCopyPaste", False))
-    max_exits = int(body.get("maxFullscreenExits", 5))
-    max_copy_paste_attempts = int(body.get("maxCopyPasteAttempts", 3))
+    flag = lambda name: body.get(name) in (True, 1, "1", "true", "True")
+    timed = flag("timed")
+    fullscreen_mode = flag("fullscreenMode")
+    block_copypaste = flag("blockCopyPaste")
+    try:
+        duration = int(float(body.get("duration") or 60))
+        max_exits = int(float(body.get("maxFullscreenExits") or 5))
+        max_copy_paste_attempts = int(float(body.get("maxCopyPasteAttempts") or 3))
+    except (TypeError, ValueError):
+        return _json_response({"status": "error", "error": "Duration and the proctoring limits must be numbers"}, status=400)
 
     if not title:
         return _json_response({"status": "error", "error": "Title is required"}, status=400)
@@ -144,6 +148,7 @@ def api_exam_create_room():
             requested_room_id=str(body.get("roomId") or ""),
             reservation_token=str(body.get("roomIdToken") or ""),
             scheduled_start_at=body.get("scheduledStartAt") or 0,
+            reveal_hidden_failures=flag("revealHiddenFailures"),
         )
         return _json_response({
             "status": "ok",
@@ -294,14 +299,39 @@ def api_exam_start_room(room_id: str):
     body = request.get_json(force=True, silent=True) or {}
     mentor_id = _account_id(body.get("mentorId", ""))
     try:
-        started_at = RoomService.start_room(room_id, mentor_id)
-        return _json_response({"status": "ok", "startedAt": started_at, "mail": _mail_mentor(room_id, "started", body)})
+        result = RoomService.start_room(room_id, mentor_id, override_schedule=bool(body.get("overrideSchedule")))
+        # Only a start that actually happened now is emailed (not a repeated click).
+        mail = None if result["alreadyLive"] else _mail_mentor(room_id, "started", body)
+        return _json_response({"status": "ok", "startedAt": result["startedAt"], "alreadyLive": result["alreadyLive"], "mail": mail})
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
     except PermissionError as e:
         return _json_response({"status": "error", "error": str(e)}, status=403)
+    except ScheduledStartError as e:
+        return _json_response({"status": "error", "code": "SCHEDULED", "error": str(e), "scheduledStartAt": e.scheduled_at}, status=409)
+    except ValueError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=400)
     except Exception as e:
         log.error("room_start_failed", room_id=room_id, error=str(e), correlation_id=g.get("correlation_id"))
+        return _json_response({"status": "error", "error": str(e)}, status=500)
+
+
+@exam_bp.route("/api/exam/room/<room_id>/settings", methods=["POST"])
+def api_exam_update_settings(room_id: str):
+    """Mentor changes the exam's rules (time limit, proctoring) before it starts."""
+    body = request.get_json(force=True, silent=True) or {}
+    mentor_id = _account_id(body.get("mentorId", ""))
+    try:
+        stored = RoomService.set_settings(room_id, mentor_id, body.get("settings") or {})
+        return _json_response({"status": "ok", "settings": stored})
+    except KeyError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=404)
+    except PermissionError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=403)
+    except ValueError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=400)
+    except Exception as e:
+        log.error("room_settings_failed", room_id=room_id, error=str(e), correlation_id=g.get("correlation_id"))
         return _json_response({"status": "error", "error": str(e)}, status=500)
 
 
@@ -411,7 +441,11 @@ def api_exam_save_questions(room_id: str):
     questions = body.get("questions", [])
     try:
         count = RoomService.save_questions(room_id, mentor_id, questions)
-        return _json_response({"status": "ok", "count": count})
+        try:
+            schedule_ready = redis_one(["HGET", f"room:{room_id}", "scheduleReady"]) == "1"
+        except Exception:
+            schedule_ready = False
+        return _json_response({"status": "ok", "count": count, "scheduleReady": schedule_ready})
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
     except PermissionError as e:
@@ -696,20 +730,26 @@ def api_exam_freeze_answer(room_id: str):
 def api_exam_submit_answer(room_id: str):
     """Student submits an answer."""
     log.info("submission_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
-    replay = _exam_replay()
-    if replay:
-        return replay
     body = request.get_json(force=True, silent=True) or {}
     student_id = body.get("studentId", "")
     question_id = body.get("questionId", "")
     q_type = body.get("type", "query")
-    marks = int(body.get("marks", 0))
+    try:
+        marks = int(body.get("marks", 0))
+    except (TypeError, ValueError):
+        return _json_response({"status": "error", "error": "marks must be a number"}, status=400)
 
     if not student_id or not question_id:
         return _json_response({"status": "error", "error": "studentId and questionId are required"}, status=400)
+    scope = f"{student_id}|{question_id}"
 
     try:
         _assert_student_account(room_id, student_id)
+        # A retried request is answered from the record, but only for the same
+        # student and question, and only after the account check above.
+        replay = _exam_replay(scope)
+        if replay:
+            return replay
         res = SubmissionService.submit_answer(room_id, student_id, question_id, q_type, marks, body)
         
         # Check if it was an auto-save operation
@@ -720,7 +760,7 @@ def api_exam_submit_answer(room_id: str):
                 "maxMarks": res["maxMarks"],
                 "autoSaved": True
             }
-            _exam_record(payload)
+            _exam_record(payload, scope=scope)
             return _json_response(payload)
 
         ret_data = {
@@ -738,7 +778,12 @@ def api_exam_submit_answer(room_id: str):
                 if key in res:
                     ret_data[key] = res[key]
 
-        _exam_record(ret_data)
+        # The stored copy (used if the browser retries) never holds the optional
+        # hidden-case detail: a retry loses it, it can never leak through the record.
+        recorded = dict(ret_data)
+        if recorded.get("cases"):
+            recorded["cases"] = [{k: v for k, v in case.items() if k != "detail"} for case in recorded["cases"]]
+        _exam_record(recorded, scope=scope)
         return _json_response(ret_data)
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
@@ -874,7 +919,7 @@ def api_exam_cleanup_room(room_id: str):
     mentor_id = _account_id(body.get("mentorId", ""))
     try:
         RoomService.cleanup_room(room_id, mentor_id)
-        return _json_response({"status": "ok", "deletedKeys": 1})
+        return _json_response({"status": "ok"})
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
     except PermissionError as e:
@@ -1022,6 +1067,7 @@ def api_exam_get_paper(room_id: str):
             "blockCopyPaste": paper["blockCopyPaste"],
             "maxFullscreenExits": paper["maxFullscreenExits"],
             "maxCopyPasteAttempts": paper["maxCopyPasteAttempts"],
+            "revealHiddenFailures": paper["revealHiddenFailures"],
             "questions": paper["questions"],
             "datasets": paper["datasets"]
         })
@@ -1173,14 +1219,16 @@ def api_exam_delete_room(room_id: str):
     """Permanently delete room and all its data from MongoDB Atlas."""
     log.info("room_delete_requested", room_id=room_id, correlation_id=g.get("correlation_id"))
     body = request.get_json(force=True, silent=True) or {}
-    mentor_id = _account_id(body.get("mentorId", ""))
+    mentor_id = _account_id(body.get("mentorId") or request.args.get("mentorId", ""))
     try:
-        RoomService.cleanup_room(room_id, mentor_id)
+        RoomService.cleanup_room(room_id, mentor_id, waiting_only=True)
         return _json_response({"status": "ok", "message": "Room and all associated data permanently deleted"})
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
     except PermissionError as e:
         return _json_response({"status": "error", "error": str(e)}, status=403)
+    except ValueError as e:
+        return _json_response({"status": "error", "error": str(e), "code": "STARTED"}, status=409)
     except Exception as e:
         log.error("room_delete_failed", room_id=room_id, error=str(e), correlation_id=g.get("correlation_id"))
         return _json_response({"status": "error", "error": str(e)}, status=500)
