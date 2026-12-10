@@ -289,7 +289,8 @@ CodeLeaf AI supports Groq as the fast primary provider and Gemini as a fallback.
 AI_PROVIDER=auto
 AI_PROVIDER_FALLBACKS=groq,gemini
 GROQ_API_KEY=your-groq-api-key
-GROQ_MODEL=llama-3.3-70b-versatile
+# Optional; default is openai/gpt-oss-120b (llama-3.3-70b-versatile was retired by Groq)
+GROQ_MODEL=openai/gpt-oss-120b
 
 # Optional tuning for concurrent requests and slow provider responses
 AI_TIMEOUT_SECONDS=30

@@ -86,19 +86,28 @@ def _call_groq(api_key, prompt):
         "GROQ_BASE_URL",
         "https://api.groq.com/openai/v1/chat/completions",
     ).rstrip("/")
-    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    # llama-3.3-70b-versatile has been retired on Groq; override with GROQ_MODEL.
+    model = os.getenv("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.2,
         "max_tokens": 4096,
     }
+    if model.startswith("openai/gpt-oss"):
+        # Reasoning models spend output tokens thinking; keep that small so the
+        # reply (a whole corrected file) is not cut off.
+        payload["reasoning_effort"] = "low"
     req = Request(
         endpoint,
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
+            "Accept": "application/json",
             "Authorization": f"Bearer {api_key}",
+            # Groq sits behind Cloudflare, which rejects Python's default
+            # "Python-urllib" User-Agent with HTTP 403 (error code 1010).
+            "User-Agent": "CodeLeaf/1.0 (+https://codeleaf-org.vercel.app)",
         },
         method="POST",
     )
@@ -180,13 +189,16 @@ COMPLETE FILE:
                 raw = caller(api_key, prompt)
                 provider_used = provider
                 break
-            except (HTTPError, URLError, TimeoutError) as exc:
+            except HTTPError as exc:
+                provider_errors.append(f"{provider}: HTTP {exc.code}")
+            except (URLError, TimeoutError) as exc:
                 provider_errors.append(f"{provider}: {exc}")
             finally:
                 if acquired:
                     _release_slot()
         if not provider_used:
-            raise TimeoutError("All configured AI providers are temporarily unavailable.")
+            # Names the provider and status only (never the key or the response body).
+            raise TimeoutError("All configured AI providers are temporarily unavailable (" + "; ".join(provider_errors) + ").")
         parsed = _extract_json(raw)
         if not isinstance(parsed, dict):
             parsed = {"summary": "AI review", "suggestion": raw.strip(), "corrected_code": "", "line_notes": []}
@@ -201,7 +213,7 @@ COMPLETE FILE:
         })
     except HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500]
-        return jsonify({"status": "error", "error": f"Gemini request failed ({exc.code}).", "detail": detail}), 502
+        return jsonify({"status": "error", "error": f"AI request failed ({exc.code}).", "detail": detail}), 502
     except (URLError, TimeoutError) as exc:
         return jsonify({"status": "error", "error": f"AI assistance is temporarily unavailable: {exc}"}), 503
     except Exception as exc:
