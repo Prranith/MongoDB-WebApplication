@@ -19,6 +19,7 @@ _REQUEST_TIMEOUT_SECONDS = max(
     10,
     int(os.getenv("AI_TIMEOUT_SECONDS", os.getenv("GEMINI_TIMEOUT_SECONDS", "30"))),
 )
+_TOTAL_BUDGET_SECONDS = max(15, int(os.getenv("AI_TOTAL_BUDGET_SECONDS", "50")))
 _request_slots = threading.BoundedSemaphore(_MAX_CONCURRENT)
 _rate_lock = threading.Lock()
 _last_request_at = 0.0
@@ -59,20 +60,33 @@ def _extract_json(text):
     return None
 
 
-def _call_gemini(api_key, prompt):
+def _call_gemini(api_key, prompt, timeout=None):
     endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
+        # Thinking is switched off: it is the main cause of slow replies, and a
+        # code review does not need it.
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096, "thinkingConfig": {"thinkingBudget": 0}},
     }
-    req = Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "X-goog-api-key": api_key},
-        method="POST",
-    )
-    with urlopen(req, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
-        body = json.loads(response.read().decode("utf-8"))
+
+    def send(data):
+        req = Request(
+            endpoint,
+            data=json.dumps(data).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-goog-api-key": api_key},
+            method="POST",
+        )
+        with urlopen(req, timeout=timeout or _REQUEST_TIMEOUT_SECONDS) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        body = send(payload)
+    except HTTPError as exc:
+        if exc.code != 400:
+            raise
+        # A model that rejects the thinking setting: ask again without it.
+        payload["generationConfig"].pop("thinkingConfig", None)
+        body = send(payload)
     return "".join(
         part.get("text", "")
         for part in body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
@@ -80,7 +94,7 @@ def _call_gemini(api_key, prompt):
     )
 
 
-def _call_groq(api_key, prompt):
+def _call_groq(api_key, prompt, timeout=None):
     """Call Groq's OpenAI-compatible chat endpoint without adding an SDK dependency."""
     endpoint = os.getenv(
         "GROQ_BASE_URL",
@@ -111,7 +125,7 @@ def _call_groq(api_key, prompt):
         },
         method="POST",
     )
-    with urlopen(req, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+    with urlopen(req, timeout=timeout or _REQUEST_TIMEOUT_SECONDS) as response:
         body = json.loads(response.read().decode("utf-8"))
     return str(
         body.get("choices", [{}])[0].get("message", {}).get("content", "")
@@ -181,12 +195,21 @@ COMPLETE FILE:
         raw = ""
         provider_used = ""
         provider_errors = []
-        for provider, api_key, caller in attempts:
+        started = time.monotonic()
+        for position, (provider, api_key, caller) in enumerate(attempts):
+            # The serverless function is cut off at 60 s, so the providers share
+            # one budget: a slow first provider may not use up the fallback's time.
+            remaining = _TOTAL_BUDGET_SECONDS - (time.monotonic() - started)
+            if remaining < 5:
+                provider_errors.append(f"{provider}: skipped, out of time")
+                continue
+            later = len(attempts) - position - 1
+            per_call = remaining if not later else min(remaining - 12, _REQUEST_TIMEOUT_SECONDS)
             acquired = False
             try:
                 _wait_for_slot()
                 acquired = True
-                raw = caller(api_key, prompt)
+                raw = caller(api_key, prompt, timeout=max(5, per_call))
                 provider_used = provider
                 break
             except HTTPError as exc:

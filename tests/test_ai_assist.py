@@ -56,3 +56,41 @@ def test_the_assistant_reports_a_missing_provider_key(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     res = client.post("/api/ai/editor-assist", json={"code": "print(1)", "language": "python"})
     assert res.status_code == 503 and "No AI provider is configured" in res.get_json()["error"]
+
+
+def test_a_slow_first_provider_falls_back_to_the_next_within_one_budget(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("AI_PROVIDER_FALLBACKS", "gemini,groq")
+    monkeypatch.setenv("GEMINI_API_KEY", "g-key")
+    monkeypatch.setenv("GROQ_API_KEY", "q-key")
+    timeouts = {}
+
+    def fake_urlopen(request, timeout=0):
+        timeouts[request.full_url.split("/")[2]] = timeout
+        if "googleapis" in request.full_url:
+            raise TimeoutError("The read operation timed out")
+        content = json.dumps({"summary": "s", "suggestion": "fix it", "corrected_code": "", "line_notes": []})
+        return _Response(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+    with patch.object(ai_routes, "urlopen", fake_urlopen), patch.object(ai_routes, "_MIN_INTERVAL_SECONDS", 0):
+        res = client.post("/api/ai/editor-assist", json={"code": "print(1)", "language": "python"})
+    assert res.status_code == 200 and res.get_json()["provider"] == "groq"
+    assert timeouts["generativelanguage.googleapis.com"] <= ai_routes._REQUEST_TIMEOUT_SECONDS
+    # The first provider cannot use the time reserved for the fallback.
+    assert timeouts["generativelanguage.googleapis.com"] <= ai_routes._TOTAL_BUDGET_SECONDS - 12
+    assert timeouts["api.groq.com"] <= ai_routes._TOTAL_BUDGET_SECONDS
+
+
+def test_gemini_is_asked_without_thinking_and_retried_plainly_if_the_model_rejects_that():
+    bodies = []
+
+    def fake_urlopen(request, timeout=0):
+        payload = json.loads(request.data)
+        bodies.append(payload["generationConfig"])
+        if "thinkingConfig" in payload["generationConfig"]:
+            raise HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(b"{}"))
+        return _Response(json.dumps({"candidates": [{"content": {"parts": [{"text": "done"}]}}]}).encode())
+
+    with patch.object(ai_routes, "urlopen", fake_urlopen):
+        assert ai_routes._call_gemini("k", "hi", timeout=10) == "done"
+    assert "thinkingConfig" in bodies[0] and "thinkingConfig" not in bodies[1]
