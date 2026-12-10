@@ -94,3 +94,11 @@ def test_gemini_is_asked_without_thinking_and_retried_plainly_if_the_model_rejec
     with patch.object(ai_routes, "urlopen", fake_urlopen):
         assert ai_routes._call_gemini("k", "hi", timeout=10) == "done"
     assert "thinkingConfig" in bodies[0] and "thinkingConfig" not in bodies[1]
+
+
+def test_groq_is_the_only_provider_by_default_even_if_a_gemini_key_exists(monkeypatch):
+    monkeypatch.delenv("AI_PROVIDER", raising=False)
+    monkeypatch.delenv("AI_PROVIDER_FALLBACKS", raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", "q-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "g-key")
+    assert [name for name, _, _ in ai_routes._provider_attempts()] == ["groq"]

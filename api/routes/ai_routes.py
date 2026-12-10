@@ -135,7 +135,8 @@ def _call_groq(api_key, prompt, timeout=None):
 def _provider_attempts():
     configured = os.getenv("AI_PROVIDER", "auto").strip().lower()
     if configured == "auto":
-        names = os.getenv("AI_PROVIDER_FALLBACKS", "groq,gemini").split(",")
+        # Groq only by default; add Gemini explicitly with AI_PROVIDER_FALLBACKS=groq,gemini.
+        names = os.getenv("AI_PROVIDER_FALLBACKS", "groq").split(",")
     else:
         names = [configured]
     attempts = []

@@ -285,9 +285,9 @@ vercel --prod
 CodeLeaf AI supports Groq as the fast primary provider and Gemini as a fallback. Keep API keys server-side; do not put them in frontend files or commit them.
 
 ```bash
-# Recommended: use Groq first, then Gemini if Groq is unavailable
+# Groq only by default; add Gemini as a fallback with AI_PROVIDER_FALLBACKS=groq,gemini
 AI_PROVIDER=auto
-AI_PROVIDER_FALLBACKS=groq,gemini
+AI_PROVIDER_FALLBACKS=groq
 GROQ_API_KEY=your-groq-api-key
 # Optional; default is openai/gpt-oss-120b (llama-3.3-70b-versatile was retired by Groq)
 GROQ_MODEL=openai/gpt-oss-120b
