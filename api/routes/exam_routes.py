@@ -19,7 +19,7 @@ from services.leaderboard.leaderboard_service import LeaderboardService
 from services.compiler.compiler_service import CompilerService
 from services.sql.sql_service import SqlService
 from services.exam.media_service import QuestionMediaService
-from services.shared.redis_client import redis_one, get_participant
+from services.shared.redis_client import redis_one, redis_cmd, get_participant
 
 # Leaderboard rows per page (rooms hold up to EXAM_MAX_STUDENTS students).
 MAX_LEADERBOARD_PAGE = 1000
@@ -77,6 +77,18 @@ def _public_base_url() -> str:
     return root
 
 
+def _remember_mentor_contact(room_id: str) -> None:
+    """Store where the results mail goes; it may be sent from a student's request."""
+    user = g.get("user") or {}
+    if not user.get("email"):
+        return
+    try:
+        redis_cmd([["HSET", f"room:{room_id}", "mentorEmail", str(user.get("email")),
+                    "mentorName", str(user.get("name") or ""), "mailBaseUrl", _public_base_url()]])
+    except Exception:
+        pass
+
+
 def _mail_mentor(room_id: str, kind: str, body: dict, force: bool = False) -> dict:
     """Email the exam details to the signed-in mentor (never fails the request)."""
     from services.notifications.exam_mail import send_exam_email
@@ -84,6 +96,7 @@ def _mail_mentor(room_id: str, kind: str, body: dict, force: bool = False) -> di
     user = g.get("user") or {}
     if not user.get("email"):
         return {"sent": False, "reason": "not_signed_in"}
+    _remember_mentor_contact(room_id)
     result = send_exam_email(
         room_id, kind, user=user, base_url=_public_base_url(),
         tz_offset=body.get("tzOffsetMinutes"), tz_label=str(body.get("tzLabel") or ""), force=force,
@@ -150,6 +163,7 @@ def api_exam_create_room():
             scheduled_start_at=body.get("scheduledStartAt") or 0,
             reveal_hidden_failures=flag("revealHiddenFailures"),
         )
+        _remember_mentor_contact(res["roomId"])
         return _json_response({
             "status": "ok",
             "roomId": res["roomId"],
@@ -422,7 +436,13 @@ def api_exam_end_room(room_id: str):
     mentor_id = _account_id(body.get("mentorId", ""))
     try:
         ended_at = RoomService.end_room(room_id, mentor_id)
-        return _json_response({"status": "ok", "endedAt": ended_at})
+        from services.notifications.exam_results import send_results_email
+
+        _remember_mentor_contact(room_id)
+        mail = send_results_email(room_id, base_url=_public_base_url())
+        if mail.get("reason") == "error":
+            log.warning("results_mail_failed", room_id=room_id, error=mail.get("error"))
+        return _json_response({"status": "ok", "endedAt": ended_at, "mail": mail})
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
     except PermissionError as e:
@@ -1022,6 +1042,29 @@ def api_exam_student_submissions(room_id: str, student_id: str):
     except Exception as e:
         log.error("student_submissions_failed", room_id=room_id, student_id=student_id, error=str(e), correlation_id=g.get("correlation_id"))
         return _json_response({"status": "error", "error": str(e)}, status=500)
+
+
+@exam_bp.route("/api/exam/room/<room_id>/archive/download", methods=["GET"])
+def api_exam_room_archive_download(room_id: str):
+    """Archive download from the results email: a signed link valid for 24 hours, no sign-in."""
+    from flask import Response
+    from services.notifications.exam_results import verify_archive
+
+    if not verify_archive(room_id, request.args.get("exp"), request.args.get("sig")):
+        return _json_response({"status": "error", "error": "This download link is invalid or has expired."}, status=403)
+    try:
+        owner = redis_one(["HGET", f"room:{room_id}", "mentorId"])
+        if not owner:
+            raise KeyError("Room not found")
+        archive = LeaderboardService.get_room_archive(room_id, owner)
+        payload = json.dumps({"status": "ok", **{k: archive[k] for k in (
+            "roomId", "meta", "questions", "datasets", "participants", "kicked", "leaderboard", "submissions")}}, default=str)
+        return Response(payload, mimetype="application/json", headers={
+            "Content-Disposition": f'attachment; filename="codeleaf-exam-{room_id}-archive.json"',
+            "Cache-Control": "no-store",
+        })
+    except KeyError:
+        return _json_response({"status": "error", "error": "This exam's data has already been deleted."}, status=404)
 
 
 @exam_bp.route("/api/exam/room/<room_id>/archive", methods=["GET"])

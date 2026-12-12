@@ -919,138 +919,161 @@
 
 <!-- Mentor: Create Room -->
 <div class="exam-overlay" id="exam-mentor-create-panel">
-  <div class="exam-topbar">
+  <div class="exam-topbar ecx-topbar">
     <button class="exam-topbar-back" onclick="ExamPortal.showRoleSelection()">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
       Back
     </button>
-    <span class="exam-topbar-title">Mentor — Create Exam Room</span>
+    <span class="ecx-crumbs"><span>Exams</span><i>/</i><b>New room</b></span>
   </div>
-  <div class="exam-body">
-    <div class="exam-form-card exam-create-card">
-      <div class="exam-create-head">
-        <div class="exam-form-title">New exam room</div>
-        <span class="exam-create-id" title="Room ID — students join with it">
+  <div class="exam-body ecx-body">
+    <div class="ecx-window">
+      <div class="ecx-tabs">
+        <span class="ecx-tab is-active"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>exam.config</span>
+        <span class="ecx-tab-fill"></span>
+        <span class="exam-create-id ecx-id" title="Room ID — students join with it">
           <span class="exam-create-id-label">Room</span>
           <span class="exam-create-id-value is-pending" id="mentor-room-id-display" aria-live="polite">Creating room…</span>
         </span>
       </div>
+      <div class="ecx-grid">
+        <div class="ecx-form exam-create-card">
+          <div class="exam-form-title" style="display:none">New exam room</div>
 
-      <div class="exam-field">
-        <label class="exam-label" for="mentor-title">Title</label>
-        <input class="exam-input" id="mentor-title" type="text" placeholder="e.g. Data Structures Mid-Term" autocomplete="off"/>
-        <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
+          <section class="ecx-sec">
+            <div class="ecx-sec-head"><span class="ecx-num">01</span><div><div class="ecx-sec-title">Name</div><div class="ecx-sec-sub">Shown to students and in emails</div></div></div>
+            <div class="exam-field">
+              <input class="exam-input ecx-title-input" id="mentor-title" type="text" placeholder="e.g. Data Structures Mid-Term" autocomplete="off" maxlength="120"/>
+              <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
+            </div>
+          </section>
+
+          <section class="ecx-sec exam-create-section">
+            <div class="ecx-sec-head"><span class="ecx-num">02</span><div><div class="ecx-sec-title exam-create-section-title">Start</div><div class="ecx-sec-sub">Start it yourself, or open it automatically at a set time</div></div></div>
+            <div class="exam-create-start">
+              <div class="exam-seg" role="radiogroup" aria-label="How the exam starts">
+                <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>Manually</span></label>
+                <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>At a set time</span></label>
+              </div>
+              <span id="mentor-schedule-field" class="exam-create-inline" style="display:none">
+                <input class="exam-input" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
+              </span>
+            </div>
+            <div class="exam-input-err" id="mentor-schedule-err" style="display:none"></div>
+          </section>
+
+          <section class="ecx-sec exam-create-section">
+            <div class="ecx-sec-head"><span class="ecx-num">03</span><div><div class="ecx-sec-title exam-create-section-title">Rules</div><div class="ecx-sec-sub">Proctoring is recorded and shown live on your dashboard</div></div></div>
+            <div class="exam-rule-row ecx-rule">
+              <label class="exam-toggle">
+                <input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/>
+                <div class="exam-toggle-track"></div>
+                <div class="exam-toggle-thumb"></div>
+              </label>
+              <span class="exam-rule-name">Time limit<small>Everyone's clock runs from the start time</small></span>
+              <span class="exam-create-inline" id="mentor-duration-field" style="display:none">
+                <input class="exam-input exam-num-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/> min
+              </span>
+            </div>
+            <div class="exam-rule-row ecx-rule">
+              <label class="exam-toggle">
+                <input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/>
+                <div class="exam-toggle-track"></div>
+                <div class="exam-toggle-thumb"></div>
+              </label>
+              <span class="exam-rule-name">Require fullscreen<small>Leaving fullscreen counts as a flag</small></span>
+              <span class="exam-create-inline" id="mentor-max-exits-field" style="display:none">
+                max <input class="exam-input exam-num-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/> exits
+              </span>
+            </div>
+            <div class="exam-rule-row ecx-rule">
+              <label class="exam-toggle">
+                <input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/>
+                <div class="exam-toggle-track"></div>
+                <div class="exam-toggle-thumb"></div>
+              </label>
+              <span class="exam-rule-name">Block copy &amp; paste<small>Each attempt counts as a flag</small></span>
+              <span class="exam-create-inline" id="mentor-max-copypaste-field" style="display:none">
+                max <input class="exam-input exam-num-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/> tries
+              </span>
+            </div>
+          </section>
+        </div>
+
+        <aside class="ecx-summary" aria-label="Summary">
+          <div class="ecx-sum-label">Summary</div>
+          <div class="ecx-sum-title" id="ecx-sum-title">Untitled exam</div>
+          <dl class="ecx-sum-list">
+            <div><dt>Start</dt><dd id="ecx-sum-start">Manually, from the dashboard</dd></div>
+            <div><dt>Duration</dt><dd id="ecx-sum-duration">Untimed</dd></div>
+            <div><dt>Proctoring</dt><dd id="ecx-sum-proctor">Off</dd></div>
+          </dl>
+          <div class="ecx-sum-note">Next you add questions. Students can't see the paper until the exam starts.</div>
+          <div id="mentor-create-err" class="exam-error-msg" style="display:none"></div>
+          <button class="exam-btn exam-btn-green exam-btn-full ecx-create" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+            Create Room
+          </button>
+          <button type="button" class="exam-create-load ecx-load" onclick="document.getElementById('file-import-paper-create').click()">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg>
+            Load a saved paper (.json)
+          </button>
+          <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
+        </aside>
       </div>
-
-      <div class="exam-create-section">
-        <div class="exam-create-section-title">Start</div>
-        <div class="exam-create-start">
-          <div class="exam-seg" role="radiogroup" aria-label="How the exam starts">
-            <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>Manually</span></label>
-            <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>At a set time</span></label>
-          </div>
-          <span id="mentor-schedule-field" class="exam-create-inline" style="display:none">
-            <input class="exam-input" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
-          </span>
-        </div>
-        <div class="exam-input-err" id="mentor-schedule-err" style="display:none"></div>
-      </div>
-
-      <div class="exam-create-section">
-        <div class="exam-create-section-title">Rules</div>
-        <div class="exam-rule-row">
-          <label class="exam-toggle">
-            <input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/>
-            <div class="exam-toggle-track"></div>
-            <div class="exam-toggle-thumb"></div>
-          </label>
-          <span class="exam-rule-name">Time limit</span>
-          <span class="exam-create-inline" id="mentor-duration-field" style="display:none">
-            <input class="exam-input exam-num-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/> min
-          </span>
-        </div>
-        <div class="exam-rule-row">
-          <label class="exam-toggle">
-            <input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/>
-            <div class="exam-toggle-track"></div>
-            <div class="exam-toggle-thumb"></div>
-          </label>
-          <span class="exam-rule-name">Require fullscreen</span>
-          <span class="exam-create-inline" id="mentor-max-exits-field" style="display:none">
-            max <input class="exam-input exam-num-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/> exits
-          </span>
-        </div>
-        <div class="exam-rule-row">
-          <label class="exam-toggle">
-            <input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/>
-            <div class="exam-toggle-track"></div>
-            <div class="exam-toggle-thumb"></div>
-          </label>
-          <span class="exam-rule-name">Block copy &amp; paste</span>
-          <span class="exam-create-inline" id="mentor-max-copypaste-field" style="display:none">
-            max <input class="exam-input exam-num-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/> tries
-          </span>
-        </div>
-      </div>
-
-      <div id="mentor-create-err" class="exam-error-msg" style="display:none"></div>
-
-      <button class="exam-btn exam-btn-green exam-btn-full" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
-        Create Room
-      </button>
-      <button type="button" class="exam-create-load" onclick="document.getElementById('file-import-paper-create').click()">
-        or load a saved paper (.json)
-      </button>
-      <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
+      <div class="ecx-status"><span><i class="ecx-dot"></i>Ready</span><span>Ctrl+Enter to create</span></div>
     </div>
   </div>
 </div>
 
 <!-- Mentor Dashboard -->
 <div class="exam-overlay" id="exam-mentor-dash-panel">
-  <div class="exam-topbar">
-    <button type="button" class="exam-discard-btn" id="btn-discard-paper" onclick="ExamPortal.mentor.discardPaper()" title="Discard this paper and delete all its data">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
-      Discard
-    </button>
-    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png" width="22" height="22" alt="CodeLeaf"/>
-    <span class="exam-topbar-title" id="mentor-dash-title">Exam Room</span>
-    <button class="exam-room-copy-pill" type="button" onclick="ExamPortal.mentor.copyRoomId()" title="Copy room ID">
-      <span id="mentor-top-room-id">---</span>
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 0-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 0-2 2v14h11c1.1 0 2-0.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
-    </button>
-    <button class="topbar-btn" type="button" onclick="ExamPortal.mentor.copyInviteLink()" title="Copy the link students open to join this exam">
-      <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.9 12a3.1 3.1 0 0 1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8v2zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z"/></svg>
-      Invite link
-    </button>
-    <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
-      <button type="button" class="exam-schedule-chip" id="mentor-schedule-chip" hidden onclick="ExamPortal.mentor.openSettings()" title="Change the start time">
+  <div class="exam-topbar edh-bar">
+    <div class="edh-left">
+      <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png" width="22" height="22" alt="CodeLeaf"/>
+      <span class="exam-topbar-title edh-title" id="mentor-dash-title">Exam Room</span>
+      <button class="exam-room-copy-pill edh-id" id="mentor-room-copy" type="button" onclick="ExamPortal.mentor.copyRoomId()" title="Copy room ID">
+        <span id="mentor-top-room-id">---</span>
+        <svg class="edh-copy-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
+        <span class="edh-copied" aria-live="polite">Copied</span>
+      </button>
+      <button class="edh-btn" id="btn-invite-link" type="button" onclick="ExamPortal.mentor.copyInviteLink()" title="Copy the link students open to join this exam">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+        <span class="edh-lbl">Invite link</span>
+      </button>
+    </div>
+    <div class="edh-right">
+      <button type="button" class="exam-schedule-chip edh-chip" id="mentor-schedule-chip" hidden onclick="ExamPortal.mentor.openSettings()" title="Change the start time">
         <span class="exam-schedule-dot" aria-hidden="true"></span><span id="mentor-schedule-chip-text"></span>
       </button>
-      <span class="exam-status-chip exam-chip-waiting" id="mentor-status-chip">WAITING</span>
-      <button class="topbar-btn" id="btn-exam-settings" type="button" onclick="ExamPortal.mentor.openSettings()" title="Time limit, start time, fullscreen, copy &amp; paste" aria-haspopup="dialog">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
-        Settings
+      <span class="exam-status-chip exam-chip-waiting edh-status" id="mentor-status-chip">WAITING</span>
+      <span class="edh-sep" aria-hidden="true"></span>
+      <button class="edh-btn" id="btn-exam-settings" type="button" onclick="ExamPortal.mentor.openSettings()" title="Time limit, start time, fullscreen, copy &amp; paste" aria-haspopup="dialog">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+        <span class="edh-lbl">Settings</span>
       </button>
-      <button class="topbar-btn" id="btn-toggle-participants" type="button" onclick="ExamPortal.mentor.toggleParticipantsPanel()" title="Show participants">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.1.8 1.97 1.9 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-        Participants
+      <button class="edh-btn" id="btn-toggle-participants" type="button" onclick="ExamPortal.mentor.toggleParticipantsPanel()" title="Show participants">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span class="edh-lbl">Participants</span>
       </button>
-      <button class="topbar-btn" id="btn-view-removed" onclick="ExamPortal.mentor.viewRemoved()" style="display:none">
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
-        Removed
+      <button class="edh-btn" id="btn-view-removed" onclick="ExamPortal.mentor.viewRemoved()" style="display:none">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+        <span class="edh-lbl">Removed</span>
       </button>
-      <button class="topbar-btn topbar-btn-green" id="btn-start-exam" onclick="ExamPortal.mentor.startExam()" style="display:flex">
+      <button type="button" class="edh-btn edh-icon edh-danger" id="btn-discard-paper" onclick="ExamPortal.mentor.discardPaper()" title="Discard this paper and delete all its data" aria-label="Discard paper">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>
+      </button>
+      <button class="topbar-btn topbar-btn-green edh-primary" id="btn-start-exam" onclick="ExamPortal.mentor.startExam()" style="display:flex">
         <svg width="10" height="10" viewBox="0 0 24 24" fill="white" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
         <span id="btn-start-exam-label">Start Exam</span>
       </button>
-      <button class="topbar-btn topbar-btn-red" id="btn-end-exam" onclick="ExamPortal.mentor.endExam()" style="display:none">
+      <button class="topbar-btn topbar-btn-red edh-primary" id="btn-end-exam" onclick="ExamPortal.mentor.endExam()" style="display:none">
         <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
         End Exam
       </button>
     </div>
   </div>
+  <div class="exam-modal-scrim" id="exam-settings-scrim" hidden></div>
   <div class="exam-settings-pop" id="exam-settings-pop" role="dialog" aria-labelledby="exam-settings-title" hidden>
     <div class="exam-settings-head">
       <span id="exam-settings-title">Exam settings</span>
@@ -1428,34 +1451,54 @@
 
 <!-- Student: Waiting Room -->
 <div class="exam-overlay" id="exam-student-wait-panel">
-  <div class="exam-topbar">
+  <div class="exam-topbar ewr-topbar">
+    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png" width="22" height="22" alt="CodeLeaf"/>
     <span class="exam-topbar-title" id="wait-room-title">Waiting Room</span>
     <span class="exam-status-chip exam-chip-waiting" style="margin-left:auto">WAITING</span>
   </div>
-  <div class="exam-body" style="justify-content:flex-start;padding-top:60px">
-    <div class="exam-wait-content">
-      <div class="exam-room-id-badge" style="width:fit-content;margin:0 auto">
-        <span class="exam-room-id-text" id="wait-room-id-display">---</span>
-      </div>
-      <div class="exam-wait-title" id="wait-room-name">Room Title</div>
-      <div class="exam-wait-schedule" id="wait-schedule" hidden>
-        <span class="exam-wait-schedule-label" id="wait-schedule-label">Starts automatically</span>
-        <span class="exam-wait-schedule-countdown" id="wait-schedule-countdown">--:--:--</span>
-      </div>
-      <div class="exam-wait-status" id="wait-status-text">
-        // Waiting for mentor to start the exam...<span class="exam-blink">_</span>
-      </div>
+  <div class="exam-body ewr-body">
+    <div class="ewr-bg" aria-hidden="true"></div>
+    <div class="ewr-grid exam-wait-content">
+      <section class="ewr-hero">
+        <div class="ewr-orb" aria-hidden="true">
+          <span class="ewr-ring"></span><span class="ewr-ring ewr-ring-2"></span>
+          <img src="/assets/branding/codeleaf-email-logo.png" width="44" height="44" alt=""/>
+        </div>
+        <div class="ewr-kicker">You're in the waiting room</div>
+        <h1 class="ewr-title exam-wait-title" id="wait-room-name">Room Title</h1>
+        <div class="ewr-id">Room <span class="exam-room-id-text" id="wait-room-id-display">---</span></div>
 
-      <!-- Participants list -->
-      <div style="width:100%;background:var(--bg2);border:1px solid var(--border);border-radius:6px;overflow:hidden">
-        <div class="exam-participants-hdr" style="border-bottom:1px solid var(--border)">
-          <span class="exam-participants-title">Participants in Room</span>
-          <span class="exam-participants-count" id="wait-participants-count">(0)</span>
+        <div class="exam-wait-schedule ewr-countdown" id="wait-schedule" hidden>
+          <span class="exam-wait-schedule-label" id="wait-schedule-label">Starts automatically</span>
+          <span class="exam-wait-schedule-countdown" id="wait-schedule-countdown">--:--:--</span>
         </div>
-        <div style="max-height:240px;overflow-y:auto" id="wait-participants-body">
-          <div class="exam-participants-empty">// No participants yet</div>
+        <div class="exam-wait-status ewr-status" id="wait-status-text">
+          // Waiting for mentor to start the exam...<span class="exam-blink">_</span>
         </div>
-      </div>
+        <div class="ewr-hint">Keep this tab open. The exam opens here by itself; you don't need to refresh.</div>
+      </section>
+
+      <aside class="ewr-side">
+        <div class="ewr-card">
+          <div class="ewr-card-title">Before you begin</div>
+          <ul class="ewr-rules" id="wait-rules">
+            <li>Your answers are saved as you work.</li>
+          </ul>
+        </div>
+        <div class="ewr-card">
+          <div class="ewr-card-title">System check</div>
+          <ul class="ewr-checks" id="wait-checks"></ul>
+        </div>
+        <div class="ewr-card ewr-people">
+          <div class="exam-participants-hdr ewr-card-title">
+            <span class="exam-participants-title">In the room</span>
+            <span class="exam-participants-count" id="wait-participants-count">(0)</span>
+          </div>
+          <div class="ewr-people-body" id="wait-participants-body">
+            <div class="exam-participants-empty">// No participants yet</div>
+          </div>
+        </div>
+      </aside>
     </div>
   </div>
 </div>

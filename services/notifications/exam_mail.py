@@ -204,6 +204,9 @@ def build_email(kind: str, facts: dict, *, base_url: str, mentor_name: str = "",
         intro_text = intro
         mentor_note = "Start the exam from the dashboard when you are ready, or schedule an automatic start."
 
+    mentor_note += (" To manage the exam later (edit, monitor, end), open the same exam link while signed in with "
+                    "this account: you land in the mentor console, never in the student view. "
+                    "When the exam ends you receive the results sheets by email.")
     share_text = student_message(facts, invite_url, when_text, kind)
     whatsapp_url = "https://wa.me/?" + urlencode({"text": share_text})
     calendar_url = ""
@@ -235,12 +238,14 @@ def build_email(kind: str, facts: dict, *, base_url: str, mentor_name: str = "",
         ("Room ID", f'<span style="font:700 18px/1.2 Consolas,Menlo,monospace;letter-spacing:1px;color:{INK}">{html.escape(facts["displayId"])}</span>'),
         ("Exam link", f'<a href="{html.escape(invite_url)}" style="color:{GREEN};word-break:break-all">{html.escape(invite_url)}</a>'),
         ("Starts" if kind == "scheduled" else "Started" if kind == "started" else "Start", html.escape(when_text or "When you start it from the dashboard")),
-        ("Duration", f"{facts['duration']} minutes" + (f" (ends {html.escape(format_when(end_epoch, tz_offset, tz_label))})" if end_epoch else "") if facts["timed"] else "Untimed (you end it from the dashboard)"),
+        ("Ends", html.escape(format_when(end_epoch, tz_offset, tz_label)) if end_epoch else ("When you end it from the dashboard" if not facts["timed"] else "Duration after the start")),
+        ("Duration", f"{facts['duration']} minutes" if facts["timed"] else "Untimed"),
         ("Question paper", html.escape(_paper_summary(facts))),
     ]
     if facts["languages"]:
         rows.append(("Languages", html.escape(", ".join(facts["languages"]))))
-    rows.append(("Proctoring", html.escape(_proctoring_summary(facts))))
+    if facts["fullscreen"] or facts["blockCopyPaste"]:   # only rules that are actually on
+        rows.append(("Proctoring", html.escape(_proctoring_summary(facts))))
     detail_rows = "".join(
         f'<tr><td style="padding:9px 0;border-bottom:1px solid {LINE};color:{MUTED};font-size:13px;width:140px;vertical-align:top">{label}</td>'
         f'<td style="padding:9px 0;border-bottom:1px solid {LINE};color:{INK};font-size:14px">{value}</td></tr>'
@@ -316,9 +321,10 @@ def build_email(kind: str, facts: dict, *, base_url: str, mentor_name: str = "",
         f"Exam link: {invite_url}",
         f"Room ID:   {facts['displayId']}",
         f"{'Starts' if kind == 'scheduled' else 'Started' if kind == 'started' else 'Start'}:    {when_text or 'When you start it from the dashboard'}",
+        f"Ends:      {format_when(end_epoch, tz_offset, tz_label) if end_epoch else ('When you end it' if not facts['timed'] else 'Duration after the start')}",
         f"Duration:  {str(facts['duration']) + ' minutes' if facts['timed'] else 'Untimed'}",
         f"Paper:     {_paper_summary(facts)}",
-        f"Proctoring: {_proctoring_summary(facts)}",
+    ] + ([f"Proctoring: {_proctoring_summary(facts)}"] if facts["fullscreen"] or facts["blockCopyPaste"] else []) + [
         "", "— Forward to your students —", share_text, "",
         f"Share on WhatsApp: {whatsapp_url}",
     ]

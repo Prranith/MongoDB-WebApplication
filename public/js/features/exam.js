@@ -694,12 +694,19 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return res && res.status === 'error' && /not found/i.test(String(res.error || ''));
   }
 
-  async function resumeMentorSession() {
-    const saved = loadExamSession('mentor');
-    if (!saved) return false;
+  // Resume the mentor console. With `roomId`, the signed-in account is checked
+  // against the room's owner on the server, so a mentor who opens the student
+  // invite link (or types the room ID) on any device lands back in the console.
+  async function resumeMentorSession(roomId) {
+    const stored = loadExamSession('mentor');
+    const saved = roomId
+      ? { roomId: normRoomId(roomId), mentorId: (stored && normRoomId(stored.roomId) === normRoomId(roomId) && stored.mentorId) || '' }
+      : stored;
+    if (!saved || !saved.roomId) return false;
     const res = await apiCall(`/api/exam/room/${saved.roomId}?mentorId=${encodeURIComponent(saved.mentorId || '')}&participantsLimit=${PARTICIPANT_PANEL_LIMIT}`);
-    if (roomIsGone(res)) { clearExamSession('mentor'); return false; }
+    if (roomIsGone(res)) { if (!roomId) clearExamSession('mentor'); return false; }
     if (!res || res.status !== 'ok' || !res.isMentor) return false;
+    saveExamSession('mentor', { roomId: res.roomId || saved.roomId, mentorId: saved.mentorId || (res.meta && res.meta.mentorId) || '' });
     const meta = res.meta || {};
     const flag = value => value === '1' || value === 1 || value === true;
     Object.assign(state.mentor, {
@@ -795,8 +802,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     const id = normRoomId(roomId);
     const student = loadExamSession('student');
     if (student && student.roomId === id && await resumeStudentSession()) return true;
-    const mentorSession = loadExamSession('mentor');
-    if (mentorSession && mentorSession.roomId === id && await resumeMentorSession()) return true;
+    // The room's own mentor never joins as a student.
+    if (await resumeMentorSession(id)) return true;
     const show = () => {
       resetStudentState();
       state.mentor.isPlayback = false;
@@ -839,6 +846,55 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     const timer = setTimeout(dismiss, ms + 150);
     button.addEventListener('click', () => { dismiss(); onUndo(); });
     return { dismiss };
+  }
+
+  // "Copied" feedback on the button that was clicked.
+  function flashCopied(button) {
+    if (!button) return;
+    button.classList.add('is-copied');
+    clearTimeout(button._copiedTimer);
+    button._copiedTimer = setTimeout(() => button.classList.remove('is-copied'), 1400);
+  }
+
+  // Live summary on the "create room" screen.
+  function updateCreateSummary() {
+    if (!el('ecx-sum-title')) return;
+    const checked = id => !!(el(id) && el(id).checked);
+    const value = id => (el(id) && el(id).value) || '';
+    el('ecx-sum-title').textContent = value('mentor-title').trim() || 'Untitled exam';
+    let start = 'Manually, from the dashboard';
+    if (checked('mentor-schedule-toggle') && value('mentor-schedule-at')) {
+      const when = new Date(value('mentor-schedule-at'));
+      if (!isNaN(when)) start = when.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    }
+    el('ecx-sum-start').textContent = start;
+    el('ecx-sum-duration').textContent = checked('mentor-timed-toggle') ? `${value('mentor-duration') || 60} minutes` : 'Untimed';
+    const rules = [];
+    if (checked('mentor-fullscreen-toggle')) rules.push(`Fullscreen (max ${value('mentor-max-exits') || 5} exits)`);
+    if (checked('mentor-block-copypaste-toggle')) rules.push(`No copy/paste (max ${value('mentor-max-copypaste') || 3})`);
+    el('ecx-sum-proctor').textContent = rules.join(' · ') || 'Off';
+  }
+  ['input', 'change'].forEach(type => document.addEventListener(type, e => {
+    if (e.target && e.target.closest && e.target.closest('#exam-mentor-create-panel')) updateCreateSummary();
+  }));
+  document.addEventListener('keydown', e => {
+    const panel = el('exam-mentor-create-panel');
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && panel && panel.classList.contains('active')) {
+      e.preventDefault();
+      const button = el('btn-create-room');
+      if (button && !button.disabled) mentor.createRoom();
+    }
+  });
+
+  // Segmented countdown for the waiting room: [DD] HH : MM : SS
+  function waitCountdownHtml(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const parts = [];
+    const days = Math.floor(total / 86400);
+    if (days) parts.push([days, 'days']);
+    parts.push([Math.floor((total % 86400) / 3600), 'hrs'], [Math.floor((total % 3600) / 60), 'min'], [total % 60, 'sec']);
+    return parts.map(([value, unit]) =>
+      `<span class="ewr-seg"><b>${String(value).padStart(2, '0')}</b><i>${unit}</i></span>`).join('<span class="ewr-colon">:</span>');
   }
 
   function showExamToast(message) {
@@ -1190,6 +1246,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       // Generate room ID preview and show create form
       _genPreviewRoomId();
       showPanel('exam-mentor-create-panel');
+      setTimeout(updateCreateSummary, 0);
     } else {
       resetStudentState();
       showPanel('exam-student-join-panel');
@@ -1239,6 +1296,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const rid = state.mentor.roomId;
       if (!rid || !window.CodeLeafRoomIds) return;
       copyText(CodeLeafRoomIds.inviteUrl(rid));
+      flashCopied(el('btn-invite-link'));
       showExamToast('Invite link copied: students open it to join');
     },
 
@@ -1260,6 +1318,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const rid = state.mentor.roomId;
       if (rid) {
         copyText(fmtRoomId(rid));
+        flashCopied(el('mentor-room-copy'));
         // Brief visual feedback
         const badge = el('mentor-room-id-badge') || el('mentor-dash-room-id');
         if (badge) {
@@ -1650,6 +1709,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       // Update header
       el('mentor-dash-title').textContent = title || 'Exam Room';
+      el('mentor-dash-title').title = title || '';
       if (el('mentor-dash-room-id')) el('mentor-dash-room-id').textContent = fmtRoomId(roomId);
       if (el('mentor-top-room-id')) el('mentor-top-room-id').textContent = fmtRoomId(roomId);
       clearInterval(state.mentor.scheduleTimer);
@@ -1877,6 +1937,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       el('exam-settings-lock').textContent = live ? 'Time limit, fullscreen and copy & paste are locked while the exam runs.' : '';
       el('exam-settings-err').style.display = 'none';
       pop.hidden = false;
+      if (el('exam-settings-scrim')) el('exam-settings-scrim').hidden = false;
       mentor._settingsRefresh();
       const onKey = e => { if (e.key === 'Escape') mentor.closeSettings(); };
       const onOutside = e => {
@@ -1894,6 +1955,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     closeSettings() {
       const pop = el('exam-settings-pop');
       if (pop) pop.hidden = true;
+      if (el('exam-settings-scrim')) el('exam-settings-scrim').hidden = true;
       if (mentor._settingsOff) { mentor._settingsOff(); mentor._settingsOff = null; }
     },
 
@@ -3630,6 +3692,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         mentor._updateStatusUI('ended');
         // Final leaderboard fetch
         mentor.fetchLeaderboard();
+        if (res.mail && res.mail.sent) showExamToast(`Results sheets and the archive link were emailed to ${res.mail.to}`);
+        else if (res.mail && res.mail.reason === 'error') showExamToast('The exam ended, but the results email could not be sent. Export the results from the dashboard.');
       }
     },
 
@@ -4552,6 +4616,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       el('btn-join-room').disabled = true;
       el('btn-join-room').textContent = 'Verifying & Joining...';
 
+      // The mentor typing their own room ID gets the mentor console back.
+      if (await resumeMentorSession(roomId)) {
+        el('btn-join-room').disabled = false;
+        el('btn-join-room').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M10 17l5-5-5-5v10zm-5 0l5-5-5-5v10z"/></svg> Join Room';
+        return;
+      }
+
       const res = await apiCall(`/api/exam/room/${roomId}/join`, 'POST', {
         name, rollNo, branch, section
       });
@@ -4628,6 +4699,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             await studentNS.initExam(roomId);
             return;
           }
+          studentNS._renderWaitInfo(res.meta || {});
           studentNS._updateWaitSchedule(roomId, res.meta || {});
         }
       };
@@ -4652,6 +4724,32 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       showExamToast('The mentor cancelled this exam.');
       resetStudentState();
       showRoleSelection();
+    },
+
+    // "Before you begin" rules (only those the mentor turned on) and a quick
+    // browser check, so students know what to expect before the timer starts.
+    _renderWaitInfo(meta) {
+      const on = value => value === '1' || value === 1 || value === true;
+      const rules = [];
+      if (on(meta.timed)) rules.push(`You have <b>${escapeExamHtml(String(parseInt(meta.duration, 10) || 60))} minutes</b>, counted from the start time.`);
+      if (on(meta.fullscreenMode)) rules.push(`Fullscreen is required. Leaving it is recorded (max <b>${escapeExamHtml(String(parseInt(meta.maxFullscreenExits, 10) || 5))}</b> exits).`);
+      if (on(meta.blockCopyPaste)) rules.push(`Copy &amp; paste are blocked. Each attempt is recorded (max <b>${escapeExamHtml(String(parseInt(meta.maxCopyPasteAttempts, 10) || 3))}</b>).`);
+      rules.push('Your answers are saved as you work; a reload continues where you left off.');
+      rules.push('Use Run to check sample cases, and Submit to have your answer graded.');
+      const list = el('wait-rules');
+      if (list) list.innerHTML = rules.map(rule => `<li>${rule}</li>`).join('');
+      const checks = el('wait-checks');
+      if (checks && !checks.dataset.done) {
+        checks.dataset.done = '1';
+        const items = [
+          ['Browser', !!(window.fetch && window.Promise), 'Supported'],
+          ['Connection', navigator.onLine !== false, navigator.onLine === false ? 'Offline' : 'Online'],
+          ['Fullscreen', !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen), 'Available'],
+          ['Screen', window.innerWidth >= 1024, window.innerWidth >= 1024 ? 'Large enough' : 'Use a larger screen'],
+        ];
+        checks.innerHTML = items.map(([name, ok, text]) =>
+          `<li class="${ok ? 'is-ok' : 'is-warn'}"><span>${name}</span><b>${ok ? '✓' : '!'} ${escapeExamHtml(text)}</b></li>`).join('');
+      }
     },
 
     _clearWaitSchedule() {
@@ -4702,7 +4800,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         if (el('wait-schedule-label')) el('wait-schedule-label').textContent = `Starts automatically · ${fmtWhen(at)}`;
         if (remaining > 0) {
           state.student.waitStartingSince = null;
-          if (el('wait-schedule-countdown')) el('wait-schedule-countdown').textContent = fmtCountdown(remaining);
+          if (el('wait-schedule-countdown')) el('wait-schedule-countdown').innerHTML = waitCountdownHtml(remaining);
           if (status) status.innerHTML = '// Stay on this page: the exam opens automatically' + BLINK;
           if (box) box.hidden = false;
           return;

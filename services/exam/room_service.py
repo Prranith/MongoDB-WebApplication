@@ -235,6 +235,11 @@ class RoomService:
             raw = list(raw)
             raw[4] = "live"
             raw[6] = raw[6] or str(auto_started)
+        auto_ended = RoomService.auto_end_if_over(room_id, raw[4], raw[6], raw[2], raw[3])
+        if auto_ended:
+            raw = list(raw)
+            raw[4] = "ended"
+            raw[7] = str(auto_ended)
 
         meta_keys = [
             "title", "mentorId", "timed", "duration", "status", "createdAt", "startedAt", "endedAt",
@@ -345,7 +350,7 @@ class RoomService:
 
     @staticmethod
     def get_room_status(room_id: str, student_id: str = "", is_mentor: bool = False) -> dict:
-        fields = ["status", "startedAt", "endedAt", "paperVersion", "memberCount", "scheduledStartAt", "scheduleReady"]
+        fields = ["status", "startedAt", "endedAt", "paperVersion", "memberCount", "scheduledStartAt", "scheduleReady", "timed", "duration"]
         raw = redis_one(["HMGET", f"room:{room_id}"] + fields)
         if not raw or all(v is None for v in raw):
             raise KeyError("Room not found")
@@ -354,6 +359,11 @@ class RoomService:
             raw = list(raw)
             raw[0] = "live"
             raw[1] = raw[1] or str(auto_started)
+        auto_ended = RoomService.auto_end_if_over(room_id, raw[0], raw[1], raw[7], raw[8])
+        if auto_ended:
+            raw = list(raw)
+            raw[0] = "ended"
+            raw[2] = str(auto_ended)
 
         status = raw[0] or "waiting"
         started_at = None
@@ -681,6 +691,38 @@ class RoomService:
         if scheduled:
             retention.set_floor(room_ids.normalize(room_id), retention.schedule_floor(scheduled, fields.get("duration", meta.get("duration"))))
         return fields
+
+    AUTO_END_GRACE_SECONDS = 120
+
+    @staticmethod
+    def auto_end_if_over(room_id: str, status, started_at, timed, duration):
+        """End a timed exam once its time (plus a short grace) is over; returns the end time.
+
+        Nothing runs on a timer in a serverless deployment, so the first
+        status poll after the deadline closes the exam (exactly once, guarded
+        by HSETNX) and mails the results to the mentor.
+        """
+        if (status or "") != "live" or str(timed or "") != "1":
+            return None
+        try:
+            deadline = int(float(started_at)) + int(float(duration)) * 60 + RoomService.AUTO_END_GRACE_SECONDS
+        except (TypeError, ValueError):
+            return None
+        now = int(time.time())
+        if now < deadline:
+            return None
+        claimed = (redis_cmd([["HSETNX", room_key(room_id), "autoEndedAt", str(now)]]) or [0])[0]
+        if not claimed:
+            return None
+        ended_at = deadline - RoomService.AUTO_END_GRACE_SECONDS
+        redis_cmd([["HSET", room_key(room_id), "status", "ended", "endedAt", str(ended_at)]])
+        RoomService._forget_student_view(room_id)
+        try:
+            from services.notifications.exam_results import send_results_email
+            send_results_email(room_id)
+        except Exception:
+            pass
+        return ended_at
 
     @staticmethod
     def end_room(room_id: str, mentor_id: str) -> int:
