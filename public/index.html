@@ -927,103 +927,75 @@
     <span class="ecx-crumbs"><span>Exams</span><i>/</i><b>New room</b></span>
   </div>
   <div class="exam-body ecx-body">
-    <div class="ecx-window">
+    <div class="ecx-window ide-win">
       <div class="ecx-tabs">
-        <span class="ecx-tab is-active"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>exam.config</span>
+        <span class="ecx-tab is-active"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>exam.config</span>
         <span class="ecx-tab-fill"></span>
         <span class="exam-create-id ecx-id" title="Room ID — students join with it">
-          <span class="exam-create-id-label">Room</span>
+          <span class="exam-create-id-label">room</span>
           <span class="exam-create-id-value is-pending" id="mentor-room-id-display" aria-live="polite">Creating room…</span>
         </span>
       </div>
-      <div class="ecx-grid">
-        <div class="ecx-form exam-create-card">
-          <div class="exam-form-title" style="display:none">New exam room</div>
-
-          <section class="ecx-sec">
-            <div class="ecx-sec-head"><span class="ecx-num">01</span><div><div class="ecx-sec-title">Name</div><div class="ecx-sec-sub">Shown to students and in emails</div></div></div>
-            <div class="exam-field">
-              <input class="exam-input ecx-title-input" id="mentor-title" type="text" placeholder="e.g. Data Structures Mid-Term" autocomplete="off" maxlength="120"/>
-              <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
-            </div>
-          </section>
-
-          <section class="ecx-sec exam-create-section">
-            <div class="ecx-sec-head"><span class="ecx-num">02</span><div><div class="ecx-sec-title exam-create-section-title">Start</div><div class="ecx-sec-sub">Start it yourself, or open it automatically at a set time</div></div></div>
-            <div class="exam-create-start">
-              <div class="exam-seg" role="radiogroup" aria-label="How the exam starts">
-                <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>Manually</span></label>
-                <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>At a set time</span></label>
+      <div class="ide-sheet exam-create-card">
+        <div class="ide-group">General</div>
+        <div class="ide-row">
+          <label class="ide-key" for="mentor-title">title</label>
+          <div class="ide-val">
+            <input class="exam-input ide-input" id="mentor-title" type="text" placeholder="Data Structures Mid-Term" autocomplete="off" maxlength="120"/>
+            <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
+          </div>
+        </div>
+        <div class="ide-row">
+          <span class="ide-key">start</span>
+          <div class="ide-val">
+            <div class="ide-line">
+              <div class="exam-seg ide-seg" role="radiogroup" aria-label="How the exam starts">
+                <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>manual</span></label>
+                <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>scheduled</span></label>
               </div>
-              <span id="mentor-schedule-field" class="exam-create-inline" style="display:none">
-                <input class="exam-input" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
+              <span id="mentor-schedule-field" style="display:none">
+                <input class="exam-input ide-input ide-date" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
               </span>
             </div>
             <div class="exam-input-err" id="mentor-schedule-err" style="display:none"></div>
-          </section>
-
-          <section class="ecx-sec exam-create-section">
-            <div class="ecx-sec-head"><span class="ecx-num">03</span><div><div class="ecx-sec-title exam-create-section-title">Rules</div><div class="ecx-sec-sub">Proctoring is recorded and shown live on your dashboard</div></div></div>
-            <div class="exam-rule-row ecx-rule">
-              <label class="exam-toggle">
-                <input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/>
-                <div class="exam-toggle-track"></div>
-                <div class="exam-toggle-thumb"></div>
-              </label>
-              <span class="exam-rule-name">Time limit<small>Everyone's clock runs from the start time</small></span>
-              <span class="exam-create-inline" id="mentor-duration-field" style="display:none">
-                <input class="exam-input exam-num-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/> min
-              </span>
-            </div>
-            <div class="exam-rule-row ecx-rule">
-              <label class="exam-toggle">
-                <input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/>
-                <div class="exam-toggle-track"></div>
-                <div class="exam-toggle-thumb"></div>
-              </label>
-              <span class="exam-rule-name">Require fullscreen<small>Leaving fullscreen counts as a flag</small></span>
-              <span class="exam-create-inline" id="mentor-max-exits-field" style="display:none">
-                max <input class="exam-input exam-num-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/> exits
-              </span>
-            </div>
-            <div class="exam-rule-row ecx-rule">
-              <label class="exam-toggle">
-                <input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/>
-                <div class="exam-toggle-track"></div>
-                <div class="exam-toggle-thumb"></div>
-              </label>
-              <span class="exam-rule-name">Block copy &amp; paste<small>Each attempt counts as a flag</small></span>
-              <span class="exam-create-inline" id="mentor-max-copypaste-field" style="display:none">
-                max <input class="exam-input exam-num-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/> tries
-              </span>
-            </div>
-          </section>
-        </div>
-
-        <aside class="ecx-summary" aria-label="Summary">
-          <div class="ecx-sum-label">Summary</div>
-          <div class="ecx-sum-title" id="ecx-sum-title">Untitled exam</div>
-          <dl class="ecx-sum-list">
-            <div><dt>Start</dt><dd id="ecx-sum-start">Manually, from the dashboard</dd></div>
-            <div><dt>Duration</dt><dd id="ecx-sum-duration">Untimed</dd></div>
-            <div><dt>Proctoring</dt><dd id="ecx-sum-proctor">Off</dd></div>
-          </dl>
-          <div class="ecx-sum-note">Next you add questions. Students can't see the paper until the exam starts.</div>
-          <div class="ecx-actions">
-          <div id="mentor-create-err" class="exam-error-msg" style="display:none"></div>
-          <button class="exam-btn exam-btn-green exam-btn-full ecx-create" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
-            Create Room
-          </button>
-          <button type="button" class="exam-create-load ecx-load" onclick="document.getElementById('file-import-paper-create').click()">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg>
-            Load a saved paper (.json)
-          </button>
-          <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
           </div>
-        </aside>
+        </div>
+        <div class="ide-group">Rules</div>
+        <div class="ide-row">
+          <label class="ide-key" for="mentor-timed-toggle">time_limit</label>
+          <div class="ide-val ide-line">
+            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+            <span class="ide-hint">off = untimed</span>
+            <span class="ide-num" id="mentor-duration-field" style="display:none"><input class="exam-input ide-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/>min</span>
+          </div>
+        </div>
+        <div class="ide-row">
+          <label class="ide-key" for="mentor-fullscreen-toggle">fullscreen</label>
+          <div class="ide-val ide-line">
+            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+            <span class="ide-hint">exits are flagged</span>
+            <span class="ide-num" id="mentor-max-exits-field" style="display:none">max<input class="exam-input ide-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/>exits</span>
+          </div>
+        </div>
+        <div class="ide-row">
+          <label class="ide-key" for="mentor-block-copypaste-toggle">block_paste</label>
+          <div class="ide-val ide-line">
+            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+            <span class="ide-hint">attempts are flagged</span>
+            <span class="ide-num" id="mentor-max-copypaste-field" style="display:none">max<input class="exam-input ide-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/>tries</span>
+          </div>
+        </div>
+        <div id="mentor-create-err" class="exam-error-msg ide-err" style="display:none"></div>
       </div>
-      <div class="ecx-status"><span><i class="ecx-dot"></i>Ready</span><span>Ctrl+Enter to create</span></div>
+      <div class="ide-toolbar">
+        <button type="button" class="ide-ghost" onclick="document.getElementById('file-import-paper-create').click()" title="Start from a paper you exported earlier">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg>Load paper…
+        </button>
+        <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
+        <span class="ecx-tab-fill"></span>
+        <button class="ide-primary" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">Create room<kbd>Ctrl ↵</kbd></button>
+      </div>
+      <div class="ecx-status"><span><i class="ecx-dot"></i><b id="ecx-sum-title">Untitled exam</b></span><span id="ecx-sum-line">manual · untimed · proctoring off</span></div>
     </div>
   </div>
 </div>
@@ -1490,15 +1462,6 @@
         <div class="ewr-card">
           <div class="ewr-card-title">System check</div>
           <ul class="ewr-checks" id="wait-checks"></ul>
-        </div>
-        <div class="ewr-card ewr-people">
-          <div class="exam-participants-hdr ewr-card-title">
-            <span class="exam-participants-title">In the room</span>
-            <span class="exam-participants-count" id="wait-participants-count">(0)</span>
-          </div>
-          <div class="ewr-people-body" id="wait-participants-body">
-            <div class="exam-participants-empty">// No participants yet</div>
-          </div>
         </div>
       </aside>
     </div>

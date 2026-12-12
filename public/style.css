@@ -9648,3 +9648,41 @@ details.exam-tr-case[open] > summary { margin-bottom: 2px; }
   #exam-mentor-create-panel .ecx-window { max-height:none; }
   #exam-mentor-create-panel .ecx-form, #exam-mentor-create-panel .ecx-summary { overflow:visible; }
 }
+
+/* ── Create room v3: compact IDE property sheet ─────────────────────────── */
+#exam-mentor-create-panel .ecx-body { align-items:flex-start; justify-content:center; padding:48px 16px 24px; overflow:auto; }
+#exam-mentor-create-panel .ide-win { width:min(640px,100%); max-height:none; margin:0 auto; border-radius:6px; box-shadow:0 18px 50px rgba(0,0,0,.5); }
+#exam-mentor-create-panel .ecx-tabs { height:32px; }
+#exam-mentor-create-panel .ecx-tab { font-size:11.5px; padding:0 12px; }
+#exam-mentor-create-panel .ecx-id { margin:4px 6px; padding:0 8px; height:22px; align-self:center; gap:6px; border-radius:4px; }
+#exam-mentor-create-panel .ecx-id .exam-create-id-label { font:10px 'JetBrains Mono',monospace; text-transform:lowercase; letter-spacing:0; color:var(--text3); }
+#exam-mentor-create-panel .ecx-id .exam-create-id-value { font:600 12px 'JetBrains Mono',monospace; letter-spacing:.04em; }
+.ide-sheet { padding:4px 0 6px; background:var(--ecx-panel); }
+.ide-group { font:600 10px 'JetBrains Mono',monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--text3); padding:10px 16px 4px; }
+.ide-row { display:grid; grid-template-columns:132px minmax(0,1fr); align-items:center; min-height:36px; padding:3px 16px; border-left:2px solid transparent; }
+.ide-row:hover, .ide-row:focus-within { background:rgba(184,216,111,.035); border-left-color:var(--ecx-acc); }
+.ide-key { font:12px 'JetBrains Mono',monospace; color:#9fc46a; cursor:default; }
+label.ide-key { cursor:pointer; }
+.ide-val { min-width:0; }
+.ide-line { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+#exam-mentor-create-panel .ide-input { height:26px !important; padding:0 8px !important; font:12.5px 'JetBrains Mono',monospace !important; background:var(--ecx-bg) !important; border:1px solid var(--ecx-line) !important; border-radius:3px !important; width:100%; box-shadow:none !important; }
+#exam-mentor-create-panel .ide-input:focus { border-color:var(--ecx-acc) !important; outline:none; }
+#exam-mentor-create-panel .ide-date { width:auto; min-width:190px; }
+.ide-num { display:inline-flex; align-items:center; gap:6px; margin-left:auto; font:11px 'JetBrains Mono',monospace; color:var(--text3); }
+#exam-mentor-create-panel .ide-num .ide-input { width:56px; text-align:center; padding:0 4px !important; }
+.ide-hint { font-size:11px; color:var(--text3); }
+#exam-mentor-create-panel .ide-seg { height:26px; padding:2px; border-radius:4px; }
+#exam-mentor-create-panel .ide-seg label span { font:11.5px 'JetBrains Mono',monospace; padding:2px 10px; border-radius:3px; }
+#exam-mentor-create-panel .ide-tog { transform:scale(.82); transform-origin:left center; margin-right:-6px; }
+#exam-mentor-create-panel .exam-input-err { font-size:11px; margin-top:3px; }
+.ide-err { margin:6px 16px 0; font-size:12px; }
+.ide-toolbar { display:flex; align-items:center; gap:8px; padding:8px 10px; border-top:1px solid var(--ecx-line); background:#0f130f; }
+.ide-ghost { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border:1px solid var(--ecx-line); border-radius:4px; background:transparent; color:var(--text2); font:11.5px 'JetBrains Mono',monospace; cursor:pointer; }
+.ide-ghost:hover { border-color:var(--ecx-acc); color:var(--text); }
+.ide-primary { display:inline-flex; align-items:center; gap:10px; height:28px; padding:0 12px; border:1px solid #2ea043; border-radius:4px; background:#238636; color:#fff; font:600 12px 'Segoe UI',system-ui,sans-serif; cursor:pointer; }
+.ide-primary:hover:not(:disabled) { background:#2ea043; }
+.ide-primary:disabled { opacity:.6; cursor:progress; }
+.ide-primary kbd { font:10px 'JetBrains Mono',monospace; padding:1px 5px; border-radius:3px; background:rgba(0,0,0,.25); color:rgba(255,255,255,.75); border:0; }
+#exam-mentor-create-panel .ecx-status b { font-weight:600; color:var(--text2); max-width:240px; display:inline-block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+#exam-mentor-create-panel .ecx-status #ecx-sum-line { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-left:12px; }
+@media (max-width:560px) { .ide-row { grid-template-columns:1fr; gap:4px; padding:6px 14px; } .ide-num { margin-left:0; } }

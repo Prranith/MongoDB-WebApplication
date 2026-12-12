@@ -862,17 +862,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     const checked = id => !!(el(id) && el(id).checked);
     const value = id => (el(id) && el(id).value) || '';
     el('ecx-sum-title').textContent = value('mentor-title').trim() || 'Untitled exam';
-    let start = 'Manually, from the dashboard';
+    let start = 'manual';
     if (checked('mentor-schedule-toggle') && value('mentor-schedule-at')) {
       const when = new Date(value('mentor-schedule-at'));
       if (!isNaN(when)) start = when.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
     }
-    el('ecx-sum-start').textContent = start;
-    el('ecx-sum-duration').textContent = checked('mentor-timed-toggle') ? `${value('mentor-duration') || 60} minutes` : 'Untimed';
-    const rules = [];
-    if (checked('mentor-fullscreen-toggle')) rules.push(`Fullscreen (max ${value('mentor-max-exits') || 5} exits)`);
-    if (checked('mentor-block-copypaste-toggle')) rules.push(`No copy/paste (max ${value('mentor-max-copypaste') || 3})`);
-    el('ecx-sum-proctor').textContent = rules.join(' · ') || 'Off';
+    const parts = [start, checked('mentor-timed-toggle') ? `${value('mentor-duration') || 60} min` : 'untimed'];
+    if (checked('mentor-fullscreen-toggle')) parts.push(`fullscreen ≤${value('mentor-max-exits') || 5}`);
+    if (checked('mentor-block-copypaste-toggle')) parts.push(`paste ≤${value('mentor-max-copypaste') || 3}`);
+    if (!checked('mentor-fullscreen-toggle') && !checked('mentor-block-copypaste-toggle')) parts.push('proctoring off');
+    if (el('ecx-sum-line')) el('ecx-sum-line').textContent = parts.join(' · ');
   }
   ['input', 'change'].forEach(type => document.addEventListener(type, e => {
     if (e.target && e.target.closest && e.target.closest('#exam-mentor-create-panel')) updateCreateSummary();
@@ -1471,12 +1470,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
 
         el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Create Room';
+        el('btn-create-room').innerHTML = 'Create room<kbd>Ctrl ↵</kbd>';
 
         mentor.initDashboard();
       } else {
         el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Create Room';
+        el('btn-create-room').innerHTML = 'Create room<kbd>Ctrl ↵</kbd>';
         el('mentor-create-err').textContent = res.error || 'Failed to create room';
         el('mentor-create-err').style.display = 'block';
       }
@@ -4686,7 +4685,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             studentNS.handleKicked(reason);
             return;
           }
-          renderParticipants(res.participants || [], 'wait-participants-body', 'wait-participants-count', res.participantCount);
+          // Students never see who else is in the room (the server sends that list to mentors only).
           if (res.meta && res.meta.status === 'ended') {
             clearInterval(state.student.pollInterval);
             studentNS._clearWaitSchedule();
@@ -6199,6 +6198,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     handleKicked(reason) {
+      // The fullscreen gate sits above every panel; a blocked student must see
+      // the blocked screen, never "Enter Fullscreen & Begin" again.
+      hideFullscreenGate();
       resetStudentState();
       window.onbeforeunload = null;
       state.student.ignoreFullscreenChange = true;
@@ -6279,6 +6281,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     requestFullscreen() {
+      if (!state.student.roomId || examPanelIsClosed()) {
+        hideFullscreenGate();
+        return;
+      }
       const docEl = document.documentElement;
       const requestFs = docEl.requestFullscreen || docEl.mozRequestFullScreen || docEl.webkitRequestFullscreen || docEl.msRequestFullscreen;
       if (requestFs) {
@@ -7240,8 +7246,23 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement);
   }
 
+  function hideFullscreenGate() {
+    const overlay = el('student-fullscreen-overlay');
+    if (overlay) overlay.style.display = 'none';
+  }
+
+  function examPanelIsClosed() {
+    return ['exam-student-kicked-panel', 'exam-thankyou-panel'].some(id => {
+      const panel = el(id);
+      return panel && panel.classList.contains('active');
+    });
+  }
+
   function syncFullscreenEnforcement(initialCheck) {
-    if (!state.student.roomId || !state.student.fullscreenMode) return;
+    if (!state.student.roomId || !state.student.fullscreenMode || state.student.blockedPending || examPanelIsClosed()) {
+      hideFullscreenGate();
+      return;
+    }
     const isFs = isDocumentFullscreen();
     if (isFs) {
       state.student.fullscreenActive = true;
@@ -7297,7 +7318,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.student.fullscreenExitCount = (state.student.fullscreenExitCount || 0) + 1;
       const limit = state.student.maxFullscreenExits || 5;
 
-      const violation = await studentNS.reportFlaggedViolation('fullscreen_exit');
+      state.student.blockedPending = true;   // keep the gate down until the server answers
+      let violation;
+      try {
+        violation = await studentNS.reportFlaggedViolation('fullscreen_exit');
+      } finally {
+        state.student.blockedPending = false;
+      }
       if (violation && violation.status === 'ok') {
         state.student.fullscreenExitCount = Number(violation.fullscreenExits || state.student.fullscreenExitCount);
         state.student.maxFullscreenExits = Number(violation.fullscreenLimit || limit);
@@ -7365,9 +7392,22 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.student.isPasting = true;
       setTimeout(() => { state.student.isPasting = false; }, 100);
       
+      // One paste = one attempt: a held key, a repeated shortcut or a second
+      // event from the same gesture within 1.5 s is blocked but not counted again.
+      const now = Date.now();
+      if (state.student.pasteReportInFlight || now - (state.student.lastPasteReportAt || 0) < 1500) return;
+      state.student.pasteReportInFlight = true;
+      state.student.lastPasteReportAt = now;
+
       // Report violation and show modal asynchronously to avoid blocking browser's event loop
       setTimeout(async () => {
-        const violation = await studentNS.reportFlaggedViolation('copy_paste_attempt');
+        let violation;
+        try {
+          violation = await studentNS.reportFlaggedViolation('copy_paste_attempt');
+        } finally {
+          state.student.pasteReportInFlight = false;
+          state.student.lastPasteReportAt = Date.now();
+        }
         if (!violation || !violation.blocked) {
           showAppWarningModal(
             "Paste Restricted",

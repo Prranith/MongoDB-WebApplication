@@ -11,6 +11,8 @@ from services.shared.redis_client import (
 )
 
 class ProctoringService:
+    DUPLICATE_WINDOW = 1.5  # seconds
+
     @staticmethod
     def record_violation(room_id: str, student_id: str, violation_type: str) -> dict:
         p_val = redis_one(["HGET", f"room:{room_id}", f"participant:{student_id}"])
@@ -27,12 +29,20 @@ class ProctoringService:
         if "copyPasteAttempts" not in p:
             p["copyPasteAttempts"] = 0
 
-        if violation_type == "fullscreen_exit":
-            p["fullscreenExits"] += 1
-        elif violation_type == "copy_paste_attempt":
-            p["copyPasteAttempts"] += 1
-        else:
+        if violation_type not in ("fullscreen_exit", "copy_paste_attempt"):
             raise ValueError("Unsupported proctoring violation")
+        # One gesture is one violation: a second report of the same kind within
+        # DUPLICATE_WINDOW seconds (key repeat, a browser firing the event twice,
+        # a retried request) is not counted again.
+        now = time.time()
+        stamp_key = "lastFullscreenExitAt" if violation_type == "fullscreen_exit" else "lastCopyPasteAt"
+        duplicate = now - float(p.get(stamp_key) or 0) < ProctoringService.DUPLICATE_WINDOW
+        if not duplicate:
+            p[stamp_key] = now
+            if violation_type == "fullscreen_exit":
+                p["fullscreenExits"] += 1
+            else:
+                p["copyPasteAttempts"] += 1
 
         # Room settings and participant counters survive page reloads, making
         # the server the source of truth for both violation thresholds.
@@ -47,7 +57,7 @@ class ProctoringService:
         except (TypeError, ValueError):
             max_fullscreen_exits = 5
 
-        p["lastFlaggedAt"] = int(time.time())
+        p["lastFlaggedAt"] = int(now)
 
         redis_cmd([
             ["HSET", f"room:{room_id}", f"participant:{student_id}", json.dumps(p)],

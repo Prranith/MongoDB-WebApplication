@@ -9764,6 +9764,44 @@ details.exam-tr-case[open] > summary { margin-bottom: 2px; }
   #exam-mentor-create-panel .ecx-form, #exam-mentor-create-panel .ecx-summary { overflow:visible; }
 }
 
+/* ── Create room v3: compact IDE property sheet ─────────────────────────── */
+#exam-mentor-create-panel .ecx-body { align-items:flex-start; justify-content:center; padding:48px 16px 24px; overflow:auto; }
+#exam-mentor-create-panel .ide-win { width:min(640px,100%); max-height:none; margin:0 auto; border-radius:6px; box-shadow:0 18px 50px rgba(0,0,0,.5); }
+#exam-mentor-create-panel .ecx-tabs { height:32px; }
+#exam-mentor-create-panel .ecx-tab { font-size:11.5px; padding:0 12px; }
+#exam-mentor-create-panel .ecx-id { margin:4px 6px; padding:0 8px; height:22px; align-self:center; gap:6px; border-radius:4px; }
+#exam-mentor-create-panel .ecx-id .exam-create-id-label { font:10px 'JetBrains Mono',monospace; text-transform:lowercase; letter-spacing:0; color:var(--text3); }
+#exam-mentor-create-panel .ecx-id .exam-create-id-value { font:600 12px 'JetBrains Mono',monospace; letter-spacing:.04em; }
+.ide-sheet { padding:4px 0 6px; background:var(--ecx-panel); }
+.ide-group { font:600 10px 'JetBrains Mono',monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--text3); padding:10px 16px 4px; }
+.ide-row { display:grid; grid-template-columns:132px minmax(0,1fr); align-items:center; min-height:36px; padding:3px 16px; border-left:2px solid transparent; }
+.ide-row:hover, .ide-row:focus-within { background:rgba(184,216,111,.035); border-left-color:var(--ecx-acc); }
+.ide-key { font:12px 'JetBrains Mono',monospace; color:#9fc46a; cursor:default; }
+label.ide-key { cursor:pointer; }
+.ide-val { min-width:0; }
+.ide-line { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+#exam-mentor-create-panel .ide-input { height:26px !important; padding:0 8px !important; font:12.5px 'JetBrains Mono',monospace !important; background:var(--ecx-bg) !important; border:1px solid var(--ecx-line) !important; border-radius:3px !important; width:100%; box-shadow:none !important; }
+#exam-mentor-create-panel .ide-input:focus { border-color:var(--ecx-acc) !important; outline:none; }
+#exam-mentor-create-panel .ide-date { width:auto; min-width:190px; }
+.ide-num { display:inline-flex; align-items:center; gap:6px; margin-left:auto; font:11px 'JetBrains Mono',monospace; color:var(--text3); }
+#exam-mentor-create-panel .ide-num .ide-input { width:56px; text-align:center; padding:0 4px !important; }
+.ide-hint { font-size:11px; color:var(--text3); }
+#exam-mentor-create-panel .ide-seg { height:26px; padding:2px; border-radius:4px; }
+#exam-mentor-create-panel .ide-seg label span { font:11.5px 'JetBrains Mono',monospace; padding:2px 10px; border-radius:3px; }
+#exam-mentor-create-panel .ide-tog { transform:scale(.82); transform-origin:left center; margin-right:-6px; }
+#exam-mentor-create-panel .exam-input-err { font-size:11px; margin-top:3px; }
+.ide-err { margin:6px 16px 0; font-size:12px; }
+.ide-toolbar { display:flex; align-items:center; gap:8px; padding:8px 10px; border-top:1px solid var(--ecx-line); background:#0f130f; }
+.ide-ghost { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border:1px solid var(--ecx-line); border-radius:4px; background:transparent; color:var(--text2); font:11.5px 'JetBrains Mono',monospace; cursor:pointer; }
+.ide-ghost:hover { border-color:var(--ecx-acc); color:var(--text); }
+.ide-primary { display:inline-flex; align-items:center; gap:10px; height:28px; padding:0 12px; border:1px solid #2ea043; border-radius:4px; background:#238636; color:#fff; font:600 12px 'Segoe UI',system-ui,sans-serif; cursor:pointer; }
+.ide-primary:hover:not(:disabled) { background:#2ea043; }
+.ide-primary:disabled { opacity:.6; cursor:progress; }
+.ide-primary kbd { font:10px 'JetBrains Mono',monospace; padding:1px 5px; border-radius:3px; background:rgba(0,0,0,.25); color:rgba(255,255,255,.75); border:0; }
+#exam-mentor-create-panel .ecx-status b { font-weight:600; color:var(--text2); max-width:240px; display:inline-block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+#exam-mentor-create-panel .ecx-status #ecx-sum-line { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-left:12px; }
+@media (max-width:560px) { .ide-row { grid-template-columns:1fr; gap:4px; padding:6px 14px; } .ide-num { margin-left:0; } }
+
 </style>
 </head>
 <body>
@@ -16513,103 +16551,75 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
     <span class="ecx-crumbs"><span>Exams</span><i>/</i><b>New room</b></span>
   </div>
   <div class="exam-body ecx-body">
-    <div class="ecx-window">
+    <div class="ecx-window ide-win">
       <div class="ecx-tabs">
-        <span class="ecx-tab is-active"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>exam.config</span>
+        <span class="ecx-tab is-active"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>exam.config</span>
         <span class="ecx-tab-fill"></span>
         <span class="exam-create-id ecx-id" title="Room ID — students join with it">
-          <span class="exam-create-id-label">Room</span>
+          <span class="exam-create-id-label">room</span>
           <span class="exam-create-id-value is-pending" id="mentor-room-id-display" aria-live="polite">Creating room…</span>
         </span>
       </div>
-      <div class="ecx-grid">
-        <div class="ecx-form exam-create-card">
-          <div class="exam-form-title" style="display:none">New exam room</div>
-
-          <section class="ecx-sec">
-            <div class="ecx-sec-head"><span class="ecx-num">01</span><div><div class="ecx-sec-title">Name</div><div class="ecx-sec-sub">Shown to students and in emails</div></div></div>
-            <div class="exam-field">
-              <input class="exam-input ecx-title-input" id="mentor-title" type="text" placeholder="e.g. Data Structures Mid-Term" autocomplete="off" maxlength="120"/>
-              <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
-            </div>
-          </section>
-
-          <section class="ecx-sec exam-create-section">
-            <div class="ecx-sec-head"><span class="ecx-num">02</span><div><div class="ecx-sec-title exam-create-section-title">Start</div><div class="ecx-sec-sub">Start it yourself, or open it automatically at a set time</div></div></div>
-            <div class="exam-create-start">
-              <div class="exam-seg" role="radiogroup" aria-label="How the exam starts">
-                <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>Manually</span></label>
-                <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>At a set time</span></label>
+      <div class="ide-sheet exam-create-card">
+        <div class="ide-group">General</div>
+        <div class="ide-row">
+          <label class="ide-key" for="mentor-title">title</label>
+          <div class="ide-val">
+            <input class="exam-input ide-input" id="mentor-title" type="text" placeholder="Data Structures Mid-Term" autocomplete="off" maxlength="120"/>
+            <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
+          </div>
+        </div>
+        <div class="ide-row">
+          <span class="ide-key">start</span>
+          <div class="ide-val">
+            <div class="ide-line">
+              <div class="exam-seg ide-seg" role="radiogroup" aria-label="How the exam starts">
+                <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>manual</span></label>
+                <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>scheduled</span></label>
               </div>
-              <span id="mentor-schedule-field" class="exam-create-inline" style="display:none">
-                <input class="exam-input" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
+              <span id="mentor-schedule-field" style="display:none">
+                <input class="exam-input ide-input ide-date" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
               </span>
             </div>
             <div class="exam-input-err" id="mentor-schedule-err" style="display:none"></div>
-          </section>
-
-          <section class="ecx-sec exam-create-section">
-            <div class="ecx-sec-head"><span class="ecx-num">03</span><div><div class="ecx-sec-title exam-create-section-title">Rules</div><div class="ecx-sec-sub">Proctoring is recorded and shown live on your dashboard</div></div></div>
-            <div class="exam-rule-row ecx-rule">
-              <label class="exam-toggle">
-                <input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/>
-                <div class="exam-toggle-track"></div>
-                <div class="exam-toggle-thumb"></div>
-              </label>
-              <span class="exam-rule-name">Time limit<small>Everyone's clock runs from the start time</small></span>
-              <span class="exam-create-inline" id="mentor-duration-field" style="display:none">
-                <input class="exam-input exam-num-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/> min
-              </span>
-            </div>
-            <div class="exam-rule-row ecx-rule">
-              <label class="exam-toggle">
-                <input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/>
-                <div class="exam-toggle-track"></div>
-                <div class="exam-toggle-thumb"></div>
-              </label>
-              <span class="exam-rule-name">Require fullscreen<small>Leaving fullscreen counts as a flag</small></span>
-              <span class="exam-create-inline" id="mentor-max-exits-field" style="display:none">
-                max <input class="exam-input exam-num-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/> exits
-              </span>
-            </div>
-            <div class="exam-rule-row ecx-rule">
-              <label class="exam-toggle">
-                <input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/>
-                <div class="exam-toggle-track"></div>
-                <div class="exam-toggle-thumb"></div>
-              </label>
-              <span class="exam-rule-name">Block copy &amp; paste<small>Each attempt counts as a flag</small></span>
-              <span class="exam-create-inline" id="mentor-max-copypaste-field" style="display:none">
-                max <input class="exam-input exam-num-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/> tries
-              </span>
-            </div>
-          </section>
-        </div>
-
-        <aside class="ecx-summary" aria-label="Summary">
-          <div class="ecx-sum-label">Summary</div>
-          <div class="ecx-sum-title" id="ecx-sum-title">Untitled exam</div>
-          <dl class="ecx-sum-list">
-            <div><dt>Start</dt><dd id="ecx-sum-start">Manually, from the dashboard</dd></div>
-            <div><dt>Duration</dt><dd id="ecx-sum-duration">Untimed</dd></div>
-            <div><dt>Proctoring</dt><dd id="ecx-sum-proctor">Off</dd></div>
-          </dl>
-          <div class="ecx-sum-note">Next you add questions. Students can't see the paper until the exam starts.</div>
-          <div class="ecx-actions">
-          <div id="mentor-create-err" class="exam-error-msg" style="display:none"></div>
-          <button class="exam-btn exam-btn-green exam-btn-full ecx-create" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
-            Create Room
-          </button>
-          <button type="button" class="exam-create-load ecx-load" onclick="document.getElementById('file-import-paper-create').click()">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg>
-            Load a saved paper (.json)
-          </button>
-          <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
           </div>
-        </aside>
+        </div>
+        <div class="ide-group">Rules</div>
+        <div class="ide-row">
+          <label class="ide-key" for="mentor-timed-toggle">time_limit</label>
+          <div class="ide-val ide-line">
+            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+            <span class="ide-hint">off = untimed</span>
+            <span class="ide-num" id="mentor-duration-field" style="display:none"><input class="exam-input ide-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/>min</span>
+          </div>
+        </div>
+        <div class="ide-row">
+          <label class="ide-key" for="mentor-fullscreen-toggle">fullscreen</label>
+          <div class="ide-val ide-line">
+            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+            <span class="ide-hint">exits are flagged</span>
+            <span class="ide-num" id="mentor-max-exits-field" style="display:none">max<input class="exam-input ide-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/>exits</span>
+          </div>
+        </div>
+        <div class="ide-row">
+          <label class="ide-key" for="mentor-block-copypaste-toggle">block_paste</label>
+          <div class="ide-val ide-line">
+            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+            <span class="ide-hint">attempts are flagged</span>
+            <span class="ide-num" id="mentor-max-copypaste-field" style="display:none">max<input class="exam-input ide-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/>tries</span>
+          </div>
+        </div>
+        <div id="mentor-create-err" class="exam-error-msg ide-err" style="display:none"></div>
       </div>
-      <div class="ecx-status"><span><i class="ecx-dot"></i>Ready</span><span>Ctrl+Enter to create</span></div>
+      <div class="ide-toolbar">
+        <button type="button" class="ide-ghost" onclick="document.getElementById('file-import-paper-create').click()" title="Start from a paper you exported earlier">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg>Load paper…
+        </button>
+        <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
+        <span class="ecx-tab-fill"></span>
+        <button class="ide-primary" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">Create room<kbd>Ctrl ↵</kbd></button>
+      </div>
+      <div class="ecx-status"><span><i class="ecx-dot"></i><b id="ecx-sum-title">Untitled exam</b></span><span id="ecx-sum-line">manual · untimed · proctoring off</span></div>
     </div>
   </div>
 </div>
@@ -17076,15 +17086,6 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
         <div class="ewr-card">
           <div class="ewr-card-title">System check</div>
           <ul class="ewr-checks" id="wait-checks"></ul>
-        </div>
-        <div class="ewr-card ewr-people">
-          <div class="exam-participants-hdr ewr-card-title">
-            <span class="exam-participants-title">In the room</span>
-            <span class="exam-participants-count" id="wait-participants-count">(0)</span>
-          </div>
-          <div class="ewr-people-body" id="wait-participants-body">
-            <div class="exam-participants-empty">// No participants yet</div>
-          </div>
         </div>
       </aside>
     </div>
@@ -18403,17 +18404,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     const checked = id => !!(el(id) && el(id).checked);
     const value = id => (el(id) && el(id).value) || '';
     el('ecx-sum-title').textContent = value('mentor-title').trim() || 'Untitled exam';
-    let start = 'Manually, from the dashboard';
+    let start = 'manual';
     if (checked('mentor-schedule-toggle') && value('mentor-schedule-at')) {
       const when = new Date(value('mentor-schedule-at'));
       if (!isNaN(when)) start = when.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
     }
-    el('ecx-sum-start').textContent = start;
-    el('ecx-sum-duration').textContent = checked('mentor-timed-toggle') ? `${value('mentor-duration') || 60} minutes` : 'Untimed';
-    const rules = [];
-    if (checked('mentor-fullscreen-toggle')) rules.push(`Fullscreen (max ${value('mentor-max-exits') || 5} exits)`);
-    if (checked('mentor-block-copypaste-toggle')) rules.push(`No copy/paste (max ${value('mentor-max-copypaste') || 3})`);
-    el('ecx-sum-proctor').textContent = rules.join(' · ') || 'Off';
+    const parts = [start, checked('mentor-timed-toggle') ? `${value('mentor-duration') || 60} min` : 'untimed'];
+    if (checked('mentor-fullscreen-toggle')) parts.push(`fullscreen ≤${value('mentor-max-exits') || 5}`);
+    if (checked('mentor-block-copypaste-toggle')) parts.push(`paste ≤${value('mentor-max-copypaste') || 3}`);
+    if (!checked('mentor-fullscreen-toggle') && !checked('mentor-block-copypaste-toggle')) parts.push('proctoring off');
+    if (el('ecx-sum-line')) el('ecx-sum-line').textContent = parts.join(' · ');
   }
   ['input', 'change'].forEach(type => document.addEventListener(type, e => {
     if (e.target && e.target.closest && e.target.closest('#exam-mentor-create-panel')) updateCreateSummary();
@@ -19012,12 +19012,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
 
         el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Create Room';
+        el('btn-create-room').innerHTML = 'Create room<kbd>Ctrl ↵</kbd>';
 
         mentor.initDashboard();
       } else {
         el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Create Room';
+        el('btn-create-room').innerHTML = 'Create room<kbd>Ctrl ↵</kbd>';
         el('mentor-create-err').textContent = res.error || 'Failed to create room';
         el('mentor-create-err').style.display = 'block';
       }
@@ -22227,7 +22227,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             studentNS.handleKicked(reason);
             return;
           }
-          renderParticipants(res.participants || [], 'wait-participants-body', 'wait-participants-count', res.participantCount);
+          // Students never see who else is in the room (the server sends that list to mentors only).
           if (res.meta && res.meta.status === 'ended') {
             clearInterval(state.student.pollInterval);
             studentNS._clearWaitSchedule();
@@ -23740,6 +23740,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     handleKicked(reason) {
+      // The fullscreen gate sits above every panel; a blocked student must see
+      // the blocked screen, never "Enter Fullscreen & Begin" again.
+      hideFullscreenGate();
       resetStudentState();
       window.onbeforeunload = null;
       state.student.ignoreFullscreenChange = true;
@@ -23820,6 +23823,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     requestFullscreen() {
+      if (!state.student.roomId || examPanelIsClosed()) {
+        hideFullscreenGate();
+        return;
+      }
       const docEl = document.documentElement;
       const requestFs = docEl.requestFullscreen || docEl.mozRequestFullScreen || docEl.webkitRequestFullscreen || docEl.msRequestFullscreen;
       if (requestFs) {
@@ -24781,8 +24788,23 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement);
   }
 
+  function hideFullscreenGate() {
+    const overlay = el('student-fullscreen-overlay');
+    if (overlay) overlay.style.display = 'none';
+  }
+
+  function examPanelIsClosed() {
+    return ['exam-student-kicked-panel', 'exam-thankyou-panel'].some(id => {
+      const panel = el(id);
+      return panel && panel.classList.contains('active');
+    });
+  }
+
   function syncFullscreenEnforcement(initialCheck) {
-    if (!state.student.roomId || !state.student.fullscreenMode) return;
+    if (!state.student.roomId || !state.student.fullscreenMode || state.student.blockedPending || examPanelIsClosed()) {
+      hideFullscreenGate();
+      return;
+    }
     const isFs = isDocumentFullscreen();
     if (isFs) {
       state.student.fullscreenActive = true;
@@ -24838,7 +24860,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.student.fullscreenExitCount = (state.student.fullscreenExitCount || 0) + 1;
       const limit = state.student.maxFullscreenExits || 5;
 
-      const violation = await studentNS.reportFlaggedViolation('fullscreen_exit');
+      state.student.blockedPending = true;   // keep the gate down until the server answers
+      let violation;
+      try {
+        violation = await studentNS.reportFlaggedViolation('fullscreen_exit');
+      } finally {
+        state.student.blockedPending = false;
+      }
       if (violation && violation.status === 'ok') {
         state.student.fullscreenExitCount = Number(violation.fullscreenExits || state.student.fullscreenExitCount);
         state.student.maxFullscreenExits = Number(violation.fullscreenLimit || limit);
