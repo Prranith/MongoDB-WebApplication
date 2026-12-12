@@ -180,7 +180,7 @@ flow("SQL lifecycle",["Editor identifies SQL language and active file","POST /ap
 note("Interview sentence","It lets learners model their own temporary schema while protecting server data because user SQL never runs against the application database.","EAF2F8")
 
 ch("8. Code Execution and Grading","Compilation is delegated to external services.")
-evidence("services/compiler/compiler_service.py","External code execution","run_piston_api; run_paiza_api; Java sanitizer","IMPLEMENTED")
+evidence("services/compiler/compiler_service.py","External code execution","run_code (built-in runtime); Java sanitizer","IMPLEMENTED")
 table(["Stage","Actual behavior","Limit"],[
  ["Languages","Python, C, C++, Java","Only mappings in compiler_service.py"],
  ["Piston","POST /api/v2/piston/execute; timeout 8s","provider dependency"],
@@ -404,7 +404,7 @@ table(["Symbol","File","Why"],[
  ["QueryTranslator; fallback.translate","core/translator/*","shell conversion"],
  ["web_executor.execute","core/web_executor.py","query result contract"],
  ["SqlService.execute_query","services/sql/sql_service.py","SQLite stateful sandbox"],
- ["CompilerService.run_piston_api/run_paiza_api","services/compiler/compiler_service.py","external execution"],
+ ["CompilerService.run_code","services/compiler/compiler_service.py","in-function execution"],
  ["SubmissionService.grade_query_answer/grade_sql_answer","services/submission/submission_service.py","grading"],
  ["RoomService","services/exam/room_service.py","exam state"],
  ["MeetingService","services/meeting/meeting_service.py","meeting lifecycle"],

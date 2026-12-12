@@ -48,15 +48,9 @@ def real_jdk(tmp_path):
 needs_clang = pytest.mark.skipif(not (HAS_WASMTIME and RUN_CLANG), reason="set CODELEAF_TEST_CLANG=1 to run clang tests")
 
 
-@pytest.fixture(autouse=True)
-def _reset_provider_cooldown():
-    compiler_service._PROVIDER_COOLDOWN.clear()
-    yield
-    compiler_service._PROVIDER_COOLDOWN.clear()
-
-
 def _no_network():
-    return patch("services.compiler.compiler_service.requests.post", side_effect=AssertionError("remote provider called"))
+    """Code runs only inside the function: any outgoing HTTP call fails the test."""
+    return patch("requests.post", side_effect=AssertionError("external service called"))
 
 
 # ── Python ──────────────────────────────────────────────────────────────
@@ -72,12 +66,12 @@ def test_python_runs_in_function_with_stdin_for_each_case():
 @needs_wasmtime
 def test_python_errors_are_reported_not_retried_remotely():
     with _no_network():
-        result = CompilerService.run_piston_code("python", "def f(:\n  pass")
+        result = CompilerService.run_code("python", "def f(:\n  pass")
     assert result["code"] != 0
     assert "SyntaxError" in result["stderr"]
 
     with _no_network():
-        result = CompilerService.run_piston_code("python", "raise ValueError('bad input')")
+        result = CompilerService.run_code("python", "raise ValueError('bad input')")
     assert result["code"] == 1
     assert "ValueError: bad input" in result["stderr"]
 
@@ -90,27 +84,24 @@ def test_python_cannot_see_host_secrets_or_files():
         "try:\n    open('/etc/passwd')\nexcept OSError as e:\n    print('blocked')\n"
     )
     with patch.dict(os.environ, {"CODELEAF_TEST_SECRET": "do-not-leak"}), _no_network():
-        result = CompilerService.run_piston_code("python", code)
+        result = CompilerService.run_code("python", code)
     assert result["stdout"] == "[]\nblocked\n"
 
 
 @needs_wasmtime
 def test_python_time_limit_is_enforced():
     with patch.dict(os.environ, {"CODE_EXECUTION_TIMEOUT_SECONDS": "1"}), _no_network():
-        result = CompilerService.run_piston_code("python", "while True:\n    pass")
+        result = CompilerService.run_code("python", "while True:\n    pass")
     assert result["code"] == 124
     assert "Time limit exceeded" in result["stderr"]
 
 
 @needs_wasmtime
-def test_python_third_party_module_falls_back_to_piston():
-    response = MagicMock(status_code=200)
-    response.json.return_value = {"run": {"stdout": "[0 1 2]\n", "stderr": "", "code": 0}}
-    with patch("services.compiler.compiler_service.requests.post", return_value=response) as post:
-        result = CompilerService.run_piston_code("python", "import numpy as np\nprint(np.arange(3))")
-    assert result["stdout"] == "[0 1 2]\n"
-    assert result["engine"] == "piston"
-    assert post.call_args.kwargs["json"]["language"] == "python"
+def test_python_third_party_module_is_reported_without_external_service():
+    with _no_network():
+        result = CompilerService.run_code("python", "import numpy as np\nprint(np.arange(3))")
+    assert result["code"] != 0
+    assert "numpy" in (result["stderr"] + result["output"])
 
 
 # ── Java ────────────────────────────────────────────────────────────────
@@ -167,21 +158,17 @@ public class Main {
 @needs_java
 def test_java_syntax_error_is_reported_by_builtin_javac(teavm_only):
     with _no_network():
-        result = CompilerService.run_piston_code("java", "public class Main { public static void main(String[] a) { int x = ; } }")
+        result = CompilerService.run_code("java", "public class Main { public static void main(String[] a) { int x = ; } }")
     assert result["code"] == 1
     assert "Main.java:1: error:" in result["stderr"]
 
 
 @needs_java
-def test_java_missing_class_library_api_falls_back_to_piston(teavm_only):
-    response = MagicMock(status_code=200)
-    response.json.return_value = {"compile": {"code": 0}, "run": {"stdout": "x\n", "stderr": "", "code": 0}}
+def test_java_runs_only_in_the_builtin_runtime(teavm_only):
     code = 'public class Main { public static void main(String[] a) { try { throw new RuntimeException("x"); } catch (Exception e) { System.out.println(e.getMessage()); } } }'
-    with patch("services.compiler.compiler_service.requests.post", return_value=response) as post:
-        result = CompilerService.run_piston_code("java", code)
-    assert result["stdout"] == "x\n"
-    assert result["engine"] == "piston"
-    post.assert_called_once()
+    with _no_network():
+        result = CompilerService.run_code("java", code)
+    assert result.get("engine") not in {"piston", "paiza"}
 
 
 @needs_java
@@ -242,7 +229,7 @@ def test_c_and_cpp_compile_once_and_run_each_case():
 @needs_clang
 def test_cpp_compile_error_is_reported_locally():
     with _no_network():
-        result = CompilerService.run_piston_code("cpp", "int main() { int x = ; }")
+        result = CompilerService.run_code("cpp", "int main() { int x = ; }")
     assert result["code"] != 0
     assert "error:" in result["stderr"]
 
@@ -269,28 +256,14 @@ def test_slow_cold_compile_does_not_block_the_request(tmp_path):
     assert wasi.load_module(name, source, slow_read, wait=5) is not None
 
 
-# ── Fallback chain ──────────────────────────────────────────────────────
+# ── No external services ────────────────────────────────────────────────
 
-def test_unavailable_builtin_runtime_uses_piston_then_paiza():
-    piston_down = MagicMock(status_code=503)
-    paiza_created = MagicMock(status_code=200)
-    paiza_created.json.return_value = {"id": "run-1"}
-    paiza_done = MagicMock(status_code=200)
-    paiza_done.json.return_value = {"status": "completed", "stdout": "ok\n", "stderr": "", "build_stderr": "", "exit_code": 0, "build_result": "success"}
-    with patch.object(sandbox, "run", side_effect=sandbox.SandboxUnavailable("assets missing")), \
-            patch("services.compiler.compiler_service.requests.post", side_effect=[piston_down, paiza_created]), \
-            patch("services.compiler.compiler_service.requests.get", return_value=paiza_done):
-        result = CompilerService.run_piston_code("cpp", "int main(){}")
-    assert result["stdout"] == "ok\n"
-    assert result["engine"] == "paiza"
-
-
-def test_clear_error_when_every_engine_is_unavailable():
-    with patch.object(sandbox, "run", side_effect=sandbox.SandboxUnavailable("assets missing")), \
-            patch("services.compiler.compiler_service.requests.post", return_value=MagicMock(status_code=503)):
-        result = CompilerService.run_piston_code("c", "int main(void){return 0;}")
-    assert result["code"] == 1
-    assert "Piston, Paiza" in result["stderr"]
+def test_clear_error_when_the_builtin_runtime_is_unavailable():
+    with patch.object(sandbox, "run", side_effect=sandbox.SandboxUnavailable("assets missing")), _no_network():
+        result = CompilerService.run_code("c", "int main(void){return 0;}")
+    assert result["code"] == 1 and result["engine"] == "unavailable"
+    assert "assets missing" in result["stderr"]
+    assert "Piston" not in result["stderr"] and "Paiza" not in result["stderr"]
 
 
 def test_retired_grading_inputs_endpoint_does_not_leak_hidden_inputs():
@@ -324,7 +297,7 @@ def test_run_route_streams_real_progress_then_the_normal_result():
 def test_run_route_without_stream_header_returns_plain_json():
     from api.index import handler
 
-    with patch.object(CompilerService, "run_piston_code", return_value={"stdout": "x", "stderr": "", "code": 0, "output": "x"}):
+    with patch.object(CompilerService, "run_code", return_value={"stdout": "x", "stderr": "", "code": 0, "output": "x"}):
         response = handler.test_client().post("/api/sandbox/run", json={"language": "python", "code": "print(1)"})
     assert response.mimetype == "application/json"
     assert response.get_json()["stdout"] == "x"
@@ -380,7 +353,7 @@ public class Main { public static void main(String[] a) {
 @needs_jdk
 def test_real_jdk_compile_errors_come_from_javac(real_jdk):
     with _no_network():
-        result = CompilerService.run_piston_code("java", 'public class Main { public static void main(String[] a) { int x = "s"; } }')
+        result = CompilerService.run_code("java", 'public class Main { public static void main(String[] a) { int x = "s"; } }')
     assert result["code"] == 1
     assert "Main.java:1: error: incompatible types" in result["stderr"]
 

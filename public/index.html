@@ -1009,6 +1009,7 @@
             <div><dt>Proctoring</dt><dd id="ecx-sum-proctor">Off</dd></div>
           </dl>
           <div class="ecx-sum-note">Next you add questions. Students can't see the paper until the exam starts.</div>
+          <div class="ecx-actions">
           <div id="mentor-create-err" class="exam-error-msg" style="display:none"></div>
           <button class="exam-btn exam-btn-green exam-btn-full ecx-create" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
@@ -1019,6 +1020,7 @@
             Load a saved paper (.json)
           </button>
           <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
+          </div>
         </aside>
       </div>
       <div class="ecx-status"><span><i class="ecx-dot"></i>Ready</span><span>Ctrl+Enter to create</span></div>

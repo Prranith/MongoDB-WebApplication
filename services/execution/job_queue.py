@@ -347,7 +347,7 @@ def _dispatch(kind: str, payload: dict) -> Any:
     """Execute one job. Imports stay inside the worker path to avoid cycles."""
     if kind == "playground_code":
         from services.compiler.compiler_service import CompilerService
-        return CompilerService.run_piston_code(payload["language"], payload["code"], payload.get("stdin", ""), payload.get("filename", ""), payload.get("strictJavaFilename", False))
+        return CompilerService.run_code(payload["language"], payload["code"], payload.get("stdin", ""), payload.get("filename", ""), payload.get("strictJavaFilename", False))
     if kind == "playground_mongodb":
         from api.routes.database_routes import _create_temp_db
         from core.web_executor import execute as web_execute

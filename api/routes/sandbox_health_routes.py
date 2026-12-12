@@ -1,7 +1,7 @@
 """Health report for the built-in code runtimes.
 
 ``GET /api/sandbox/health`` runs a fixed probe program (never user code)
-through each built-in runtime directly — without the Piston/Paiza fallback —
+through each built-in runtime directly — with no external service —
 and reports whether it worked, why not, and how long it took. It exists so a
 deployment can be verified from outside: it exposes no secrets, runs only
 constant programs, executes one probe at a time and caches the report.

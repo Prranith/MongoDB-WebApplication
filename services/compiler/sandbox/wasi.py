@@ -199,8 +199,8 @@ def load_module(name: str, source: Path, read_bytes: Callable[[], bytes], wait: 
     serverless instance, which would exceed the request time limit. The
     compile therefore runs in a background thread; a request waits at most
     ``wait`` seconds and otherwise raises :class:`SandboxUnavailable`, so the
-    caller falls back to Piston/Paiza while this instance finishes warming
-    up. Compiled modules are serialized to /tmp so later cold loads only
+    caller tells the user to run again while this instance finishes
+    warming up. Compiled modules are serialized to /tmp so later cold loads only
     deserialize them.
     """
     cached = _state.modules.get(name)

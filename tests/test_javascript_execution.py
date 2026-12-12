@@ -36,7 +36,7 @@ def test_javascript_service_reads_standard_input():
 def test_compiler_service_routes_javascript_to_sandbox(language):
     from services.compiler.compiler_service import CompilerService
 
-    result = CompilerService.run_piston_code(
+    result = CompilerService.run_code(
         language,
         "const n = Number(readline()); console.log(n * 2);",
         stdin="21",
@@ -71,7 +71,7 @@ def test_javascript_service_rejects_oversized_source():
 def test_javascript_playground_route_uses_local_sandbox_not_provider_or_queue():
     from api.index import handler
 
-    with patch("services.compiler.compiler_service.CompilerService.run_piston_code") as provider:
+    with patch("services.compiler.compiler_service.CompilerService.run_code") as provider:
         with patch("services.execution.job_queue.enqueue") as enqueue:
             response = handler.test_client().post(
                 "/api/sandbox/run",

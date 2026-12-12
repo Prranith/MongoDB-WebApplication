@@ -188,7 +188,14 @@ class RoomService:
             return None
         if not scheduled_at or scheduled_at > time.time():
             return None
-        start_room_if_due(room_id)
+        if start_room_if_due(room_id):
+            # The poll that started it books the end wake-up (QStash, if configured).
+            try:
+                from services.exam import exam_timer
+
+                exam_timer.arm(room_id, "")
+            except Exception:
+                pass
         return scheduled_at  # live from the scheduled moment, whoever flipped it
 
     @staticmethod
@@ -695,7 +702,7 @@ class RoomService:
     AUTO_END_GRACE_SECONDS = 120
 
     @staticmethod
-    def auto_end_if_over(room_id: str, status, started_at, timed, duration):
+    def auto_end_if_over(room_id: str, status, started_at, timed, duration, now=None):
         """End a timed exam once its time (plus a short grace) is over; returns the end time.
 
         Nothing runs on a timer in a serverless deployment, so the first
@@ -708,7 +715,7 @@ class RoomService:
             deadline = int(float(started_at)) + int(float(duration)) * 60 + RoomService.AUTO_END_GRACE_SECONDS
         except (TypeError, ValueError):
             return None
-        now = int(time.time())
+        now = int(now if now is not None else time.time())
         if now < deadline:
             return None
         claimed = (redis_cmd([["HSETNX", room_key(room_id), "autoEndedAt", str(now)]]) or [0])[0]

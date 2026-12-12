@@ -9,7 +9,7 @@ Everything here runs inside the Vercel Python function itself:
 
 ``run`` returns a :class:`SandboxOutcome`. When ``fallback_reason`` is set,
 the program needs something the built-in runtimes cannot provide and the
-caller should use the external providers (Piston, then Paiza).
+caller reports it to the user; no external service is used.
 """
 
 from __future__ import annotations

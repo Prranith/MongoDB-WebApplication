@@ -42,7 +42,7 @@ def _normalize_room_id(endpoint, values):
         values["room_id"] = room_ids.normalize(values["room_id"])
 
 # Expose the worker execution helper for backwards compatibility.
-run_piston_code = CompilerService.run_piston_code
+run_code = CompilerService.run_code
 _exam_idem = get_persistent_idempotency_handler(ttl_seconds=900)
 
 
@@ -85,6 +85,16 @@ def _remember_mentor_contact(room_id: str) -> None:
     try:
         redis_cmd([["HSET", f"room:{room_id}", "mentorEmail", str(user.get("email")),
                     "mentorName", str(user.get("name") or ""), "mailBaseUrl", _public_base_url()]])
+    except Exception:
+        pass
+
+
+def _arm_timer(room_id: str) -> None:
+    """Book the QStash wake-up that ends a timed exam on time (best effort)."""
+    try:
+        from services.exam import exam_timer
+
+        exam_timer.arm(room_id, _public_base_url())
     except Exception:
         pass
 
@@ -164,6 +174,7 @@ def api_exam_create_room():
             reveal_hidden_failures=flag("revealHiddenFailures"),
         )
         _remember_mentor_contact(res["roomId"])
+        _arm_timer(res["roomId"])
         return _json_response({
             "status": "ok",
             "roomId": res["roomId"],
@@ -314,6 +325,7 @@ def api_exam_start_room(room_id: str):
     mentor_id = _account_id(body.get("mentorId", ""))
     try:
         result = RoomService.start_room(room_id, mentor_id, override_schedule=bool(body.get("overrideSchedule")))
+        _arm_timer(room_id)
         # Only a start that actually happened now is emailed (not a repeated click).
         mail = None if result["alreadyLive"] else _mail_mentor(room_id, "started", body)
         return _json_response({"status": "ok", "startedAt": result["startedAt"], "alreadyLive": result["alreadyLive"], "mail": mail})
@@ -337,6 +349,7 @@ def api_exam_update_settings(room_id: str):
     mentor_id = _account_id(body.get("mentorId", ""))
     try:
         stored = RoomService.set_settings(room_id, mentor_id, body.get("settings") or {})
+        _arm_timer(room_id)
         return _json_response({"status": "ok", "settings": stored})
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
@@ -356,6 +369,7 @@ def api_exam_schedule_room(room_id: str):
     mentor_id = _account_id(body.get("mentorId", ""))
     try:
         res = RoomService.set_schedule(room_id, mentor_id, body.get("scheduledStartAt"), ready=bool(body.get("ready")))
+        _arm_timer(room_id)
         # Confirming an automatic start mails the mentor the details to forward.
         mail = _mail_mentor(room_id, "scheduled", body) if res.get("scheduledStartAt") and res.get("scheduleReady") else None
         return _json_response({"status": "ok", **res, "mail": mail})
@@ -1044,6 +1058,23 @@ def api_exam_student_submissions(room_id: str, student_id: str):
         return _json_response({"status": "error", "error": str(e)}, status=500)
 
 
+@exam_bp.route("/api/exam/timer", methods=["POST"])
+def api_exam_timer():
+    """QStash wake-up call: end a timed exam at its deadline, or relay to the next hop."""
+    from services.exam import exam_timer
+
+    raw = request.get_data(cache=True) or b""
+    if not exam_timer.verify_signature(request.headers.get("Upstash-Signature", ""), raw):
+        return _json_response({"status": "error", "error": "invalid signature"}, status=401)
+    try:
+        payload = json.loads(raw.decode("utf-8") or "{}")
+    except ValueError:
+        return _json_response({"status": "error", "error": "bad body"}, status=400)
+    result = exam_timer.handle(payload)   # errors -> 500, so QStash retries
+    log.info("exam_timer_called", room_id=payload.get("roomId"), **{k: v for k, v in result.items() if k in ("action", "reason")})
+    return _json_response({"status": "ok", **result})
+
+
 @exam_bp.route("/api/exam/room/<room_id>/archive/download", methods=["GET"])
 def api_exam_room_archive_download(room_id: str):
     """Archive download from the results email: a signed link valid for 24 hours, no sign-in."""
@@ -1151,14 +1182,14 @@ def api_exam_run_code(room_id: str):
             return _json_response({"status": "ok", **result})
 
         if isinstance(stdins, list):
-            results = SubmissionService.run_piston_code(room_id, question_id, language, code, stdins)
+            results = SubmissionService.run_code(room_id, question_id, language, code, stdins)
             return _json_response({
                 "status": "ok",
                 "results": results
             })
         else:
             stdin = body.get("stdin", "")
-            results = SubmissionService.run_piston_code(room_id, question_id, language, code, stdin)
+            results = SubmissionService.run_code(room_id, question_id, language, code, stdin)
             res = results[0] if results else {"stdout": "", "stderr": "Execution returned no result", "code": 1, "output": ""}
             return _json_response({
                 "status": "ok",

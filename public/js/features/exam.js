@@ -440,8 +440,8 @@ const ExamPortal = (() => {
     return `${imports.join('\n')}\n\n${normalizedDriver.trim()}\n\n${normalizedEditorial.trim()}\n`;
   }
 
-// Mentor-side expected-output generation runs on the exam API (built-in
-// Vercel runtime first, then Piston/Paiza). The server freezes and stores
+// Mentor-side expected-output generation runs on the exam API, in the
+// built-in runtime. The server freezes and stores
 // the final outputs.
 async function generateCodingOutputsWithFallback(language, editorialCode, inputs, templateType, driverCode, onProgress) {
   const normalized = String(language || '').toLowerCase();

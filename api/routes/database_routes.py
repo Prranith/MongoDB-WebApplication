@@ -203,9 +203,9 @@ def api_snippets():
 @database_bp.route("/api/sandbox/run", methods=["POST"])
 @progress_stream
 def api_sandbox_run():
-    """Execute playground code: built-in Vercel runtime, then Piston, then Paiza."""
+    """Execute playground code in the CodeLeaf built-in runtime (no external services)."""
     from services.compiler.compiler_service import CompilerService
-    run_piston_code = CompilerService.run_piston_code
+    run_code = CompilerService.run_code
     body = request.get_json(force=True, silent=True) or {}
     language = str(body.get("language", "python")).strip().lower()
     code = body.get("code", "")
@@ -220,7 +220,7 @@ def api_sandbox_run():
         res = execute_job(
             "playground_code",
             {"language": language, "code": code, "stdin": stdin, "filename": filename, "strictJavaFilename": language == "java"},
-            lambda: run_piston_code(language, code, stdin, filename, language == "java"),
+            lambda: run_code(language, code, stdin, filename, language == "java"),
             idempotency_key=get_idempotency_key_from_request(request),
         )
     if res.get("status") == "error" and str(res.get("code", "")).startswith("EXECUTION_"):
@@ -247,6 +247,6 @@ def api_sandbox_run():
         "stderr": res.get("stderr", ""),
         "code": code_val,
         "output": res.get("output", ""),
-        # codeleaf-vercel (built-in runtime), piston, paiza or quickjs
+        # codeleaf-vercel (built-in runtime), quickjs or unavailable
         "engine": res.get("engine", "quickjs" if language in {"javascript", "js"} else ""),
     })

@@ -159,7 +159,7 @@ def test_sandbox_code_route_bypasses_worker_when_queue_is_configured(language):
     with patch.object(job_queue, "enabled", return_value=True):
         with patch.object(job_queue, "enqueue") as enqueue:
             with patch(
-                "services.compiler.compiler_service.CompilerService.run_piston_code",
+                "services.compiler.compiler_service.CompilerService.run_code",
                 return_value={"stdout": "direct", "stderr": "", "code": 0, "output": "direct"},
             ) as direct:
                 response = handler.test_client().post(

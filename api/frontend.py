@@ -9743,6 +9743,27 @@ details.exam-tr-case[open] > summary { margin-bottom: 2px; }
 @media (max-width:900px) { .ewr-grid { grid-template-columns:1fr; } .ewr-hero { padding:28px 18px; } .ewr-seg { min-width:52px; } .ewr-seg b { font-size:24px; } }
 @media (prefers-reduced-motion:reduce) { .ewr-ring { animation:none; opacity:.4; } }
 
+/* Create room: the window fits the viewport; the form scrolls inside it and
+   the summary keeps "Create Room" visible at every screen height. */
+#exam-mentor-create-panel .ecx-body { padding:24px 20px; align-items:stretch; overflow:hidden; display:flex; }
+#exam-mentor-create-panel .ecx-window { display:flex; flex-direction:column; max-height:100%; align-self:flex-start; }
+#exam-mentor-create-panel .ecx-grid { flex:1 1 auto; min-height:0; }
+#exam-mentor-create-panel .ecx-form { min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#2a332a transparent; padding:4px 24px 12px; }
+#exam-mentor-create-panel .ecx-summary { min-height:0; overflow-y:auto; padding:18px 18px 16px; gap:10px; }
+#exam-mentor-create-panel .ecx-sec { padding:14px 0; }
+#exam-mentor-create-panel .ecx-sec-head { margin-bottom:10px; }
+#exam-mentor-create-panel .ecx-rule { padding:8px 12px; margin-bottom:6px; }
+#exam-mentor-create-panel .ecx-title-input { height:40px; }
+#exam-mentor-create-panel .ecx-status { flex:0 0 auto; }
+#exam-mentor-create-panel .ecx-tabs { flex:0 0 auto; }
+.ecx-actions { margin-top:auto; display:flex; flex-direction:column; gap:8px; padding-top:12px; border-top:1px solid var(--ecx-line); }
+.ecx-actions .ecx-create { margin-top:0; width:100%; }
+@media (max-width:820px) {
+  #exam-mentor-create-panel .ecx-body { overflow:auto; padding:12px; }
+  #exam-mentor-create-panel .ecx-window { max-height:none; }
+  #exam-mentor-create-panel .ecx-form, #exam-mentor-create-panel .ecx-summary { overflow:visible; }
+}
+
 </style>
 </head>
 <body>
@@ -15510,7 +15531,7 @@ async function runPlaygroundCode(language, code, stdin) {
         outView.scrollTop = outView.scrollHeight;
       }
       if (fallbackNotice) appendExecutionCli(`[codeleaf] [fallback] ${fallbackNotice}`);
-      const engineLabels = { 'codeleaf-vercel': 'CodeLeaf built-in runtime', piston: 'Piston (external fallback)', paiza: 'Paiza (external fallback)', quickjs: 'CodeLeaf JavaScript sandbox' };
+      const engineLabels = { 'codeleaf-vercel': 'CodeLeaf built-in runtime', quickjs: 'CodeLeaf JavaScript sandbox' };
       if (d.engine && engineLabels[d.engine]) appendExecutionCli(`[codeleaf] Executed by: ${engineLabels[d.engine]}`);
 
       saveToHistory(`${language.toUpperCase()} Code Run`, isError ? 'error' : 'ok', 0, duration);
@@ -15523,8 +15544,8 @@ async function runPlaygroundCode(language, code, stdin) {
     }
   };
 
-  // All languages run on the CodeLeaf server: the built-in Vercel runtime
-  // first, then Piston/Paiza when a program needs something it lacks.
+  // All languages run on the CodeLeaf server, in its built-in runtime;
+  // nothing is sent to an external code-execution service.
   let progressBar = null;
   try {
     stopExecutionProgress();
@@ -16574,6 +16595,7 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
             <div><dt>Proctoring</dt><dd id="ecx-sum-proctor">Off</dd></div>
           </dl>
           <div class="ecx-sum-note">Next you add questions. Students can't see the paper until the exam starts.</div>
+          <div class="ecx-actions">
           <div id="mentor-create-err" class="exam-error-msg" style="display:none"></div>
           <button class="exam-btn exam-btn-green exam-btn-full ecx-create" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
@@ -16584,6 +16606,7 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
             Load a saved paper (.json)
           </button>
           <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
+          </div>
         </aside>
       </div>
       <div class="ecx-status"><span><i class="ecx-dot"></i>Ready</span><span>Ctrl+Enter to create</span></div>
@@ -17958,8 +17981,8 @@ const ExamPortal = (() => {
     return `${imports.join('\\n')}\\n\\n${normalizedDriver.trim()}\\n\\n${normalizedEditorial.trim()}\\n`;
   }
 
-// Mentor-side expected-output generation runs on the exam API (built-in
-// Vercel runtime first, then Piston/Paiza). The server freezes and stores
+// Mentor-side expected-output generation runs on the exam API, in the
+// built-in runtime. The server freezes and stores
 // the final outputs.
 async function generateCodingOutputsWithFallback(language, editorialCode, inputs, templateType, driverCode, onProgress) {
   const normalized = String(language || '').toLowerCase();

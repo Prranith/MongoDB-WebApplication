@@ -25,7 +25,7 @@ def batch_deadline() -> float:
     """Monotonic time after which no further test case is started.
 
     Vercel stops a request after 60 s; the built-in runtime keeps well inside
-    that so the Piston/Paiza fallback still has time when it is needed.
+    that so the response always gets back in time.
     """
     import time
 

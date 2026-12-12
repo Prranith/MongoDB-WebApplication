@@ -1039,7 +1039,7 @@ async function runPlaygroundCode(language, code, stdin) {
         outView.scrollTop = outView.scrollHeight;
       }
       if (fallbackNotice) appendExecutionCli(`[codeleaf] [fallback] ${fallbackNotice}`);
-      const engineLabels = { 'codeleaf-vercel': 'CodeLeaf built-in runtime', piston: 'Piston (external fallback)', paiza: 'Paiza (external fallback)', quickjs: 'CodeLeaf JavaScript sandbox' };
+      const engineLabels = { 'codeleaf-vercel': 'CodeLeaf built-in runtime', quickjs: 'CodeLeaf JavaScript sandbox' };
       if (d.engine && engineLabels[d.engine]) appendExecutionCli(`[codeleaf] Executed by: ${engineLabels[d.engine]}`);
 
       saveToHistory(`${language.toUpperCase()} Code Run`, isError ? 'error' : 'ok', 0, duration);
@@ -1052,8 +1052,8 @@ async function runPlaygroundCode(language, code, stdin) {
     }
   };
 
-  // All languages run on the CodeLeaf server: the built-in Vercel runtime
-  // first, then Piston/Paiza when a program needs something it lacks.
+  // All languages run on the CodeLeaf server, in its built-in runtime;
+  // nothing is sent to an external code-execution service.
   let progressBar = null;
   try {
     stopExecutionProgress();

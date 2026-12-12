@@ -55,7 +55,7 @@ if "pytest" not in sys.modules:
         from services.compiler import sandbox as _sandbox
 
         _sandbox.prewarm()
-    except Exception as _prewarm_error:  # execution falls back to Piston/Paiza
+    except Exception as _prewarm_error:  # runtimes then warm up on first use
         log.warning("sandbox_prewarm_failed", error=str(_prewarm_error))
 
 # Import blueprints from the modular routes folder
@@ -101,7 +101,11 @@ def _before_request():
     # Exams and meetings always need a signed-in account, whatever
     # AUTH_REQUIRED says: the account is what ties a seat, a score or a host
     # to a person. (EXAM_AUTH_REQUIRED=0 only for automated tests.)
-    if (request.path.startswith("/api/exam/") or request.path.startswith("/api/meeting/")) and not g.user             and os.getenv("EXAM_AUTH_REQUIRED", "1").strip().lower() not in {"0", "false", "no"}:
+    # Two exam URLs carry their own proof instead of a sign-in: QStash's
+    # wake-up call (signed JWT) and the results-email archive link (HMAC).
+    signed_exam_path = request.path == "/api/exam/timer" or (
+        request.path.startswith("/api/exam/room/") and request.path.endswith("/archive/download"))
+    if (request.path.startswith("/api/exam/") or request.path.startswith("/api/meeting/")) and not g.user and not signed_exam_path             and os.getenv("EXAM_AUTH_REQUIRED", "1").strip().lower() not in {"0", "false", "no"}:
         return jsonify({"error": "Sign in to continue", "code": "AUTH_REQUIRED"}), 401
     if AUTH_REQUIRED and request.path.startswith("/api/"):
         # The administrator login is a separate public entry point. Every
@@ -125,6 +129,7 @@ def _before_request():
             # Constant probe programs only; see sandbox_health_routes.py.
             or request.path == "/api/sandbox/health"
             or public_readonly_practice
+            or signed_exam_path
         )
         is_admin_api = request.path.startswith("/api/admin/")
         # Admin APIs have their own independent session and role guard. Do

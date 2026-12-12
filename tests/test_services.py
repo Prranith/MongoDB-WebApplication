@@ -11,14 +11,11 @@ from services.compiler import compiler_service
 from services.compiler.compiler_service import CompilerService
 
 HAS_JAVA_RUNTIME = importlib.util.find_spec("pythonmonkey") is not None
-# Provider tests exercise Piston/Paiza directly, without the built-in runtime.
-REMOTE_ONLY = {"CODELEAF_SANDBOX": "0"}
+# With the built-in runtime switched off there is nothing else to run code with.
+BUILTIN_OFF = {"CODELEAF_SANDBOX": "0"}
 
 
 class TestServices(unittest.TestCase):
-    def setUp(self):
-        compiler_service._PROVIDER_COOLDOWN.clear()
-
     def test_normalize_values(self):
         doc1 = {"_id": "123", "score": 100.0, "details": {"active": True, "$oid": "xyz"}}
         doc2 = {"score": 100, "details": {"active": True}}
@@ -63,7 +60,7 @@ class TestServices(unittest.TestCase):
         self.assertEqual(CompilerService._java_entry_class("System.out.println(1);"), "")
 
     def test_java_playground_rejects_public_class_filename_mismatch(self):
-        result = CompilerService.run_piston_code(
+        result = CompilerService.run_code(
             "java", "public class Test { public static void main(String[] args) {} }",
             filename="solution.java", strict_java_filename=True,
         )
@@ -72,86 +69,29 @@ class TestServices(unittest.TestCase):
 
     @unittest.skipUnless(HAS_JAVA_RUNTIME, "pythonmonkey is not installed")
     def test_java_playground_uses_submitted_filename(self):
-        result = CompilerService.run_piston_code(
+        result = CompilerService.run_code(
             "java", "public class Solution { public static void main(String[] args) { System.out.print(\"OK\"); } }",
             filename="Solution.java", strict_java_filename=True,
         )
         self.assertEqual(result["code"], 0)
         self.assertEqual(result["stdout"], "OK")
 
-    @patch("services.compiler.compiler_service.requests.post")
-    @patch.dict(os.environ, REMOTE_ONLY)
-    def test_code_execution_uses_piston_external_api(self, post):
-        response = MagicMock(status_code=200)
-        response.json.return_value = {
-            "compile": {"code": 0},
-            "run": {"stdout": "external output", "stderr": "", "code": 0},
-        }
-        post.return_value = response
-
-        result = CompilerService.run_piston_code(
-            "java",
-            "public class Solution { public static void main(String[] args) { System.out.print(\"ok\"); } }",
-            filename="Solution.java",
-            strict_java_filename=True,
-        )
-
-        self.assertEqual(result["stdout"], "external output")
-        self.assertEqual(result["code"], 0)
-        self.assertEqual(post.call_args.args[0], "https://emkc.org/api/v2/piston/execute")
-        self.assertEqual(post.call_args.kwargs["json"]["language"], "java")
-        self.assertEqual(post.call_args.kwargs["json"]["stdin"], "")
-
-    @patch("services.compiler.compiler_service.requests.post")
-    @patch.dict(os.environ, REMOTE_ONLY)
-    def test_code_execution_sends_all_playground_languages_to_piston(self, post):
-        response = MagicMock(status_code=200)
-        response.json.return_value = {
-            "run": {"stdout": "ok", "stderr": "", "code": 0},
-        }
-        post.return_value = response
-        examples = {
-            "python": ("print('ok')", "python"),
-            "c": ("int main(void) { return 0; }", "c"),
-            "cpp": ("int main() { return 0; }", "cpp"),
-        }
-
-        for language, (source, expected_provider_language) in examples.items():
+    @patch("requests.get")
+    @patch("requests.post")
+    @patch.dict(os.environ, BUILTIN_OFF)
+    def test_code_execution_never_calls_an_external_service(self, post, get):
+        for language, source in {"python": "print('ok')", "c": "int main(void){return 0;}", "cpp": "int main(){}"}.items():
             with self.subTest(language=language):
-                result = CompilerService.run_piston_code(language, source)
-                self.assertEqual(result["code"], 0)
-                self.assertEqual(post.call_args.kwargs["json"]["language"], expected_provider_language)
+                result = CompilerService.run_code(language, source)
+                self.assertNotEqual(result["code"], 0)
+                self.assertEqual(result["engine"], "unavailable")
+                self.assertNotIn("Piston", result["stderr"])
+        post.assert_not_called()
+        get.assert_not_called()
 
-    @patch("services.compiler.compiler_service.requests.get")
-    @patch("services.compiler.compiler_service.requests.post")
-    @patch.dict(os.environ, REMOTE_ONLY)
-    def test_code_execution_falls_back_from_piston_to_paiza(self, post, get):
-        piston_unavailable = MagicMock(status_code=503)
-        paiza_created = MagicMock(status_code=200)
-        paiza_created.json.return_value = {"id": "runner-1"}
-        paiza_details = MagicMock(status_code=200)
-        paiza_details.json.return_value = {
-            "status": "completed",
-            "stdout": "paiza output",
-            "stderr": "",
-            "build_stderr": "",
-            "exit_code": 0,
-            "build_result": "success",
-        }
-        post.side_effect = [piston_unavailable, paiza_created]
-        get.return_value = paiza_details
-
-        result = CompilerService.run_piston_code("python", "print('ok')")
-
-        self.assertEqual(result["stdout"], "paiza output")
-        self.assertEqual(result["code"], 0)
-        self.assertEqual(post.call_args_list[0].args[0], "https://emkc.org/api/v2/piston/execute")
-        self.assertEqual(post.call_args_list[1].args[0], "https://api.paiza.io/runners/create")
-        self.assertEqual(get.call_args.args[0], "https://api.paiza.io/runners/get_details")
-
-    @patch("services.compiler.compiler_service.requests.post")
-    def test_java_filename_mismatch_is_rejected_before_external_request(self, post):
-        result = CompilerService.run_piston_code(
+    @patch("requests.post")
+    def test_java_filename_mismatch_is_rejected_before_running(self, post):
+        result = CompilerService.run_code(
             "java",
             "public class Solution { public static void main(String[] args) {} }",
             filename="main.java",

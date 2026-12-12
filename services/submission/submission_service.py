@@ -426,8 +426,7 @@ class SubmissionService:
             if template_type == "solve_function" and driver_code:
                 code = CompilerService.merge_driver_code(language, code, driver_code)
 
-            # Grading always executes on the server (built-in runtime first,
-            # then Piston/Paiza). Browser-supplied transcripts are ignored:
+            # Grading always executes on the server, in the built-in runtime. Browser-supplied transcripts are ignored:
             # accepting them would let a student submit fabricated output.
             passed_count = 0
             total_count = len(test_cases)
@@ -863,7 +862,7 @@ class SubmissionService:
         return {"graded": False, "runtimeMs": runtime_ms, **result}
 
     @staticmethod
-    def run_piston_code(room_id: str, question_id: str, language: str, code: str, stdins) -> list:
+    def run_code(room_id: str, question_id: str, language: str, code: str, stdins) -> list:
         if question_id:
             questions_json = redis_one(["HGET", f"room:{room_id}", "questions"])
             if questions_json:
@@ -920,13 +919,13 @@ class SubmissionService:
         from services.compiler import progress
 
         with progress.span(0, 50, "Your program"):
-            student_result = SubmissionService.run_piston_code(room_id, question_id, language, code, stdin)[0]
+            student_result = SubmissionService.run_code(room_id, question_id, language, code, stdin)[0]
 
         reference_code = (question.get("templates", {}).get(language, {}) or {}).get("editorialCode", "")
         if template_type == "solve_function" and driver:
             reference_code = CompilerService.merge_driver_code(language, reference_code, driver)
         with progress.span(50, 100, "Reference solution"):
-            reference_raw = CompilerService.run_piston_code(language, reference_code, stdin)
+            reference_raw = CompilerService.run_code(language, reference_code, stdin)
         try:
             reference_code = int(reference_raw.get("code", 0) or 0)
         except (TypeError, ValueError):
