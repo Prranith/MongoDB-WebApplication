@@ -44,3 +44,36 @@ def test_paste_and_fullscreen_are_deduplicated_separately():
     with patch("time.time", return_value=3000.3):
         res = ProctoringService.record_violation(room_id, sid, "fullscreen_exit")
     assert res["copyPasteAttempts"] == 1 and res["fullscreenExits"] == 1
+
+
+def test_simultaneous_reports_of_one_paste_count_once():
+    """Racing requests all read the old timestamp; only the atomic claim stops them."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import time as _time
+    from services.proctoring import proctoring_service as ps
+
+    real_one = ps.redis_one
+
+    def slow_one(command):            # database latency, so the requests really overlap
+        value = real_one(command)
+        if command[0] == "HGET" and str(command[2]).startswith("participant:"):
+            _time.sleep(0.05)
+        return value
+
+    room_id, sid = _student()
+    with patch("time.time", return_value=4000.0), patch.object(ps, "redis_one", slow_one):
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(lambda _: ProctoringService.record_violation(room_id, sid, "copy_paste_attempt"), range(5)))
+    with patch("time.time", return_value=4000.0):
+        final = ProctoringService.record_violation(room_id, sid, "copy_paste_attempt")
+    assert final["copyPasteAttempts"] == 1 and not any(r["blocked"] for r in results)
+
+
+def test_reports_straddling_a_time_slot_count_once():
+    room_id, sid = _student()
+    with patch("time.time", return_value=5000.0 * 1.5 - 0.1):   # end of one slot
+        ProctoringService.record_violation(room_id, sid, "copy_paste_attempt")
+    with patch("time.time", return_value=5000.0 * 1.5 + 0.1):   # start of the next
+        res = ProctoringService.record_violation(room_id, sid, "copy_paste_attempt")
+    assert res["copyPasteAttempts"] == 1

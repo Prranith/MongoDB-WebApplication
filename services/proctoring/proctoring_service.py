@@ -36,13 +36,26 @@ class ProctoringService:
         # a retried request) is not counted again.
         now = time.time()
         stamp_key = "lastFullscreenExitAt" if violation_type == "fullscreen_exit" else "lastCopyPasteAt"
-        duplicate = now - float(p.get(stamp_key) or 0) < ProctoringService.DUPLICATE_WINDOW
+        duplicate = (now - float(p.get(stamp_key) or 0) < ProctoringService.DUPLICATE_WINDOW
+                     or not ProctoringService._claim_gesture(room_id, student_id, violation_type, now))
+        count_key = "fullscreenExits" if violation_type == "fullscreen_exit" else "copyPasteAttempts"
         if not duplicate:
+            # The count lives in its own atomically incremented field, seeded
+            # from the participant record, so racing requests never lose one.
+            counter = f"vcount:{student_id}:{violation_type}"
+            seed = int(p[count_key] or 0)
+            if seed and redis_one(["HGET", f"room:{room_id}", counter]) is None:
+                redis_cmd([["HINCRBY", f"room:{room_id}", counter, seed]])   # rooms counted before this field existed
+            count = int((redis_cmd([["HINCRBY", f"room:{room_id}", counter, 1]]) or [None])[0] or (seed + 1))
+            fresh = redis_one(["HGET", f"room:{room_id}", f"participant:{student_id}"])
+            try:
+                p = json.loads(fresh) if isinstance(fresh, str) else (fresh or p)
+            except Exception:
+                pass
+            p.setdefault("fullscreenExits", 0)
+            p.setdefault("copyPasteAttempts", 0)
             p[stamp_key] = now
-            if violation_type == "fullscreen_exit":
-                p["fullscreenExits"] += 1
-            else:
-                p["copyPasteAttempts"] += 1
+            p[count_key] = max(int(p.get(count_key) or 0), count)
 
         # Room settings and participant counters survive page reloads, making
         # the server the source of truth for both violation thresholds.
@@ -57,15 +70,18 @@ class ProctoringService:
         except (TypeError, ValueError):
             max_fullscreen_exits = 5
 
-        p["lastFlaggedAt"] = int(now)
-
-        redis_cmd([
-            ["HSET", f"room:{room_id}", f"participant:{student_id}", json.dumps(p)],
-            ["EXPIRE", f"room:{room_id}", str(60 * 60 * 24 * 7)],
-        ])
+        if not duplicate:
+            # A duplicate writes nothing: its copy of the record is older than
+            # the counted one and would wipe that count out.
+            p["lastFlaggedAt"] = int(now)
+            redis_cmd([
+                ["HSET", f"room:{room_id}", f"participant:{student_id}", json.dumps(p)],
+                ["EXPIRE", f"room:{room_id}", str(60 * 60 * 24 * 7)],
+            ])
+        p.setdefault("lastFlaggedAt", int(now))
 
         reason = ""
-        blocked = (
+        blocked = not duplicate and (
             violation_type == "copy_paste_attempt"
             and p["copyPasteAttempts"] >= max_copy_paste_attempts
         ) or (
@@ -93,6 +109,28 @@ class ProctoringService:
             "fullscreenLimit": max_fullscreen_exits,
             "blockedReason": reason if blocked else "",
         }
+
+    @staticmethod
+    def _claim_gesture(room_id: str, student_id: str, violation_type: str, now: float) -> bool:
+        """Atomically claim one gesture; False when it was already counted.
+
+        Reports of one paste can arrive together (the browser fires several
+        events and each request waits for the answer save first). Reading the
+        participant's last timestamp is not atomic, so every racing request
+        would count; HSETNX on a per-time-slot field lets exactly one win.
+        """
+        window = ProctoringService.DUPLICATE_WINDOW
+        slot = int(now // window)
+        base = f"vio:{student_id}:{violation_type}:"
+        try:
+            won = (redis_cmd([["HSETNX", f"room:{room_id}", f"{base}{slot}", str(now)]]) or [0])[0]
+            if not won:
+                return False
+            previous = redis_one(["HGET", f"room:{room_id}", f"{base}{slot - 1}"])
+            redis_cmd([["HDEL", f"room:{room_id}", f"{base}{slot - 2}"]])
+            return not (previous and now - float(previous) < window)
+        except Exception:
+            return True  # never lose a real violation because the claim failed
 
     @staticmethod
     def self_kick(room_id: str, student_id: str, reason: str = "Terminated: Proctoring Rules Violation") -> bool:
