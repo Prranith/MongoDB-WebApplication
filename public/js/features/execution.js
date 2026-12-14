@@ -1208,6 +1208,12 @@ const LiveTerm = (() => {
     else post(item);
   }
 
+  // Keep the typing box only as wide as its text so it sits right after the prompt.
+  function fit() {
+    const box = input();
+    if (box) box.style.width = (Math.max(1, box.value.length) + 1) + 'ch';
+  }
+
   function onKey(event) {
     const box = input();
     if (!session || session.ended || !box) return;
@@ -1216,6 +1222,7 @@ const LiveTerm = (() => {
       event.preventDefault();
       const line = box.value;
       box.value = '';
+      fit();
       if (line) { history.push(line); if (history.length > 100) history.shift(); }
       historyIndex = history.length;
       seal();
@@ -1242,11 +1249,11 @@ const LiveTerm = (() => {
     } else if (key === 'ArrowUp' && history.length) {
       event.preventDefault();
       historyIndex = Math.max(0, historyIndex - 1);
-      box.value = history[historyIndex] || '';
+      box.value = history[historyIndex] || ''; fit();
     } else if (key === 'ArrowDown' && history.length) {
       event.preventDefault();
       historyIndex = Math.min(history.length, historyIndex + 1);
-      box.value = history[historyIndex] || '';
+      box.value = history[historyIndex] || ''; fit();
     }
   }
 
@@ -1255,6 +1262,7 @@ const LiveTerm = (() => {
     if (box && !box.dataset.bound) {
       box.dataset.bound = '1';
       box.addEventListener('keydown', onKey);
+      box.addEventListener('input', fit);
     }
   }
 

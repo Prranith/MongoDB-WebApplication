@@ -9824,7 +9824,7 @@ label.ide-key { cursor:pointer; }
 .lt-dim { color:#6b6b6b; }
 .lt-done { color:#6b6b6b; }
 .lt-fail { color:#ff7b72; opacity:.85; }
-.lt-input { display:inline-block; min-width:2ch; width:calc(100% - 4ch); max-width:100%; padding:0; margin:0; border:0; outline:none; background:transparent; color:#79c0ff; font:inherit; line-height:inherit; caret-color:#e8e8e8; vertical-align:baseline; }
+.lt-input { display:inline; min-width:1ch; width:2ch; max-width:100%; padding:0; margin:0; border:0; outline:none; background:transparent; color:#79c0ff; font:inherit; line-height:inherit; caret-color:#e8e8e8; vertical-align:baseline; }
 .lt-input:disabled { width:1px; min-width:0; opacity:0; }
 .lt-pulse { display:inline-block; width:7px; height:7px; border-radius:50%; background:#e3b341; box-shadow:0 0 0 0 rgba(227,179,65,.6); animation:ltPulse 1.4s infinite; vertical-align:middle; margin-right:2px; }
 @keyframes ltPulse { 0% { box-shadow:0 0 0 0 rgba(227,179,65,.55); } 70% { box-shadow:0 0 0 6px rgba(227,179,65,0); } 100% { box-shadow:0 0 0 0 rgba(227,179,65,0); } }
@@ -15898,6 +15898,12 @@ const LiveTerm = (() => {
     else post(item);
   }
 
+  // Keep the typing box only as wide as its text so it sits right after the prompt.
+  function fit() {
+    const box = input();
+    if (box) box.style.width = (Math.max(1, box.value.length) + 1) + 'ch';
+  }
+
   function onKey(event) {
     const box = input();
     if (!session || session.ended || !box) return;
@@ -15906,6 +15912,7 @@ const LiveTerm = (() => {
       event.preventDefault();
       const line = box.value;
       box.value = '';
+      fit();
       if (line) { history.push(line); if (history.length > 100) history.shift(); }
       historyIndex = history.length;
       seal();
@@ -15932,11 +15939,11 @@ const LiveTerm = (() => {
     } else if (key === 'ArrowUp' && history.length) {
       event.preventDefault();
       historyIndex = Math.max(0, historyIndex - 1);
-      box.value = history[historyIndex] || '';
+      box.value = history[historyIndex] || ''; fit();
     } else if (key === 'ArrowDown' && history.length) {
       event.preventDefault();
       historyIndex = Math.min(history.length, historyIndex + 1);
-      box.value = history[historyIndex] || '';
+      box.value = history[historyIndex] || ''; fit();
     }
   }
 
@@ -15945,6 +15952,7 @@ const LiveTerm = (() => {
     if (box && !box.dataset.bound) {
       box.dataset.bound = '1';
       box.addEventListener('keydown', onKey);
+      box.addEventListener('input', fit);
     }
   }
 

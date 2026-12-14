@@ -9709,7 +9709,7 @@ label.ide-key { cursor:pointer; }
 .lt-dim { color:#6b6b6b; }
 .lt-done { color:#6b6b6b; }
 .lt-fail { color:#ff7b72; opacity:.85; }
-.lt-input { display:inline-block; min-width:2ch; width:calc(100% - 4ch); max-width:100%; padding:0; margin:0; border:0; outline:none; background:transparent; color:#79c0ff; font:inherit; line-height:inherit; caret-color:#e8e8e8; vertical-align:baseline; }
+.lt-input { display:inline; min-width:1ch; width:2ch; max-width:100%; padding:0; margin:0; border:0; outline:none; background:transparent; color:#79c0ff; font:inherit; line-height:inherit; caret-color:#e8e8e8; vertical-align:baseline; }
 .lt-input:disabled { width:1px; min-width:0; opacity:0; }
 .lt-pulse { display:inline-block; width:7px; height:7px; border-radius:50%; background:#e3b341; box-shadow:0 0 0 0 rgba(227,179,65,.6); animation:ltPulse 1.4s infinite; vertical-align:middle; margin-right:2px; }
 @keyframes ltPulse { 0% { box-shadow:0 0 0 0 rgba(227,179,65,.55); } 70% { box-shadow:0 0 0 6px rgba(227,179,65,0); } 100% { box-shadow:0 0 0 0 rgba(227,179,65,0); } }

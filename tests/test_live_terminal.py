@@ -89,8 +89,30 @@ def test_javascript_infinite_loop_is_stopped_by_ctrl_c():
     assert feeder.exit()["code"] != 0
 
 
+NO_LIVE_JAVA = patch("services.compiler.sandbox.java_native.live_process", side_effect=RuntimeError("no jdk"))
+
+
+def test_java_reads_typed_lines_live():
+    code = ("import java.util.*; public class Main { public static void main(String[] a) {"
+            " Scanner s = new Scanner(System.in); System.out.print(\"a? \"); int x = s.nextInt();"
+            " System.out.println(\"got \" + x); System.out.print(\"b? \"); int y = s.nextInt();"
+            " System.out.println(\"sum = \" + (x + y)); } }")
+    try:
+        from services.compiler.sandbox import java_native
+        assert java_native.available()
+    except Exception:
+        pytest.skip("no Java runtime")
+    feeder = Feeder([{"kind": "in", "data": "5\n"}, {"kind": "in", "data": "10\n"}], delay=3)
+    live_terminal.run_session("java", code, "u1", feeder.emit, "Main.java")
+    if any("live_java" in str(e) for e in feeder.events):
+        pytest.skip("no Java runtime")
+    assert feeder.exit()["code"] == 0, feeder.events
+    assert "a? " in feeder.text() and "sum = 15" in feeder.text()
+    assert {"type": "status", "data": "running"} in feeder.events
+
+
 def test_java_without_input_runs_immediately():
-    with patch("services.compiler.compiler_service.CompilerService.run_code",
+    with NO_LIVE_JAVA, patch("services.compiler.compiler_service.CompilerService.run_code",
                return_value={"stdout": "hi\n", "stderr": "", "code": 0}) as run:
         feeder = Feeder()
         live_terminal.run_session("java", 'public class Main { public static void main(String[] a) { System.out.println("hi"); } }', "u1", feeder.emit)
@@ -99,7 +121,7 @@ def test_java_without_input_runs_immediately():
 
 def test_java_gathers_input_until_ctrl_d_then_runs():
     code = "import java.util.*; public class Main { public static void main(String[] a) { Scanner s = new Scanner(System.in); } }"
-    with patch("services.compiler.compiler_service.CompilerService.run_code",
+    with NO_LIVE_JAVA, patch("services.compiler.compiler_service.CompilerService.run_code",
                return_value={"stdout": "15\n", "stderr": "", "code": 0}) as run:
         feeder = Feeder([{"kind": "in", "data": "5\n"}, {"kind": "in", "data": "10\n"}, {"kind": "eof"}], delay=0.1)
         live_terminal.run_session("java", code, "u1", feeder.emit)

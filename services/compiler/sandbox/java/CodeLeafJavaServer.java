@@ -66,6 +66,10 @@ public final class CodeLeafJavaServer {
     private static volatile Capture currentErr;
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 1 && args[0].equals("--live")) {
+            // One program, attached to a live terminal: real stdin, unbuffered stdout.
+            Runtime.getRuntime().halt(runLive(args[1]));
+        }
         // The protocol owns the real stdout. Outside a running case, System.out
         // and System.err discard writes, so a thread a program left running
         // (for example after a time limit) can never corrupt the protocol.
@@ -155,6 +159,79 @@ public final class CodeLeafJavaServer {
             recycle |= runCase(compiled, request.stdins.get(i), request.timeoutMillis, request.limit, i);
         }
         return recycle;
+    }
+
+    /** Marker on stderr: compiling is over and the program starts now. */
+    static final String LIVE_RUNNING = "\u0001CODELEAF_RUNNING\u0001";
+
+    private static int runLive(String path) {
+        PrintStream err = new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8);
+        Map<String, String> files = new LinkedHashMap<>();
+        try {
+            java.io.File file = new java.io.File(path);
+            files.put(file.getName(), new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+        } catch (java.io.IOException failure) {
+            err.println("Could not read the program: " + failure.getMessage());
+            return 1;
+        }
+        List<Diagnostic<? extends JavaFileObject>> diagnostics = new ArrayList<>();
+        Compiled compiled;
+        try {
+            compiled = compile(files, diagnostics);
+        } catch (Throwable failure) {
+            err.println("javac failed: " + failure);
+            return 1;
+        }
+        if (compiled == null) {
+            for (Diagnostic<? extends JavaFileObject> d : diagnostics) {
+                String name = d.getSource() == null ? "" : new java.io.File(d.getSource().getName()).getName() + ":" + d.getLineNumber() + ": ";
+                err.println(name + d.getKind().toString().toLowerCase(Locale.ROOT) + ": " + d.getMessage(Locale.ROOT));
+            }
+            return 1;
+        }
+        if (compiled.mainClass == null) {
+            err.println("No class with a public static void main(String[] args) method was found.");
+            return 1;
+        }
+        String violation = Verifier.check(compiled.classes);
+        if (violation != null) {
+            err.println("This program uses an API that is not allowed here: " + violation);
+            return 1;
+        }
+        // Unbuffered under the PrintStream: a prompt printed with print() is
+        // on the terminal before the program blocks reading the answer.
+        PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
+        int[] exit = {0};
+        MemoryLoader loader = new MemoryLoader(compiled.classes);
+        Thread runner = new Thread(null, () -> {
+            try {
+                Class<?> type = Class.forName(compiled.mainClass, true, loader);
+                Method main = type.getDeclaredMethod("main", String[].class);
+                main.setAccessible(true);
+                main.invoke(null, (Object) new String[0]);
+            } catch (InvocationTargetException failure) {
+                exit[0] = 1;
+                printUncaught(failure.getCause() == null ? failure : failure.getCause(), err);
+            } catch (Throwable failure) {
+                exit[0] = 1;
+                printUncaught(failure, err);
+            }
+        }, "main", STACK_BYTES);
+        runner.setContextClassLoader(loader);
+        System.setIn(new java.io.FileInputStream(FileDescriptor.in));
+        System.setOut(out);
+        System.setErr(err);
+        err.print(LIVE_RUNNING);
+        err.flush();
+        runner.start();
+        try {
+            runner.join();
+        } catch (InterruptedException interrupted) {
+            return 130;
+        }
+        out.flush();
+        err.flush();
+        return exit[0];
     }
 
     // ── Compilation ────────────────────────────────────────────────────

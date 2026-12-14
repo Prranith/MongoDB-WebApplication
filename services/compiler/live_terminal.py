@@ -201,7 +201,7 @@ class _Pipe:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def run_session(language: str, code: str, owner: str, emit: Callable[[dict], None]) -> None:
+def run_session(language: str, code: str, owner: str, emit: Callable[[dict], None], filename: str = "") -> None:
     """Run one live session, calling ``emit`` for every event. Never raises."""
     language = "cpp" if language in {"c++", "cpp"} else str(language or "").lower()
     if language == "js":
@@ -212,7 +212,11 @@ def run_session(language: str, code: str, owner: str, emit: Callable[[dict], Non
     emit({"type": "session", "id": session.id, "maxSeconds": budget})
     try:
         if language == "java":
-            _run_java_batch(session, code, emit, budget, started)
+            try:
+                _run_java_live(session, code, filename, emit, budget, started)
+            except Exception as exc:   # no JDK on this instance: gather input first
+                log.warning("live_java_unavailable", error=str(exc)[:200])
+                _run_java_batch(session, code, emit, budget, started)
             return
         if language not in LANGUAGES:
             emit({"type": "err", "data": f"Live input is not available for {language or 'this file type'} yet.\n"})
@@ -408,6 +412,87 @@ def _run_javascript(session: Session, code: str, emit, budget: float, started: f
     emit(event)
 
 
+def _run_java_live(session: Session, code: str, filename: str, emit, budget: float, started: float) -> None:
+    """Java attached to the terminal: prompts appear, then the program waits for Enter."""
+    import subprocess
+
+    from services.compiler.sandbox import java_native
+
+    name = os.path.basename(str(filename or "")) or "Main.java"
+    emit({"type": "status", "data": f"Compiling {name}…"})
+    process, workdir = java_native.live_process(code, name)
+    deadline = time.monotonic() + max(1.0, budget - (time.monotonic() - started))
+    marker = java_native.LIVE_RUNNING_MARKER
+
+    def pump_input() -> None:
+        while not session.done.is_set() and process.poll() is None and time.monotonic() < deadline:
+            for item in session.next_items(POLL_SECONDS):
+                try:
+                    if item["kind"] == "in":
+                        process.stdin.write(item["data"].encode("utf-8"))
+                        process.stdin.flush()
+                    elif item["kind"] == "eof":
+                        process.stdin.close()
+                    elif item["kind"] == "kill":
+                        session.killed.set()
+                        process.kill()
+                        return
+                except (OSError, ValueError):
+                    pass
+
+    def pump(stream, kind: str) -> None:
+        pending = b""
+        running = kind == "out"
+        while True:
+            chunk = stream.read1(65536) if hasattr(stream, "read1") else stream.read(1)
+            if not chunk:
+                break
+            if not running:
+                pending += chunk
+                if marker in pending:
+                    before, pending = pending.split(marker, 1)
+                    if before:
+                        emit({"type": "err", "data": before.decode("utf-8", "replace")})
+                    emit({"type": "status", "data": "running"})
+                    running = True
+                    chunk, pending = pending, b""
+                elif len(pending) > 65536:
+                    chunk, pending = pending, b""
+                else:
+                    continue
+            if chunk:
+                emit({"type": kind, "data": chunk.decode("utf-8", "replace")})
+        if pending:
+            emit({"type": "err", "data": pending.decode("utf-8", "replace")})
+
+    feeder = threading.Thread(target=pump_input, name="live-terminal-java-input", daemon=True)
+    out_reader = threading.Thread(target=pump, args=(process.stdout, "out"), daemon=True)
+    err_reader = threading.Thread(target=pump, args=(process.stderr, "err"), daemon=True)
+    for thread in (feeder, out_reader, err_reader):
+        thread.start()
+    timed_out = False
+    try:
+        try:
+            process.wait(timeout=max(0.1, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            process.kill()
+            process.wait(timeout=5)
+        out_reader.join(timeout=2)
+        err_reader.join(timeout=2)
+    finally:
+        session.done.set()
+        feeder.join(timeout=1)
+        shutil.rmtree(workdir, ignore_errors=True)
+    note = "Stopped (Ctrl+C)." if session.killed.is_set() else (
+        f"Stopped: the program ran longer than {int(budget)} s." if timed_out else "")
+    event = {"type": "exit", "code": process.returncode if process.returncode is not None else 1,
+             "durationMs": int((time.monotonic() - started) * 1000)}
+    if note:
+        event["note"] = note
+    emit(event)
+
+
 def _run_java_batch(session: Session, code: str, emit, budget: float, started: float) -> None:
     """Java runs on warm JVMs that take stdin up front, so input is gathered first.
 
@@ -448,13 +533,13 @@ def _run_java_batch(session: Session, code: str, emit, budget: float, started: f
     emit({"type": "exit", "code": int(result.get("code") or 0), "durationMs": int((time.monotonic() - started) * 1000)})
 
 
-def stream_events(language: str, code: str, owner: str):
+def stream_events(language: str, code: str, owner: str, filename: str = ""):
     """Generator of NDJSON lines for a Flask streaming response."""
     events: "queue.Queue[Optional[dict]]" = queue.Queue()
 
     def work():
         try:
-            run_session(language, code, owner, events.put)
+            run_session(language, code, owner, events.put, filename)
         finally:
             events.put(None)
 
