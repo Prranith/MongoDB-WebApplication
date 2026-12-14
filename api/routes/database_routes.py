@@ -117,26 +117,12 @@ def api_query():
     # Track analytics
     analytics_tracker.record_query_executed()
 
-    job_payload = {
+    from api.routes.job_routes import run_job
+    return run_job("playground_mongodb", {
         "query": raw_query,
         "limit": limit,
         "custom_collections": custom_collections,
-    }
-    result = execute_job(
-        "playground_mongodb",
-        job_payload,
-        lambda: (
-            web_execute(
-                raw_query,
-                max_results=limit,
-                db=_create_temp_db(raw_query, custom_collections),
-            ) if custom_collections else web_execute(raw_query, max_results=limit)
-        ).to_dict(),
-        idempotency_key=get_idempotency_key_from_request(request),
-    )
-    if result.get("status") == "error" and str(result.get("code", "")).startswith("EXECUTION_"):
-        return _json_response(result, status=503)
-    return _json_response(result)
+    }, meta={"language": "mongodb"})
 
 
 # ── API: Schema ───────────────────────────────────────────────────────────────
@@ -204,49 +190,12 @@ def api_snippets():
 @progress_stream
 def api_sandbox_run():
     """Execute playground code in the CodeLeaf built-in runtime (no external services)."""
-    from services.compiler.compiler_service import CompilerService
-    run_code = CompilerService.run_code
+    from api.routes.job_routes import run_job
     body = request.get_json(force=True, silent=True) or {}
     language = str(body.get("language", "python")).strip().lower()
-    code = body.get("code", "")
-    stdin = body.get("stdin", "")
-    filename = body.get("filename", "")
-
-    if language in {"javascript", "js"}:
-        from services.compiler.javascript_service import JavaScriptService
-
-        res = JavaScriptService.run_code(code, stdin)
-    else:
-        res = execute_job(
-            "playground_code",
-            {"language": language, "code": code, "stdin": stdin, "filename": filename, "strictJavaFilename": language == "java"},
-            lambda: run_code(language, code, stdin, filename, language == "java"),
-            idempotency_key=get_idempotency_key_from_request(request),
-        )
-    if res.get("status") == "error" and str(res.get("code", "")).startswith("EXECUTION_"):
-        return _json_response(res, status=503)
-    try:
-        code_val = int(res.get("code", 0))
-    except (ValueError, TypeError):
-        code_val = 0
-
-    # Filename validation is a client error, not a successful execution with
-    # compiler output. This is intentionally limited to the playground Java
-    # path; exam execution keeps its existing contract.
-    if language == "java" and code_val != 0 and "Java filename/class mismatch" in str(res.get("stderr", "")):
-        return _json_response({
-            "status": "error",
-            "error": res.get("stderr", ""),
-            "stderr": res.get("stderr", ""),
-            "code": code_val,
-        }, status=400)
-        
-    return _json_response({
-        "status": "ok",
-        "stdout": res.get("stdout", ""),
-        "stderr": res.get("stderr", ""),
-        "code": code_val,
-        "output": res.get("output", ""),
-        # codeleaf-vercel (built-in runtime), quickjs or unavailable
-        "engine": res.get("engine", "quickjs" if language in {"javascript", "js"} else ""),
-    })
+    return run_job("playground_code", {
+        "language": language,
+        "code": body.get("code", ""),
+        "stdin": body.get("stdin", ""),
+        "filename": body.get("filename", ""),
+    }, meta={"language": language})

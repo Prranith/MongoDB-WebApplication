@@ -9,7 +9,7 @@ import pytest
 
 from api.index import app
 from services.compiler.compiler_service import CompilerService
-from services.exam import grading_queue
+from services.execution import mongo_queue as grading_queue
 from services.exam.room_service import RoomService
 from services.shared import redis_client
 
@@ -22,13 +22,14 @@ ALL_PASS = [{"stdout": "3", "stderr": "", "code": 0}, {"stdout": "15", "stderr":
 
 @pytest.fixture
 def room():
+    grading_queue.jobs().delete_many({"status": {"$in": ["queued", "running"]}})
     mentor = f"mentor-{uuid.uuid4().hex[:6]}"
     room_id = RoomService.create_room("Queue", mentor, False, 30, False, False, 5)["roomId"]
     question = {"id": "q1", "type": "coding", "title": "Add", "marks": 10, "allowedLanguages": ["python"], "testCases": CASES}
     redis_client.redis_cmd([["HSET", f"room:{room_id}", "questions", json.dumps([question])]])
     RoomService.start_room(room_id, mentor)
     yield room_id
-    grading_queue._jobs().delete_many({"roomId": room_id})
+    grading_queue.jobs().delete_many({"meta.roomId": room_id})
     redis_client.delete_room(room_id)
 
 
@@ -71,7 +72,7 @@ def test_full_slots_queue_the_submission_and_the_status_check_grades_it(room, cl
     monkeypatch.setattr(grading_queue, "SLOTS", 4)
     with patch.object(CompilerService, "execute_batch", return_value=ALL_PASS):
         code, done = _status(client, room, job_id)
-    assert code == 200 and done["status"] == "ok" and done["score"] == 10 and done["grading"] == "done"
+    assert code == 200 and done["status"] == "ok" and done["score"] == 10 and done["job"] == "done"
     assert "code" not in done                                     # the status never echoes the program
 
 
@@ -80,7 +81,7 @@ def test_the_same_submission_sent_twice_is_one_job(room, client, monkeypatch):
     _, first = _submit(client, room, key="click-1")
     _, again = _submit(client, room, key="click-1")
     assert first["jobId"] == again["jobId"]
-    assert grading_queue._jobs().count_documents({"roomId": room}) == 1
+    assert grading_queue.jobs().count_documents({"meta.roomId": room}) == 1
 
 
 def test_a_newer_submission_replaces_an_older_waiting_one(room, client, monkeypatch):
@@ -96,7 +97,7 @@ def test_a_job_whose_worker_died_is_picked_up_again(room, client, monkeypatch):
     monkeypatch.setattr(grading_queue, "SLOTS", 0)
     _, data = _submit(client, room)
     past = datetime.now(timezone.utc) - timedelta(seconds=5)
-    grading_queue._jobs().update_one({"_id": data["jobId"]}, {"$set": {"status": "running", "owner": "dead", "leaseUntil": past, "attempts": 1}})
+    grading_queue.jobs().update_one({"_id": data["jobId"]}, {"$set": {"status": "running", "worker": "dead", "leaseUntil": past, "attempts": 1}})
     monkeypatch.setattr(grading_queue, "SLOTS", 4)
     with patch.object(CompilerService, "execute_batch", return_value=ALL_PASS):
         _, done = _status(client, room, data["jobId"])
@@ -111,9 +112,9 @@ def test_a_job_that_keeps_crashing_is_failed_after_the_last_attempt(room, client
     for _ in range(grading_queue.MAX_ATTEMPTS):
         with patch.object(CompilerService, "execute_batch", side_effect=RuntimeError("sandbox crashed")):
             grading_queue.drain(prefer_job_id=data["jobId"])
-        grading_queue._jobs().update_one({"_id": data["jobId"], "status": "queued"}, {"$set": {"availableAt": datetime.now(timezone.utc)}})
+        grading_queue.jobs().update_one({"_id": data["jobId"], "status": "queued"}, {"$set": {"availableAt": datetime.now(timezone.utc)}})
     _, status = _status(client, room, data["jobId"])
-    assert status["status"] == "error" and status["grading"] == "failed"
+    assert status["status"] == "error" and status["job"] == "failed"
     assert grading_queue.get_job(data["jobId"])["attempts"] == grading_queue.MAX_ATTEMPTS
 
 
@@ -121,7 +122,7 @@ def test_one_student_is_graded_one_job_at_a_time(room, client, monkeypatch):
     monkeypatch.setattr(grading_queue, "SLOTS", 0)
     _, data = _submit(client, room)
     serial = f"{room}|s1"
-    grading_queue._locks().replace_one(
+    grading_queue.locks().replace_one(
         {"_id": serial}, {"_id": serial, "owner": "other", "leaseUntil": datetime.now(timezone.utc) + timedelta(seconds=60)}, upsert=True)
     monkeypatch.setattr(grading_queue, "SLOTS", 4)
     try:
@@ -130,7 +131,7 @@ def test_one_student_is_graded_one_job_at_a_time(room, client, monkeypatch):
         job = grading_queue.get_job(data["jobId"])
         assert run.call_count == 0 and status["status"] == "queued" and job["attempts"] == 0   # waiting is free
     finally:
-        grading_queue._locks().delete_one({"_id": serial})
+        grading_queue.locks().delete_one({"_id": serial})
 
 
 def test_a_queued_submission_is_graded_even_if_the_exam_ended_meanwhile(room, client, monkeypatch):
@@ -193,4 +194,4 @@ def test_a_burst_is_graded_exactly_once_each_with_few_slots(room, client, monkey
                     pending.pop(s)
     assert not pending
     assert sorted(calls) == sorted(f"code-{s}" for s in students)          # each exactly once
-    assert grading_queue._jobs().count_documents({"roomId": room, "status": "done"}) == 60
+    assert grading_queue.jobs().count_documents({"meta.roomId": room, "status": "done"}) == 60

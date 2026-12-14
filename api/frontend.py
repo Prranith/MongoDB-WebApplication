@@ -10898,14 +10898,59 @@ let editor;
 // ═══════════════════════════════════════════════════════════════════
 // API CORE
 // ═══════════════════════════════════════════════════════════════════
+// Every program run, query and graded submission is a job in the server's
+// execution queue. When all slots are busy the server answers
+// {status:'queued', jobId, position}; this follows the job (each check also
+// lets the server run waiting jobs) until it has a result.
+const JOB_DELAYS = [700, 1000, 1500, 2200, 3200, 4500, 6000, 8000];
+async function followJob(data, options = {}) {
+  let res = data;
+  const started = Date.now();
+  const limit = options.timeoutMs || 15 * 60 * 1000;
+  for (let attempt = 0; res && res.status === 'queued' && res.jobId && Date.now() - started < limit; attempt++) {
+    if (options.onProgress) {
+      const ahead = Number(res.position) || 0;
+      const running = res.job === 'running';
+      options.onProgress({
+        type: 'progress', stage: 'queue', percent: running ? 50 : 8,
+        label: running ? 'Running on the server' : (ahead > 0 ? `Queued: ${ahead} job${ahead === 1 ? '' : 's'} ahead of yours` : 'Queued: yours is next'),
+      });
+    }
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(resolve, JOB_DELAYS[Math.min(attempt, JOB_DELAYS.length - 1)]);
+      if (options.signal) options.signal.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
+    });
+    let next = null, httpStatus = 200;
+    try {
+      const r = await fetch(`/api/jobs/${encodeURIComponent(res.jobId)}`, { signal: options.signal, headers: { Accept: 'application/json' } });
+      httpStatus = r.status;
+      next = await r.json();
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e;
+      continue;                                   // network blip: keep waiting
+    }
+    if (httpStatus === 503) continue;
+    if (next && next.status) { res = next; res.__httpStatus = httpStatus; }
+  }
+  if (res && res.status === 'queued') {
+    return { status: 'error', error: 'The server is very busy and your job is still waiting. It will still run; please try again in a minute.', jobId: res.jobId };
+  }
+  if (res && res.status === 'superseded') {
+    return { status: 'error', error: 'A newer submission replaced this one.', superseded: true };
+  }
+  return res;
+}
+window.followJob = followJob;
+
 async function fetchAPI(url, opts = {}) {
   const r = await fetch(url, {
     headers: { 'Content-Type': 'application/json' },
     ...opts
   });
   const body = await r.text();
+  let parsed;
   try {
-    return JSON.parse(body);
+    parsed = JSON.parse(body);
   } catch (_) {
     const requestId = r.headers.get('X-Correlation-ID');
     const detail = r.ok
@@ -10913,6 +10958,8 @@ async function fetchAPI(url, opts = {}) {
       : `The server returned a non-JSON error response (HTTP ${r.status}).`;
     throw new Error(`${detail}${requestId ? ` Request ID: ${requestId}.` : ''} Check the API deployment logs.`);
   }
+  if (parsed && parsed.status === 'queued' && parsed.jobId) return followJob(parsed, { signal: opts.signal, onProgress: opts.onProgress });
+  return parsed;
 }
 
 function getClientId() {
@@ -11233,6 +11280,17 @@ const ExecProgress = (() => {
   // Resolves to { data, httpStatus }. Servers that answer with plain JSON
   // (older deployments) are handled transparently.
   async function stream(url, body, options = {}) {
+    const first = await streamOnce(url, body, options);
+    if (first && first.data && first.data.status === 'queued' && first.data.jobId && window.followJob) {
+      const data = await window.followJob(first.data, options);
+      const httpStatus = (data && data.__httpStatus) || first.httpStatus;
+      if (data) delete data.__httpStatus;
+      return { data, httpStatus };
+    }
+    return first;
+  }
+
+  async function streamOnce(url, body, options = {}) {
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
@@ -19015,8 +19073,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       };
       if (body) opts.body = JSON.stringify(body);
       const res = await fetch(url, opts);
-      const data = await res.json();
+      let data = await res.json();
       if (res.status === 401 && data && data.code === 'AUTH_REQUIRED') requireSignInThenReload();
+      if (data && data.status === 'queued' && data.jobId && window.followJob && !options.noFollow) {
+        data = await window.followJob(data, { signal: options.signal });
+        if (data) delete data.__httpStatus;
+      }
       return data;
     } catch (e) {
       if (e && e.name === 'AbortError') return { status: 'stopped', aborted: true, error: 'Execution stopped by the user.' };
@@ -19043,33 +19105,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     }
   }
 
-  // A coding submission can be queued when many students submit at once. Its
-  // status is checked with growing gaps (each check may also grade waiting
-  // submissions on the server) until it is graded.
+  // Runs and submissions can be queued when many students work at once;
+  // apiCall/apiStream already follow them, this is the fallback.
   async function waitForGrading(first, onProgress) {
-    const delays = [1200, 2000, 3000, 4500, 6500, 9000, 12000];
-    const roomId = state.student.roomId;
-    const studentId = state.student.studentId;
-    let res = first;
-    const started = Date.now();
-    for (let attempt = 0; res && res.status === 'queued' && Date.now() - started < 15 * 60 * 1000; attempt++) {
-      if (onProgress) {
-        const ahead = Number(res.position) || 0;
-        const label = res.grading === 'running' ? 'Grading on the server' : (ahead > 0 ? `Queued: ${ahead} submission${ahead === 1 ? '' : 's'} ahead of yours` : 'Queued: yours is next');
-        onProgress({ percent: res.grading === 'running' ? 60 : 15, label, stage: 'queue' });
-      }
-      await new Promise(resolve => setTimeout(resolve, delays[Math.min(attempt, delays.length - 1)]));
-      const next = await apiCall(`/api/exam/room/${roomId}/grading/${encodeURIComponent(res.jobId)}?studentId=${encodeURIComponent(studentId)}`, 'GET');
-      if (next && next.status === 'error' && /Connection error/.test(next.error || '')) continue;   // keep waiting
-      res = next && next.status ? next : res;
-    }
-    if (res && res.status === 'queued') {
-      return { status: 'error', error: 'Grading is taking longer than usual. Your submission is saved and will be graded; check back in a minute.' };
-    }
-    if (res && res.status === 'superseded') {
-      return { status: 'error', error: 'A newer submission of this question replaced this one.' };
-    }
-    return res;
+    return window.followJob ? window.followJob(first, { onProgress }) : first;
   }
 
   // One progress bar per Run/Submit action, shown in the console header and

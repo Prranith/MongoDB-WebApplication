@@ -225,20 +225,14 @@ def test_sandbox_route_returns_json_for_execution_service_failure():
         "code": "EXECUTION_QUEUE_UNAVAILABLE",
         "error": "Execution queue is unavailable.",
     }
-    with patch("api.routes.database_routes.execute_job", return_value=error):
-        sandbox_response = app.test_client().post(
-            "/api/sandbox/run",
-            json={"language": "python", "code": "print(1)"},
-        )
-        mongo_response = app.test_client().post(
-            "/api/query",
-            json={"query": "db.users.find()"},
-        )
-    with patch("api.routes.sql_routes.execute_job", return_value=error):
-        sql_response = app.test_client().post(
-            "/api/sql/run",
-            json={"query": "select * from users"},
-        )
+    from services.execution import mongo_queue
+    from api.routes import job_routes  # noqa: F401  (registers the handlers)
+    failing = {kind: (lambda payload: dict(error)) for kind in ("playground_code", "playground_mongodb", "playground_sql")}
+    with patch.dict(mongo_queue.HANDLERS, failing):
+        client = app.test_client()
+        sandbox_response = client.post("/api/sandbox/run", json={"language": "python", "code": "print(1)"})
+        mongo_response = client.post("/api/query", json={"query": "db.users.find()"})
+        sql_response = client.post("/api/sql/run", json={"query": "select * from users"})
 
     for response in (sandbox_response, mongo_response, sql_response):
         assert response.status_code == 503

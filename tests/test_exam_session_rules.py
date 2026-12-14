@@ -356,7 +356,7 @@ def test_concurrent_submits_cannot_exceed_the_reveal_budget(cleanup):
             for _ in range(20):
                 if data.get("status") != "queued":
                     break
-                data = client.get(f"/api/exam/room/{room_id}/grading/{data['jobId']}?studentId=s1").get_json()
+                data = client.get(f"/api/jobs/{data['jobId']}?studentId=s1").get_json()
             results[index] = data
     revealed = sum(1 for data in results if any("detail" in case for case in data["cases"]))
     assert revealed == SubmissionService.MAX_HIDDEN_REVEALS

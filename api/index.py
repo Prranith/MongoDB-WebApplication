@@ -70,6 +70,7 @@ from api.routes.sql_routes import sql_bp
 from api.routes.ai_routes import ai_bp
 from api.routes.auth_routes import auth_bp
 from api.routes.admin_routes import admin_bp
+from api.routes.job_routes import jobs_bp
 
 # Register blueprints to keep code structure modular and maintainable
 app.register_blueprint(static_bp)
@@ -83,6 +84,7 @@ app.register_blueprint(sql_bp)
 app.register_blueprint(ai_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(admin_bp)
+app.register_blueprint(jobs_bp)
 
 
 @app.before_request

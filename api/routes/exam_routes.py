@@ -711,11 +711,10 @@ def api_exam_run_query(room_id: str):
     if not dataset_ids or not query:
         return _json_response({"status": "error", "error": "datasetIds and query are required"}, status=400)
 
-    if body.get("queryType") == "sql" or body.get("type") == "sql":
-        result = SqlService.execute_room_query(room_id, dataset_ids, query, limit=limit)
-    else:
-        result = SubmissionService.execute_room_query(room_id, dataset_ids, query, max_results=limit)
-    return _json_response(result)
+    is_sql = body.get("queryType") == "sql" or body.get("type") == "sql"
+    from api.routes.job_routes import owner_id, run_job
+    return run_job("exam_query", {"roomId": room_id, "datasetIds": dataset_ids, "query": query, "limit": limit, "sql": is_sql},
+                   serial=f"run:{room_id}|{owner_id()}", meta={"roomId": room_id, "language": "sql" if is_sql else "mongodb"})
 
 
 @exam_bp.route("/api/exam/room/<room_id>/freeze", methods=["POST"])
@@ -763,82 +762,61 @@ def _truthy(value) -> bool:
     return value in (True, "true", "True", 1, "1")
 
 
-def _submit_through_queue(room_id, student_id, question_id, marks, body, scope):
-    """Graded coding submissions go through the grading queue.
+def _submit_through_queue(room_id, student_id, question_id, q_type, marks, body, scope):
+    """Graded answers (coding, query, SQL, and coding dry runs) go through the
+    execution queue. Returns the response, or None for answers handled inline
+    (MCQ, autosaves, or the queue switched off)."""
+    from api.routes.job_routes import run_job
+    from services.execution import mongo_queue
 
-    Returns the response, or None for answers graded inline as before (MCQ,
-    query and SQL questions, autosaves, dry runs, or the queue switched off or
-    unreachable).
-    """
-    from services.exam import grading_queue
-
-    if not grading_queue.enabled() or _truthy(body.get("isAutoSave")) or _truthy(body.get("dryRun")):
+    if not mongo_queue.enabled() or _truthy(body.get("isAutoSave")):
         return None
     question = SubmissionService.check_submittable(room_id, student_id, question_id)
-    if question.get("type") != "coding":
+    kind = question.get("type") or q_type
+    if kind not in ("coding", "query", "sql"):
         return None
-    try:
-        job = grading_queue.enqueue(room_id, student_id, question_id, marks, body, str(body.get("submissionKey") or ""))
-        if job.get("status") in (grading_queue.QUEUED, grading_queue.RUNNING):
-            grading_queue.grade_own(job["_id"])      # graded now when a slot is free
-            job = grading_queue.get_job(job["_id"]) or job
-        payload = grading_queue.status_payload(job)
-    except grading_queue.GradingQueueUnavailable:
-        log.warning("grading_queue_unavailable_inline", room_id=room_id)
-        return None
-    grading = payload.get("grading")
-    if grading == grading_queue.DONE:
-        recorded = dict(payload)
+    dry = _truthy(body.get("dryRun"))
+    clean = {k: v for k, v in body.items() if k not in ("studentId", "questionId", "marks")}
+    response, http = run_job(
+        "exam_submit",
+        {"roomId": room_id, "studentId": student_id, "questionId": question_id, "type": q_type, "marks": marks, "body": clean},
+        serial=f"{room_id}|{student_id}",
+        priority=mongo_queue.PRIORITY_RUN if dry else mongo_queue.PRIORITY_SUBMIT,
+        supersede_scope="" if dry else f"{room_id}|{student_id}|{question_id}",
+        meta={"roomId": room_id, "studentId": student_id, "questionId": question_id, "type": q_type, "dryRun": dry,
+              "language": str(body.get("language") or "")},
+        key=str(body.get("submissionKey") or ""),
+    )
+    payload = response.get_json() or {}
+    if payload.get("job") == mongo_queue.DONE and http == 200 and not dry:
+        recorded = {k: v for k, v in payload.items() if k not in ("jobId", "job")}
         if recorded.get("cases"):
             recorded["cases"] = [{k: v for k, v in case.items() if k != "detail"} for case in recorded["cases"]]
         _exam_record(recorded, scope=scope)
-        return _json_response(payload)
-    if grading == grading_queue.FAILED:
-        if payload.get("error") == "kicked":
-            return _json_response(payload, status=403)
-        return _json_response(payload, status=400 if job.get("errorKind") == "invalid" else 500)
-    log.info("submission_queued", room_id=room_id, job_id=job["_id"], position=payload.get("position"))
-    return _json_response(payload)
+    return response, http
 
 
 @exam_bp.route("/api/exam/room/<room_id>/grading/<job_id>", methods=["GET"])
 def api_exam_grading_status(room_id: str, job_id: str):
-    """A queued submission's status. While it waits, this request also grades
-    waiting submissions (oldest first) if a grading slot is free."""
-    from services.exam import grading_queue
-
-    student_id = request.args.get("studentId", "")
-    try:
-        _assert_student_account(room_id, student_id)
-        job = grading_queue.get_job(job_id)
-        if not job or job.get("roomId") != room_id or job.get("studentId") != student_id:
-            return _json_response({"status": "error", "error": "Submission not found"}, status=404)
-        if job.get("status") in (grading_queue.QUEUED, grading_queue.RUNNING):
-            grading_queue.drain(prefer_job_id=job_id)
-            job = grading_queue.get_job(job_id) or job
-        payload = grading_queue.status_payload(job)
-        if payload.get("error") == "kicked":
-            return _json_response(payload, status=403)
-        return _json_response(payload)
-    except PermissionError as e:
-        return _json_response({"status": "error", "error": str(e)}, status=403)
-    except grading_queue.GradingQueueUnavailable as e:
-        return _json_response({"status": "error", "error": str(e)}, status=503)
+    """Kept for older open exam pages: same as GET /api/jobs/<id>."""
+    from api.routes.job_routes import job_status
+    return job_status(job_id)
 
 
 @exam_bp.route("/api/exam/grading/drain", methods=["POST"])
 def api_exam_grading_drain():
-    """Safety net for an outside scheduler (e.g. cron-job.org): grade waiting
-    submissions when no student is around to trigger it. Needs the secret."""
+    """Safety net for an outside scheduler (e.g. cron-job.org): run waiting
+    jobs when no user is around to trigger it. Needs the secret."""
     import hmac
     import os
-    from services.exam import grading_queue
+    from services.execution import mongo_queue
+    import services.execution.job_handlers  # noqa: F401
 
     secret = os.getenv("EXAM_GRADING_DRAIN_SECRET", "").strip()
     given = request.headers.get("X-Grading-Secret", "")
     if not secret or not hmac.compare_digest(secret, given):
         return _json_response({"status": "error", "error": "Not found"}, status=404)
-    return _json_response({"status": "ok", "graded": grading_queue.drain()})
+    return _json_response({"status": "ok", "graded": mongo_queue.drain()})
 
 
 @exam_bp.route("/api/exam/room/<room_id>/submit", methods=["POST"])
@@ -866,7 +844,7 @@ def api_exam_submit_answer(room_id: str):
         replay = _exam_replay(scope)
         if replay:
             return replay
-        queued = _submit_through_queue(room_id, student_id, question_id, marks, body, scope)
+        queued = _submit_through_queue(room_id, student_id, question_id, q_type, marks, body, scope)
         if queued is not None:
             return queued
         res = SubmissionService.submit_answer(room_id, student_id, question_id, q_type, marks, body)
@@ -1260,29 +1238,12 @@ def api_exam_run_code(room_id: str):
         if isinstance(stdins, list) and len(stdins) > 20:
             return _json_response({"status": "error", "error": "Too many execution inputs"}, status=400)
 
-        if body.get("mode") == "samples":
-            # Run is temporary and ungraded: sample cases only. Hidden cases
-            # are checked by Submit.
-            result = SubmissionService.run_sample_cases(room_id, question_id, language, code)
-            return _json_response({"status": "ok", **result})
-
-        if isinstance(stdins, list):
-            results = SubmissionService.run_code(room_id, question_id, language, code, stdins)
-            return _json_response({
-                "status": "ok",
-                "results": results
-            })
-        else:
-            stdin = body.get("stdin", "")
-            results = SubmissionService.run_code(room_id, question_id, language, code, stdin)
-            res = results[0] if results else {"stdout": "", "stderr": "Execution returned no result", "code": 1, "output": ""}
-            return _json_response({
-                "status": "ok",
-                "stdout": res["stdout"],
-                "stderr": res["stderr"],
-                "code": res["code"],
-                "output": res["output"]
-            })
+        from api.routes.job_routes import run_job
+        return run_job("exam_run", {
+            "roomId": room_id, "questionId": question_id, "language": language, "code": code,
+            "mode": body.get("mode"), "stdins": stdins, "stdin": body.get("stdin", ""),
+        }, serial=f"run:{room_id}|{student_id}",
+           meta={"roomId": room_id, "studentId": student_id, "questionId": question_id, "language": language})
     except PermissionError as e:
         return _json_response({"status": "error", "error": str(e)}, status=403)
     except Exception as e:
@@ -1328,14 +1289,10 @@ def api_exam_custom_verify(room_id: str, question_id: str):
             return _json_response({"status": "error", "error": "Exam is not live"}, status=403)
         language = str(body.get("language") or "python")
         code = str(body.get("code") or "")
-        result = SubmissionService.verify_custom_input(room_id, question_id, language, code, stdin)
-        return _json_response({
-            "status": "ok",
-            "results": [result["student"]],
-            "verdict": result["verdict"],
-            "expectedOutput": result["expectedOutput"],
-            "executionOrigin": "remote",
-        })
+        from api.routes.job_routes import run_job
+        return run_job("exam_verify", {"roomId": room_id, "questionId": question_id, "language": language, "code": code, "stdin": stdin},
+                       serial=f"run:{room_id}|{student_id}",
+                       meta={"roomId": room_id, "studentId": student_id, "questionId": question_id, "language": language})
     except KeyError as e:
         return _json_response({"status": "error", "error": str(e)}, status=404)
     except ValueError as e:
@@ -1358,11 +1315,10 @@ def api_exam_generate_test_cases(room_id: str):
         inputs = body.get("inputs", [])
         template_type = body.get("templateType", "scratch")
         driver_code = body.get("driverCode", "") or ""
-        outputs = SubmissionService.generate_test_cases(language, code, inputs, template_type, driver_code)
-        return _json_response({
-            "status": "ok",
-            "outputs": outputs
-        })
+        from api.routes.job_routes import run_job
+        return run_job("exam_generate", {"language": language, "code": code, "inputs": inputs,
+                                         "templateType": template_type, "driverCode": driver_code},
+                       meta={"roomId": room_id, "language": language})
     except ValueError as e:
         return _json_response({
             "status": "error",

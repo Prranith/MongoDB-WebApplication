@@ -108,6 +108,17 @@ const ExecProgress = (() => {
   // Resolves to { data, httpStatus }. Servers that answer with plain JSON
   // (older deployments) are handled transparently.
   async function stream(url, body, options = {}) {
+    const first = await streamOnce(url, body, options);
+    if (first && first.data && first.data.status === 'queued' && first.data.jobId && window.followJob) {
+      const data = await window.followJob(first.data, options);
+      const httpStatus = (data && data.__httpStatus) || first.httpStatus;
+      if (data) delete data.__httpStatus;
+      return { data, httpStatus };
+    }
+    return first;
+  }
+
+  async function streamOnce(url, body, options = {}) {
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },

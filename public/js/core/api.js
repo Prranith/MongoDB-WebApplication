@@ -1,14 +1,59 @@
 // ═══════════════════════════════════════════════════════════════════
 // API CORE
 // ═══════════════════════════════════════════════════════════════════
+// Every program run, query and graded submission is a job in the server's
+// execution queue. When all slots are busy the server answers
+// {status:'queued', jobId, position}; this follows the job (each check also
+// lets the server run waiting jobs) until it has a result.
+const JOB_DELAYS = [700, 1000, 1500, 2200, 3200, 4500, 6000, 8000];
+async function followJob(data, options = {}) {
+  let res = data;
+  const started = Date.now();
+  const limit = options.timeoutMs || 15 * 60 * 1000;
+  for (let attempt = 0; res && res.status === 'queued' && res.jobId && Date.now() - started < limit; attempt++) {
+    if (options.onProgress) {
+      const ahead = Number(res.position) || 0;
+      const running = res.job === 'running';
+      options.onProgress({
+        type: 'progress', stage: 'queue', percent: running ? 50 : 8,
+        label: running ? 'Running on the server' : (ahead > 0 ? `Queued: ${ahead} job${ahead === 1 ? '' : 's'} ahead of yours` : 'Queued: yours is next'),
+      });
+    }
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(resolve, JOB_DELAYS[Math.min(attempt, JOB_DELAYS.length - 1)]);
+      if (options.signal) options.signal.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
+    });
+    let next = null, httpStatus = 200;
+    try {
+      const r = await fetch(`/api/jobs/${encodeURIComponent(res.jobId)}`, { signal: options.signal, headers: { Accept: 'application/json' } });
+      httpStatus = r.status;
+      next = await r.json();
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e;
+      continue;                                   // network blip: keep waiting
+    }
+    if (httpStatus === 503) continue;
+    if (next && next.status) { res = next; res.__httpStatus = httpStatus; }
+  }
+  if (res && res.status === 'queued') {
+    return { status: 'error', error: 'The server is very busy and your job is still waiting. It will still run; please try again in a minute.', jobId: res.jobId };
+  }
+  if (res && res.status === 'superseded') {
+    return { status: 'error', error: 'A newer submission replaced this one.', superseded: true };
+  }
+  return res;
+}
+window.followJob = followJob;
+
 async function fetchAPI(url, opts = {}) {
   const r = await fetch(url, {
     headers: { 'Content-Type': 'application/json' },
     ...opts
   });
   const body = await r.text();
+  let parsed;
   try {
-    return JSON.parse(body);
+    parsed = JSON.parse(body);
   } catch (_) {
     const requestId = r.headers.get('X-Correlation-ID');
     const detail = r.ok
@@ -16,6 +61,8 @@ async function fetchAPI(url, opts = {}) {
       : `The server returned a non-JSON error response (HTTP ${r.status}).`;
     throw new Error(`${detail}${requestId ? ` Request ID: ${requestId}.` : ''} Check the API deployment logs.`);
   }
+  if (parsed && parsed.status === 'queued' && parsed.jobId) return followJob(parsed, { signal: opts.signal, onProgress: opts.onProgress });
+  return parsed;
 }
 
 function getClientId() {

@@ -1039,8 +1039,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       };
       if (body) opts.body = JSON.stringify(body);
       const res = await fetch(url, opts);
-      const data = await res.json();
+      let data = await res.json();
       if (res.status === 401 && data && data.code === 'AUTH_REQUIRED') requireSignInThenReload();
+      if (data && data.status === 'queued' && data.jobId && window.followJob && !options.noFollow) {
+        data = await window.followJob(data, { signal: options.signal });
+        if (data) delete data.__httpStatus;
+      }
       return data;
     } catch (e) {
       if (e && e.name === 'AbortError') return { status: 'stopped', aborted: true, error: 'Execution stopped by the user.' };
@@ -1067,33 +1071,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     }
   }
 
-  // A coding submission can be queued when many students submit at once. Its
-  // status is checked with growing gaps (each check may also grade waiting
-  // submissions on the server) until it is graded.
+  // Runs and submissions can be queued when many students work at once;
+  // apiCall/apiStream already follow them, this is the fallback.
   async function waitForGrading(first, onProgress) {
-    const delays = [1200, 2000, 3000, 4500, 6500, 9000, 12000];
-    const roomId = state.student.roomId;
-    const studentId = state.student.studentId;
-    let res = first;
-    const started = Date.now();
-    for (let attempt = 0; res && res.status === 'queued' && Date.now() - started < 15 * 60 * 1000; attempt++) {
-      if (onProgress) {
-        const ahead = Number(res.position) || 0;
-        const label = res.grading === 'running' ? 'Grading on the server' : (ahead > 0 ? `Queued: ${ahead} submission${ahead === 1 ? '' : 's'} ahead of yours` : 'Queued: yours is next');
-        onProgress({ percent: res.grading === 'running' ? 60 : 15, label, stage: 'queue' });
-      }
-      await new Promise(resolve => setTimeout(resolve, delays[Math.min(attempt, delays.length - 1)]));
-      const next = await apiCall(`/api/exam/room/${roomId}/grading/${encodeURIComponent(res.jobId)}?studentId=${encodeURIComponent(studentId)}`, 'GET');
-      if (next && next.status === 'error' && /Connection error/.test(next.error || '')) continue;   // keep waiting
-      res = next && next.status ? next : res;
-    }
-    if (res && res.status === 'queued') {
-      return { status: 'error', error: 'Grading is taking longer than usual. Your submission is saved and will be graded; check back in a minute.' };
-    }
-    if (res && res.status === 'superseded') {
-      return { status: 'error', error: 'A newer submission of this question replaced this one.' };
-    }
-    return res;
+    return window.followJob ? window.followJob(first, { onProgress }) : first;
   }
 
   // One progress bar per Run/Submit action, shown in the console header and
