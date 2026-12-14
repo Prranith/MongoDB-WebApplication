@@ -4,137 +4,62 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>CodeLeaf Operations Center</title>
+  <title>CodeLeaf Admin Console</title>
   <link rel="icon" href="/assets/branding/codeleaf-emblem.png">
   <link rel="stylesheet" href="/admin.css">
-  <link rel="stylesheet" href="/admin-enhancements.css">
-  <style>
-    /* Keep profile media bounded in both the directory table and detail drawer. */
-    .admin-table-avatar {
-      display: block;
-      width: 44px;
-      height: 44px;
-      object-fit: cover;
-      border-radius: 50%;
-      border: 1px solid #2e6b48;
-      background: #10201b;
-    }
-    .admin-user-card {
-      display: flex;
-      align-items: flex-start;
-      gap: 16px;
-      margin-bottom: 18px;
-      padding: 14px;
-      background: #0a1112;
-      border: 1px solid #223233;
-      border-radius: 8px;
-    }
-    .admin-profile-image {
-      display: block;
-      flex: 0 0 96px;
-      width: 96px;
-      height: 96px;
-      object-fit: cover;
-      border-radius: 50%;
-      border: 2px solid #00ed64;
-      background: #10201b;
-    }
-    .admin-profile-fallback {
-      display: grid;
-      place-items: center;
-      color: #91a39f;
-      font-size: 10px;
-      text-align: center;
-    }
-    .admin-user-fields {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      min-width: 0;
-      flex: 1;
-    }
-    .admin-drawer-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-      margin-top: 20px;
-      padding-top: 16px;
-      border-top: 1px solid #223233;
-    }
-    .danger-button {
-      border: 1px solid #8e4542 !important;
-      background: #301817 !important;
-      color: #ffaaa2 !important;
-    }
-    @media (max-width: 650px) {
-      .admin-user-card { flex-direction: column; }
-      .admin-user-fields { grid-template-columns: 1fr; }
-    }
-  </style>
 </head>
 <body>
-  <div id="admin-login" class="login-shell">
-    <div class="login-orbit"></div>
-    <section class="login-card" aria-labelledby="login-title">
-      <div class="brand-mark"><img src="/assets/branding/codeleaf-emblem.png" alt="CodeLeaf"><span>CODELEAF<br><small>OPERATIONS</small></span></div>
-      <p class="eyebrow">RESTRICTED CONTROL PLANE</p>
-      <h1 id="login-title">Administrator sign in</h1>
-      <p class="muted">Use the dedicated administrator credential configured on the server.</p>
-      <form id="admin-login-form" autocomplete="on">
-        <label>Email<input id="admin-email" name="email" type="email" autocomplete="username" required></label>
-        <label>Password<input id="admin-password" name="password" type="password" autocomplete="current-password" required></label>
-        <button class="primary-button" type="submit">Open operations center</button>
-        <p id="login-error" class="form-error" role="alert"></p>
-      </form>
-      <p class="security-note">Administrator credentials are verified server-side. Passwords and session secrets are never returned to this page.</p>
-    </section>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="login-card" autocomplete="on">
+      <div class="brand"><img src="/assets/branding/codeleaf-emblem.png" alt=""><span>CodeLeaf <b>Admin</b></span></div>
+      <h1>Administrator sign in</h1>
+      <p class="muted">Restricted console. Credentials are verified on the server.</p>
+      <label>Email<input id="login-email" type="email" autocomplete="username" required></label>
+      <label>Password<input id="login-password" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">Sign in</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
   </div>
 
-  <div id="admin-app" class="admin-app" hidden>
-    <aside class="sidebar">
-      <div class="sidebar-brand"><img src="/assets/branding/codeleaf-emblem.png" alt=""><div><strong>CodeLeaf</strong><span>Operations Center</span></div></div>
-      <nav id="admin-nav" aria-label="Administration">
-        <button class="nav-item active" data-view="overview"><span class="nav-icon">◈</span>Overview</button>
-        <button class="nav-item" data-view="users"><span class="nav-icon">♙</span>Users</button>
-        <button class="nav-item" data-view="exams"><span class="nav-icon">▣</span>Exams &amp; rooms</button>
-        <button class="nav-item" data-view="meetings"><span class="nav-icon">◉</span>Meetings</button>
-        <button class="nav-item" data-view="queues"><span class="nav-icon">⇄</span>Execution</button>
-        <button class="nav-item" data-view="logs"><span class="nav-icon">≡</span>Audit log</button>
+  <div id="app" class="app hidden">
+    <aside class="side">
+      <div class="brand"><img src="/assets/branding/codeleaf-emblem.png" alt=""><span>CodeLeaf <b>Admin</b></span></div>
+      <nav id="nav">
+        <a data-view="overview" href="#overview">Overview</a>
+        <a data-view="users" href="#users">Users</a>
+        <a data-view="exams" href="#exams">Exam rooms</a>
+        <a data-view="meetings" href="#meetings">Meeting rooms</a>
+        <a data-view="queue" href="#queue">Execution queue</a>
+        <a data-view="requests" href="#requests">Requests &amp; failures</a>
+        <a data-view="services" href="#services">Services</a>
+        <a data-view="audit" href="#audit">Audit log</a>
       </nav>
-      <div class="sidebar-footer"><span class="live-dot"></span><span id="connection-label">Authenticated</span><button id="admin-logout" class="text-button">Sign out</button></div>
+      <div class="side-foot">
+        <div id="who" class="muted small"></div>
+        <button id="logout" class="btn ghost small">Sign out</button>
+      </div>
     </aside>
-
-    <main class="admin-main">
-      <header class="topbar">
-        <div><p class="eyebrow" id="view-eyebrow">OPERATIONS</p><h2 id="view-title">System overview</h2></div>
-        <div class="topbar-actions">
-          <label class="global-search"><span>⌕</span><input id="global-search" placeholder="Search users…" autocomplete="off"></label>
-          <span id="top-health" class="status-badge status-unknown">Unknown</span>
-          <span id="last-updated" class="last-updated">Not updated</span>
-          <button id="refresh-button" class="icon-button" title="Refresh data">↻</button>
+    <main class="main">
+      <header class="top">
+        <h1 id="title">Overview</h1>
+        <div class="top-actions">
+          <span id="stamp" class="muted small"></span>
+          <label class="toggle small"><input id="auto" type="checkbox" checked> Live (5s)</label>
+          <button id="refresh" class="btn small">Refresh</button>
         </div>
       </header>
-
-      <div id="admin-content" class="content-area">
-        <section id="view-overview" class="view active"></section>
-        <section id="view-users" class="view"></section>
-        <section id="view-exams" class="view"></section>
-        <section id="view-meetings" class="view"></section>
-        <section id="view-queues" class="view"></section>
-        <section id="view-compilation" class="view"></section>
-        <section id="view-infrastructure" class="view"></section>
-        <section id="view-analytics" class="view"></section>
-        <section id="view-logs" class="view"></section>
-        <section id="view-alerts" class="view"></section>
-        <section id="view-security" class="view"></section>
-        <section id="view-settings" class="view"></section>
-      </div>
+      <section id="view" class="view"></section>
     </main>
   </div>
 
-  <div id="detail-drawer" class="drawer" hidden><div class="drawer-backdrop" data-close-drawer></div><aside class="drawer-panel"><header><div><p class="eyebrow" id="drawer-eyebrow">DETAIL</p><h2 id="drawer-title">Details</h2></div><button class="icon-button" data-close-drawer aria-label="Close details">×</button></header><div id="drawer-body" class="drawer-body"></div></aside></div>
-  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+  <div id="drawer" class="drawer hidden" role="dialog" aria-modal="true">
+    <div class="drawer-panel">
+      <header><h2 id="drawer-title"></h2><button id="drawer-close" class="btn ghost small" aria-label="Close">✕</button></header>
+      <div id="drawer-body" class="drawer-body"></div>
+    </div>
+  </div>
+  <div id="tip" class="tip hidden"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
   <script src="/admin.js"></script>
-  <script src="/admin-enhancements.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ Zero PySide6 dependency. Registers modular blueprints.
 """
 
 import os
+import time
 import secrets
 import sys
 from pathlib import Path
@@ -94,6 +95,7 @@ def _before_request():
     request_id = request.headers.get("X-Request-ID")
     set_correlation_id(correlation_id, request_id=request_id)
     g.correlation_id = correlation_id or set_correlation_id()
+    g.request_started = time.perf_counter()
 
     # Authentication is opt-in until provider credentials and AUTH_REQUIRED=1
     # are configured in the deployment environment. Analytics and auth routes
@@ -146,6 +148,10 @@ def _after_request(response):
     """Propagate correlation ids and log completed requests in structured form."""
     if g.get("correlation_id"):
         response.headers["X-Correlation-ID"] = g.correlation_id
+    started = g.get("request_started")
+    if started is not None:
+        from services.shared import request_metrics
+        request_metrics.record(request, response, (time.perf_counter() - started) * 1000, g.get("user"))
     log.info(
         "request_completed",
         method=request.method,
