@@ -114,28 +114,3 @@ def run(code: str, stdins: list[str]) -> SandboxOutcome:
         return SandboxOutcome(results=results)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-
-
-# ── Live terminal ───────────────────────────────────────────────────────
-
-def prepare_live():
-    """Load the interpreter for a live terminal run (raises SandboxUnavailable)."""
-    return _prepare(wait=env_float("CODELEAF_PYTHON_WARMUP_WAIT_SECONDS", 20.0))
-
-
-def run_live(code: str, prepared, stdin_file: str, on_stdout, on_stderr, timeout: float):
-    module, lib = prepared
-    work = new_workdir("py-live-")
-    try:
-        (work / "main.py").write_text(str(code or ""), encoding="utf-8")
-        return run_wasi(
-            module,
-            ["python", "-X", "utf8", "-B", "/work/main.py"],
-            preopens=[(lib, "/lib", False), (work, "/work", False)],
-            stdin_file=stdin_file,
-            env={"PYTHONHOME": "/", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"},
-            timeout=timeout, memory_limit=MEMORY_LIMIT, output_limit=output_limit(), workdir=work,
-            on_stdout=on_stdout, on_stderr=on_stderr, use_run_slot=False,
-        )
-    finally:
-        shutil.rmtree(work, ignore_errors=True)

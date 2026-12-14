@@ -80,21 +80,11 @@ def _fallback_reason(diagnostics: str) -> str | None:
     return None
 
 
-# Live terminal runs: stdout is a pipe, which C buffers fully, so a prompt
-# printed with printf() would not appear before scanf() waits. Make stdout
-# unbuffered, like a real terminal shows every write at once.
-_TERMINAL_HEADER = """#include <stdio.h>
-static void __attribute__((constructor)) __codeleaf_terminal_stdout(void) { setvbuf(stdout, NULL, _IONBF, 0); }
-"""
-
-
-def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path, terminal: bool = False) -> tuple[bytes | None, str, str | None]:
+def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path) -> tuple[bytes | None, str, str | None]:
     """Return (wasm, diagnostics, fallback_reason)."""
     is_c = language == "c"
     source_name = "main.c" if is_c else "main.cpp"
     (work / source_name).write_text(str(code or ""), encoding="utf-8")
-    if terminal:
-        (work / "__codeleaf_terminal.h").write_text(_TERMINAL_HEADER, encoding="utf-8")
     include_paths = ([] if is_c else ["/include/c++/v1", "/include/wasm32-wasi/c++/v1"]) + [
         f"{RESOURCE_DIR}/include",
         "/include/wasm32-wasi",
@@ -111,8 +101,6 @@ def _compile(language: str, code: str, work: Path, clang, lld, sysroot: Path, te
         "-std=gnu17" if is_c else "-std=gnu++17",
         "-x", "c" if is_c else "c++", f"/work/{source_name}",
     ]
-    if terminal:
-        cc1[-3:-3] = ["-include", "/work/__codeleaf_terminal.h"]
     mounts = [(sysroot, "/", False), (work, "/work", True)]
     report(18, f"Compiling {source_name}", f"clang -O2 -std={'gnu17' if is_c else 'gnu++17'} --target=wasm32-wasi", "compile")
     build_deadline = time.monotonic() + env_float("CODE_COMPILE_TIMEOUT_SECONDS", 25.0)
@@ -196,32 +184,3 @@ def run(language: str, code: str, stdins: list[str]) -> SandboxOutcome:
         return SandboxOutcome(results=results)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-
-
-# ── Live terminal ───────────────────────────────────────────────────────
-
-def compile_live(language: str, code: str):
-    """Compile one program for the live terminal. Returns (module | None, message)."""
-    language = "c" if language == "c" else "cpp"
-    from .wasi import has_precompiled
-
-    default_wait = 25.0 if has_precompiled("clang", CLANG_ASSET) else 8.0
-    clang, lld, sysroot = _tools(wait=env_float("CODELEAF_CLANG_WARMUP_WAIT_SECONDS", default_wait))
-    work = new_workdir(f"{language}-live-")
-    try:
-        wasm, diagnostics, reason = _compile(language, code, work, clang, lld, sysroot, terminal=True)
-        if wasm is None:
-            return None, diagnostics or (f"This program cannot run here: {reason}." if reason else "Compilation failed.")
-        try:
-            return compile_module(wasm), diagnostics
-        except Exception as exc:
-            raise SandboxUnavailable(f"could not load the compiled program: {exc}") from exc
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-
-
-def run_live(program, stdin_file: str, on_stdout, on_stderr, timeout: float):
-    return run_wasi(
-        program, ["main"], stdin_file=stdin_file, on_stdout=on_stdout, on_stderr=on_stderr,
-        timeout=timeout, memory_limit=PROGRAM_MEMORY_LIMIT, output_limit=output_limit(), use_run_slot=False,
-    )

@@ -28,8 +28,7 @@ function loadSettingsFromLocalStorage() {
     fontSizeUnit: 'pt',
     tabWidth: '4 spaces',
     maxResults: 10000,
-    timeout: '30 s',
-    runTimeLimit: 60
+    timeout: '30 s'
   };
   const saved = JSON.parse(localStorage.getItem(accountStorageKey('mongosandbox_settings')) || '{}');
   S.settings = { ...defaults, ...saved };
@@ -48,13 +47,6 @@ function loadSettingsFromLocalStorage() {
   document.getElementById('set-font-size-unit').value = S.settings.fontSizeUnit;
   document.getElementById('set-tab-width').value = S.settings.tabWidth;
   document.getElementById('set-max-results').value = S.settings.maxResults;
-  document.getElementById('set-timeout').value = String(programTimeLimit());
-}
-
-// Seconds a program may run in the terminal: default 60, at most 180.
-function programTimeLimit() {
-  const value = parseInt(S && S.settings ? S.settings.runTimeLimit : 60, 10);
-  return Math.max(5, Math.min(180, Number.isFinite(value) ? value : 60));
 }
 
 function saveSettings() {
@@ -64,8 +56,6 @@ function saveSettings() {
   S.settings.tabWidth = document.getElementById('set-tab-width').value;
   S.settings.maxResults = Math.max(1, Math.min(100000, parseInt(document.getElementById('set-max-results').value) || 10000));
   S.settings.fontSizeVal = Math.max(8, Math.min(40, S.settings.fontSizeVal));
-  S.settings.runTimeLimit = parseInt(document.getElementById('set-timeout').value, 10) || 60;
-  S.settings.timeout = `${S.settings.runTimeLimit} s`;
   
   // Maintain S.settings.fontSize for older dependencies
   S.settings.fontSize = S.settings.fontSizeVal + S.settings.fontSizeUnit;

@@ -20,7 +20,6 @@ import base64
 import os
 import platform
 import queue
-import re
 import shutil
 import stat
 import subprocess
@@ -153,70 +152,29 @@ def _protect_parent() -> None:
 
 # ── Server processes ────────────────────────────────────────────────────
 
-def _java_command(setup: dict) -> list:
-    home = setup["home"]
-    java = home / "bin" / ("java.exe" if os.name == "nt" else "java")
-    command = [
-        str(java),
-        "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1" if os.getenv("CODELEAF_JAVA_C1_ONLY") == "1" else "-XX:+TieredCompilation",
-        "-Xms32m", f"-Xmx{os.getenv('CODELEAF_JAVA_HEAP', '512m')}", "-XX:MaxMetaspaceSize=256m",
-        "-XX:-UsePerfData", "-XX:+DisableAttachMechanism", "-Xshare:auto",
-        "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
-        "-Duser.language=en", "-Duser.country=US", "-Dline.separator=\n",
-    ]
-    if setup.get("archive"):
-        command.append(f"-XX:SharedArchiveFile={setup['archive']}")
-    command += ["-cp", str(setup["classes"]), "CodeLeafJavaServer"]
-    return command
-
-
-def _sandboxed(command: list) -> tuple[list, bool]:
-    sandboxed = sys.platform == "linux" and not _seccomp_failure
-    if sandboxed:
-        command = [sys.executable, "-I", "-S", str(SECCOMP_LAUNCHER)] + command
-    return command, sandboxed
-
-
-def _java_env(home: Path, workdir: Path) -> dict:
-    env = {"PATH": str(home / "bin"), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HOME": str(workdir), "TMPDIR": str(workdir)}
-    if os.name == "nt":
-        env.update({key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ})
-    return env
-
-
-LIVE_RUNNING_MARKER = b"\x01CODELEAF_RUNNING\x01"
-
-
-def live_process(code: str, file_name: str = "Main.java"):
-    """Start one Java program attached to pipes (live terminal). Returns (process, workdir).
-
-    Same JDK, flags, bytecode verifier and (on Linux) seccomp filter as the
-    warm servers; the program reads the pipe as System.in and its output is
-    unbuffered. A marker on stderr says when compiling ends and it starts.
-    """
-    setup = _prepare()
-    name = Path(str(file_name or "Main.java")).name
-    if not name.endswith(".java") or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*\.java", name):
-        name = "Main.java"
-    workdir = Path(os.path.join(str(CACHE_ROOT), "java-work", f"live{os.getpid()}-{time.monotonic_ns()}"))
-    workdir.mkdir(parents=True, exist_ok=True)
-    source = workdir / name
-    source.write_text(str(code or ""), encoding="utf-8")
-    command, _ = _sandboxed(_java_command(setup) + ["--live", str(source)])
-    process = subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=str(workdir), env=_java_env(setup["home"], workdir), start_new_session=os.name != "nt",
-    )
-    return process, workdir
-
-
 class _Server:
     def __init__(self, setup: dict):
         home = setup["home"]
-        command, self.sandboxed = _sandboxed(_java_command(setup))
+        java = home / "bin" / ("java.exe" if os.name == "nt" else "java")
+        command = [
+            str(java),
+            "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1" if os.getenv("CODELEAF_JAVA_C1_ONLY") == "1" else "-XX:+TieredCompilation",
+            "-Xms32m", f"-Xmx{os.getenv('CODELEAF_JAVA_HEAP', '512m')}", "-XX:MaxMetaspaceSize=256m",
+            "-XX:-UsePerfData", "-XX:+DisableAttachMechanism", "-Xshare:auto",
+            "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+            "-Duser.language=en", "-Duser.country=US", "-Dline.separator=\n",
+        ]
+        if setup.get("archive"):
+            command.append(f"-XX:SharedArchiveFile={setup['archive']}")
+        command += ["-cp", str(setup["classes"]), "CodeLeafJavaServer"]
+        self.sandboxed = sys.platform == "linux" and not _seccomp_failure
+        if self.sandboxed:
+            command = [sys.executable, "-I", "-S", str(SECCOMP_LAUNCHER)] + command
         self.workdir = Path(os.path.join(str(CACHE_ROOT), "java-work", f"s{os.getpid()}-{time.monotonic_ns()}"))
         self.workdir.mkdir(parents=True, exist_ok=True)
-        env = _java_env(home, self.workdir)
+        env = {"PATH": str(home / "bin"), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HOME": str(self.workdir), "TMPDIR": str(self.workdir)}
+        if os.name == "nt":
+            env.update({key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ})
         self.stderr_path = self.workdir / "server.stderr"
         self._stderr = open(self.stderr_path, "wb")
         self.process = subprocess.Popen(

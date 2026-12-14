@@ -200,43 +200,6 @@ def api_snippets():
     return _json_response({"snippets": result})
 
 
-def _terminal_owner() -> str:
-    return str((g.get("user") or {}).get("id") or "")
-
-
-@database_bp.route("/api/sandbox/interactive", methods=["POST"])
-def api_sandbox_interactive():
-    """Live terminal: run a program and stream its output while input is typed."""
-    from flask import Response, stream_with_context
-    from services.compiler import live_terminal
-
-    body = request.get_json(force=True, silent=True) or {}
-    code = str(body.get("code") or "")
-    if len(code) > 128 * 1024:
-        return _json_response({"status": "error", "error": "The program is larger than 128 KB."}, status=400)
-    language = str(body.get("language") or "python").strip().lower()
-    return Response(
-        stream_with_context(live_terminal.stream_events(language, code, _terminal_owner(), str(body.get("filename") or ""), body.get("timeLimit"))),
-        mimetype="application/x-ndjson",
-        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
-    )
-
-
-@database_bp.route("/api/sandbox/interactive/<session_id>/input", methods=["POST"])
-def api_sandbox_interactive_input(session_id: str):
-    """One piece of typed input for a running live terminal session."""
-    from services.compiler import live_terminal
-
-    body = request.get_json(force=True, silent=True) or {}
-    try:
-        delivered = live_terminal.push_input(session_id, _terminal_owner(), body)
-    except (TypeError, ValueError) as exc:
-        return _json_response({"status": "error", "error": str(exc)}, status=400)
-    if not delivered:
-        return _json_response({"status": "error", "error": "This program is no longer running."}, status=404)
-    return _json_response({"status": "ok"})
-
-
 @database_bp.route("/api/sandbox/run", methods=["POST"])
 @progress_stream
 def api_sandbox_run():

@@ -9700,19 +9700,6 @@ label.ide-key { cursor:pointer; }
 .lt-state[data-kind="ok"] { color:#7ee787; border-color:rgba(126,231,135,.3); }
 .lt-state[data-kind="fail"] { color:#ff7b72; border-color:rgba(255,123,114,.35); }
 .lt-keys { margin-left:auto; color:#5c5c5c; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.lt-screen { flex:1; min-height:0; overflow-y:auto; padding:8px 14px 14px; font:13px/1.5 'JetBrains Mono','Cascadia Code',Consolas,monospace; color:#d6d6d6; white-space:pre-wrap; word-break:break-word; scrollbar-width:thin; scrollbar-color:#333 transparent; }
-.lt-screen span { white-space:pre-wrap; }
-.lt-cmd { color:#6fbf73; }
-.lt-in { color:#79c0ff; }
-.lt-err { color:#ff7b72; }
-.lt-warn { color:#e3b341; }
-.lt-dim { color:#6b6b6b; }
-.lt-done { color:#6b6b6b; }
-.lt-fail { color:#ff7b72; opacity:.85; }
-.lt-input { display:inline; min-width:1ch; width:2ch; max-width:100%; padding:0; margin:0; border:0; outline:none; background:transparent; color:#79c0ff; font:inherit; line-height:inherit; caret-color:#e8e8e8; vertical-align:baseline; }
-.lt-input:disabled { width:1px; min-width:0; opacity:0; }
-.lt-pulse { display:inline-block; width:7px; height:7px; border-radius:50%; background:#e3b341; box-shadow:0 0 0 0 rgba(227,179,65,.6); animation:ltPulse 1.4s infinite; vertical-align:middle; margin-right:2px; }
-@keyframes ltPulse { 0% { box-shadow:0 0 0 0 rgba(227,179,65,.55); } 70% { box-shadow:0 0 0 6px rgba(227,179,65,0); } 100% { box-shadow:0 0 0 0 rgba(227,179,65,0); } }
 
 /* ── Create room v4: polished IDE window ───────────────────────────────── */
 #exam-mentor-create-panel .ecx-body { background:
@@ -9854,16 +9841,21 @@ label.ide-key { cursor:pointer; }
 .vp-icon { width:24px; height:24px; display:inline-flex; align-items:center; justify-content:center; border:0; border-radius:5px; background:transparent; color:#c5c5c5; cursor:pointer; padding:0; }
 .vp-icon:hover { background:rgba(90,93,94,.31); color:#fff; }
 #console-sub-tabs { background:#181818 !important; border-bottom:1px solid #2b2b2b !important; height:28px !important; }
-#console-body, #terminal-view, .lt, #logs-view, #output-view { background:#181818 !important; }
-.lt-bar { display:none !important; }
-.lt-screen { padding:2px 20px 12px; color:#cccccc; font-family:Menlo,Monaco,'Cascadia Mono',Consolas,'Courier New',monospace; font-size:calc(13px * var(--con-zoom)); line-height:1.4; }
-.lt-cmd { color:#cccccc; }
-.lt-in { color:#cccccc; }
-.lt-err { color:#f14c4c; }
-.lt-warn { color:#cca700; }
-.lt-dim, .lt-done { color:#7f7f7f; }
-.lt-fail { color:#f14c4c; opacity:1; }
-.lt-input { color:#cccccc; caret-color:#cccccc; }
+#console-body, #terminal-view, #logs-view, #output-view { background:#181818 !important; }
+#output-view { flex-direction:column; min-height:0; }
+#console #output-text { flex:1; min-height:0; overflow-y:auto; padding:6px 20px 12px !important; color:#cccccc; font-family:Menlo,Monaco,'Cascadia Mono',Consolas,'Courier New',monospace !important; line-height:1.45 !important; }
+#console #output-text pre { color:#cccccc !important; font:inherit !important; font-weight:normal !important; }
+#console #output-text .out-err { color:#f14c4c !important; }
+.out-cmd { color:#7f7f7f; margin-bottom:4px; }
+.out-exit { color:#7f7f7f; margin-top:10px; }
+.out-exit.bad { color:#f14c4c; }
+.out-hint { margin-top:8px; padding:6px 10px; border-left:2px solid #cca700; background:rgba(204,167,0,.08); color:#cca700; font-family:'Segoe UI',system-ui,sans-serif; font-size:calc(12px * var(--con-zoom)); }
+#terminal-view { flex-direction:column; min-height:0; flex:1; }
+.stdin-pane { display:flex; flex-direction:column; flex:1; min-height:0; }
+.stdin-hint { padding:6px 20px 2px; color:#7f7f7f; font:calc(11px * var(--con-zoom))/1.4 'Segoe UI',system-ui,sans-serif; }
+.stdin-box { flex:1; min-height:0; margin:0; padding:4px 20px 12px; border:0; outline:none; resize:none; background:transparent; color:#cccccc; caret-color:#cccccc; font-family:Menlo,Monaco,'Cascadia Mono',Consolas,'Courier New',monospace; font-size:calc(13px * var(--con-zoom)); line-height:1.45; white-space:pre; overflow:auto; }
+.stdin-box::placeholder { color:#5a5a5a; }
+#ctab-stdin.has-input::after { content:''; display:inline-block; width:6px; height:6px; margin-left:6px; border-radius:50%; background:#3794ff; vertical-align:middle; }
 #console #output-text, #console #execution-log-output, #console #raw-view, #console #raw-view *, #console #tree-rows, #console #tree-rows * { font-size:calc(12px * var(--con-zoom)) !important; }
 #console .tree-table-hdr { font-size:calc(11px * var(--con-zoom)) !important; }
 
@@ -9873,17 +9865,17 @@ label.ide-key { cursor:pointer; }
 
 /* Thin, VS Code-like scrollbars on the tab strip and the editor (Chromium ignores
    ::-webkit-scrollbar once scrollbar-width/color are set, so reset them there). */
-#tabbar, .CodeMirror-hscrollbar, .CodeMirror-vscrollbar, .lt-screen { scrollbar-width:auto; scrollbar-color:auto; }
+#tabbar, .CodeMirror-hscrollbar, .CodeMirror-vscrollbar, #output-text, .stdin-box { scrollbar-width:auto; scrollbar-color:auto; }
 #tabbar::-webkit-scrollbar { height:3px; }
 #tabbar::-webkit-scrollbar-thumb { background:transparent; }
 #tabbar:hover::-webkit-scrollbar-thumb { background:rgba(121,121,121,.55); }
 .CodeMirror-hscrollbar::-webkit-scrollbar { height:6px; }
 .CodeMirror-vscrollbar::-webkit-scrollbar { width:8px; }
-.CodeMirror-hscrollbar::-webkit-scrollbar-thumb, .CodeMirror-vscrollbar::-webkit-scrollbar-thumb, .lt-screen::-webkit-scrollbar-thumb { background:rgba(121,121,121,.4); border-radius:0; }
+.CodeMirror-hscrollbar::-webkit-scrollbar-thumb, .CodeMirror-vscrollbar::-webkit-scrollbar-thumb, #output-text::-webkit-scrollbar-thumb, .stdin-box::-webkit-scrollbar-thumb { background:rgba(121,121,121,.4); border-radius:0; }
 .CodeMirror-hscrollbar::-webkit-scrollbar-thumb:hover, .CodeMirror-vscrollbar::-webkit-scrollbar-thumb:hover { background:rgba(100,100,100,.7); }
-.lt-screen::-webkit-scrollbar { width:8px; }
+#output-text::-webkit-scrollbar, .stdin-box::-webkit-scrollbar { width:8px; }
 @supports not selector(::-webkit-scrollbar) {
-  #tabbar, .CodeMirror-hscrollbar, .CodeMirror-vscrollbar, .lt-screen { scrollbar-width:thin; scrollbar-color:#4a4a4a transparent; }
+  #tabbar, .CodeMirror-hscrollbar, .CodeMirror-vscrollbar, #output-text, .stdin-box { scrollbar-width:thin; scrollbar-color:#4a4a4a transparent; }
 }
 
 /* Files that cannot run open as a plain editor: no Run, no console. */
