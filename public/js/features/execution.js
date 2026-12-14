@@ -439,16 +439,11 @@ async function runQuery() {
     return;
   }
   if (lang !== 'mongodb') {
-    const consoleEl = document.getElementById('terminal-interactive-console');
-    let stdin = '';
-    if (consoleEl) {
-      const fullText = consoleEl.value;
-      const parts = fullText.split('================= Output =================');
-      stdin = parts[0].trim();
-    }
+    // Programs run in the live terminal: output streams in and the user types
+    // stdin as the program asks for it (no separate input box).
     const execution = beginWorkspaceExecution();
     try {
-      await runPlaygroundCode(lang, editor.getValue(), stdin);
+      await LiveTerm.run(lang, editor.getValue(), S.activeFile || '', execution);
     } finally {
       finishWorkspaceExecution(execution);
     }
@@ -723,7 +718,8 @@ function setConTab(tab) {
   const lang = getWorkspaceLanguage();
   const isMongo = lang === 'mongodb';
 
-  ['output', 'logs', 'stdin'].forEach(function(t) {
+  if (tab === 'stdin') tab = S.conTab = 'output';
+  ['output', 'logs'].forEach(function(t) {
     const el = document.getElementById(`ctab-${t}`);
     if (el) el.classList.toggle('active', t === tab);
   });
@@ -749,12 +745,11 @@ function setConTab(tab) {
     if (viewBtns) viewBtns.style.display = 'none';
     if (logsView) logsView.style.display = tab === 'logs' ? 'flex' : 'none';
     
-    if (tab === 'stdin') {
+    if (tab === 'output') {
+      // Programs: the live terminal is the output (and the input).
       if (outputView) outputView.style.display = 'none';
       if (terminalView) terminalView.style.display = 'flex';
-    } else if (tab === 'output') {
-      if (outputView) outputView.style.display = 'block';
-      if (terminalView) terminalView.style.display = 'none';
+      if (window.LiveTerm) LiveTerm.focusIfNoSelection();
     } else {
       if (outputView) outputView.style.display = 'none';
       if (terminalView) terminalView.style.display = 'none';
@@ -780,10 +775,7 @@ function clearConsole() {
   document.getElementById('output-text').innerHTML = `<span class="out-info">// Console cleared</span>`;
   const executionLog = document.getElementById('execution-log-output');
   if (executionLog) executionLog.innerHTML = `<span class="out-info">// Execution diagnostics cleared</span>`;
-  const termConsole = document.getElementById('terminal-interactive-console');
-  if (termConsole) {
-    termConsole.value = '';
-  }
+  if (window.LiveTerm) LiveTerm.clear();
   setConsoleStatus('— Ready');
 }
 
@@ -1118,19 +1110,18 @@ function updateWorkspaceConsoleLayout(newLang) {
   // Toggle console views
   const conTabs = document.getElementById('console-tabs');
   const conSubTabs = document.getElementById('console-sub-tabs');
-  const ctabStdin = document.getElementById('ctab-stdin');
+  const ctabOutput = document.getElementById('ctab-output');
+  if (ctabOutput) ctabOutput.textContent = isMongo ? 'Output' : 'Terminal';
 
   if (isMongo) {
     if (conTabs) conTabs.style.display = 'flex';
     if (conSubTabs) conSubTabs.style.display = 'flex';
-    if (ctabStdin) ctabStdin.style.display = 'none';
     if (S.conTab === 'stdin') S.conTab = 'output';
     setConTab(S.conTab);
   } else {
     if (conTabs) conTabs.style.display = 'flex';
     if (conSubTabs) conSubTabs.style.display = 'none';
-    if (ctabStdin) ctabStdin.style.display = 'block';
-    if (!['output', 'logs', 'stdin'].includes(S.conTab)) {
+    if (!['output', 'logs'].includes(S.conTab)) {
       S.conTab = 'output';
     }
     setConTab(S.conTab);
@@ -1139,3 +1130,260 @@ function updateWorkspaceConsoleLayout(newLang) {
 
 // Make it globally accessible
 window.updateWorkspaceConsoleLayout = updateWorkspaceConsoleLayout;
+
+
+// ═══════════════════════════════════════════════════════════════════
+// Live terminal: programs run as a session whose output streams in while
+// the user types stdin on the same screen (like VS Code's terminal).
+// Server: POST /api/sandbox/interactive (NDJSON stream) and
+//         POST /api/sandbox/interactive/<id>/input {seq, kind, data}.
+// ═══════════════════════════════════════════════════════════════════
+const LiveTerm = (() => {
+  const MAX_NODES = 4000;
+  const COMMANDS = { python: 'python3 main.py', c: 'gcc main.c && ./a.out', cpp: 'g++ main.cpp && ./a.out', java: 'java', javascript: 'node' };
+  let session = null;
+  const history = [];
+  let historyIndex = 0;
+
+  const screen = () => document.getElementById('live-term-screen');
+  const input = () => document.getElementById('live-term-input');
+  const stateEl = () => document.getElementById('live-term-state');
+
+  function setState(text, kind) {
+    const el = stateEl();
+    if (!el) return;
+    el.textContent = text;
+    el.dataset.kind = kind || '';
+  }
+
+  function write(text, cls) {
+    const s = screen(), box = input();
+    if (!s || !box || !text) return;
+    const last = box.previousSibling;
+    // Consecutive writes of the same kind extend one text node: fewer DOM nodes, faster.
+    if (last && last.nodeType === 1 && last.tagName === 'SPAN' && (last.className || '') === (cls || '') && !last.dataset.sealed) {
+      last.textContent += text;
+    } else {
+      const span = document.createElement('span');
+      if (cls) span.className = cls;
+      span.textContent = text;
+      s.insertBefore(span, box);
+    }
+    while (s.childNodes.length > MAX_NODES) s.removeChild(s.firstChild);
+    const nearBottom = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+    if (nearBottom || cls === 'lt-in') s.scrollTop = s.scrollHeight;
+  }
+
+  function seal() {
+    const box = input();
+    const last = box && box.previousSibling;
+    if (last && last.dataset) last.dataset.sealed = '1';
+  }
+
+  function clear() {
+    const s = screen(), box = input();
+    if (!s || !box) return;
+    while (s.firstChild && s.firstChild !== box) s.removeChild(s.firstChild);
+    if (!session) write('Run the program (Ctrl+Enter). Its output appears here and you type its input right here, like a terminal.\n', 'lt-dim');
+  }
+
+  function focusIfNoSelection() {
+    const sel = window.getSelection && window.getSelection();
+    if (sel && String(sel).length) return;
+    const box = input();
+    if (box && !box.disabled) box.focus({ preventScroll: true });
+  }
+
+  function post(item) {
+    const current = session;
+    current.chain = current.chain.then(() => fetch(`/api/sandbox/interactive/${encodeURIComponent(current.id)}/input`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item),
+    }).catch(() => {}));
+  }
+
+  function send(kind, data) {
+    if (!session || session.ended) return;
+    const item = { seq: session.seq++, kind, data: data || '' };
+    if (!session.id) session.waiting.push(item);
+    else post(item);
+  }
+
+  function onKey(event) {
+    const box = input();
+    if (!session || session.ended || !box) return;
+    const key = event.key;
+    if (key === 'Enter') {
+      event.preventDefault();
+      const line = box.value;
+      box.value = '';
+      if (line) { history.push(line); if (history.length > 100) history.shift(); }
+      historyIndex = history.length;
+      seal();
+      write(line + '\n', 'lt-in');
+      seal();
+      send('in', line + '\n');
+    } else if ((event.ctrlKey || event.metaKey) && (key === 'c' || key === 'C') && !String(window.getSelection() || '')) {
+      event.preventDefault();
+      write('^C\n', 'lt-dim');
+      send('kill');
+      if (activeWorkspaceExecution) stopWorkspaceExecution();
+    } else if (event.ctrlKey && (key === 'd' || key === 'D')) {
+      event.preventDefault();
+      if (box.value) { write(box.value, 'lt-in'); send('in', box.value); box.value = ''; }
+      write('^D\n', 'lt-dim');
+      send('eof');
+      box.disabled = true;
+      box.placeholder = '';
+      setState('input closed', 'run');
+    } else if (event.ctrlKey && (key === 'l' || key === 'L')) {
+      event.preventDefault();
+      const s = screen();
+      while (s.firstChild && s.firstChild !== box) s.removeChild(s.firstChild);
+    } else if (key === 'ArrowUp' && history.length) {
+      event.preventDefault();
+      historyIndex = Math.max(0, historyIndex - 1);
+      box.value = history[historyIndex] || '';
+    } else if (key === 'ArrowDown' && history.length) {
+      event.preventDefault();
+      historyIndex = Math.min(history.length, historyIndex + 1);
+      box.value = history[historyIndex] || '';
+    }
+  }
+
+  function bind() {
+    const box = input();
+    if (box && !box.dataset.bound) {
+      box.dataset.bound = '1';
+      box.addEventListener('keydown', onKey);
+    }
+  }
+
+  async function run(language, code, filename, execution) {
+    bind();
+    const statEl = document.getElementById('console-status');
+    const timeEl = document.getElementById('console-time');
+    const countEl = document.getElementById('console-count');
+    const allowed = ['c', 'cpp', 'java', 'python', 'javascript'];
+    if (typeof setConsoleOpen === 'function') setConsoleOpen(true);
+    setConTab('output');
+    if (!allowed.includes(language)) {
+      write(`${language || 'This'} format cannot be run.\n`, 'lt-err');
+      return;
+    }
+    const name = String(filename || '').split('/').pop() || ({ python: 'main.py', c: 'main.c', cpp: 'main.cpp', java: 'Main.java', javascript: 'main.js' })[language];
+    const command = language === 'java' ? `java ${name}` : language === 'javascript' ? `node ${name}` : (COMMANDS[language] || '').replace(/main\.(py|c|cpp)/, name);
+    const title = document.getElementById('live-term-title');
+    if (title) title.querySelector('b').textContent = command.split(' ')[0];
+    if (countEl) countEl.textContent = 'Terminal';
+    resetExecutionCli();
+    appendExecutionCli('[codeleaf] Starting an interactive session on the CodeLeaf execution service…');
+
+    const s = screen(), box = input();
+    if (!s || !box) return;
+    while (s.firstChild && s.firstChild !== box) s.removeChild(s.firstChild);
+    write(`$ ${command}\n`, 'lt-cmd');
+    seal();
+
+    session = { id: null, seq: 0, waiting: [], chain: Promise.resolve(), ended: false };
+    const mine = session;
+    box.disabled = false;
+    box.value = '';
+    box.placeholder = '';
+    focusIfNoSelection();
+    setState('starting', 'wait');
+    if (statEl) statEl.innerHTML = '<span class="lt-pulse"></span> Starting…';
+    const started = performance.now();
+    const ticker = setInterval(() => {
+      if (timeEl) timeEl.textContent = `${((performance.now() - started) / 1000).toFixed(1)}s`;
+    }, 100);
+    const onAbort = () => { if (!mine.ended) send('kill'); };
+    execution.controller.signal.addEventListener('abort', onAbort);
+    let exit = null;
+    try {
+      const response = await fetch('/api/sandbox/interactive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+        body: JSON.stringify({ language, code, filename: filename || '' }),
+        signal: execution.controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        let message = `HTTP ${response.status}`;
+        try { const data = await response.json(); message = data.error || message; } catch (_) {}
+        if (response.status === 401) message = 'Sign in to run programs.';
+        write(message + '\n', 'lt-err');
+        throw new Error(message);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffered = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffered += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffered.indexOf('\n')) >= 0) {
+          const line = buffered.slice(0, newline);
+          buffered = buffered.slice(newline + 1);
+          if (!line.trim()) continue;
+          let event;
+          try { event = JSON.parse(line); } catch (_) { continue; }
+          if (event.type === 'session') {
+            mine.id = event.id;
+            mine.waiting.splice(0).forEach(post);
+            appendExecutionCli(`[codeleaf] Session started (up to ${Math.round(event.maxSeconds || 45)} s).`);
+          } else if (event.type === 'status') {
+            if (event.data === 'running') {
+              setState('running', 'run');
+              if (statEl) statEl.innerHTML = '<span class="lt-pulse"></span> Running — type input in the terminal and press Enter';
+              appendExecutionCli('[codeleaf] Program started.');
+            } else {
+              setState(event.data.replace(/…$/, '').toLowerCase(), 'wait');
+              if (statEl) statEl.innerHTML = `<span class="lt-pulse"></span> ${esc(event.data)}`;
+              appendExecutionCli(`[codeleaf] ${event.data}`);
+            }
+          } else if (event.type === 'out') {
+            write(event.data, '');
+          } else if (event.type === 'err') {
+            write(event.data, 'lt-err');
+          } else if (event.type === 'exit') {
+            exit = event;
+          }
+        }
+      }
+    } catch (err) {
+      if (!workspaceExecutionStopped(execution)) {
+        appendExecutionCli(`[codeleaf] [error] ${err.message || err}`);
+        if (!exit) write(`\nConnection to the execution service was lost: ${err.message || err}\n`, 'lt-err');
+      }
+    } finally {
+      clearInterval(ticker);
+      execution.controller.signal.removeEventListener('abort', onAbort);
+      mine.ended = true;
+      if (session === mine) {
+        box.disabled = true;
+        box.value = '';
+      }
+    }
+
+    const seconds = exit ? (exit.durationMs / 1000) : (performance.now() - started) / 1000;
+    if (timeEl) timeEl.textContent = `${seconds.toFixed(2)}s`;
+    seal();
+    if (exit) {
+      if (exit.note) write(`\n${exit.note}\n`, 'lt-warn');
+      const ok = exit.code === 0;
+      write(`\n[Process exited with code ${exit.code} in ${seconds.toFixed(2)} s]\n`, ok ? 'lt-done' : 'lt-fail');
+      setState(ok ? 'exited 0' : `exited ${exit.code}`, ok ? 'ok' : 'fail');
+      if (statEl) statEl.innerHTML = ok ? '<span style="color:var(--green3)">✓ Process exited with code 0</span>' : `<span style="color:var(--red)">✗ Process exited with code ${exit.code}</span>`;
+      if (typeof saveToHistory === 'function') saveToHistory(`${language.toUpperCase()} Code Run`, ok ? 'ok' : 'error', 0, (seconds * 1000).toFixed(0));
+    } else if (workspaceExecutionStopped(execution)) {
+      write('\n[Process stopped]\n', 'lt-warn');
+      setState('stopped', 'fail');
+      if (statEl) statEl.textContent = '■ Stopped';
+    } else {
+      setState('disconnected', 'fail');
+    }
+  }
+
+  return { run, clear, focusIfNoSelection, write };
+})();
+window.LiveTerm = LiveTerm;

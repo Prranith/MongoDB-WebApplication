@@ -10,6 +10,7 @@ epoch deadline (time), a store limit (memory) and an output cap.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import errno
 import gzip
 import lzma
@@ -312,13 +313,19 @@ def new_workdir(prefix: str) -> Path:
     return Path(tempfile.mkdtemp(prefix=prefix, dir=str(_ensure_dir(CACHE_ROOT / "work"))))
 
 
-def _capture(buffer: bytearray, limit: int, flags: dict) -> Callable[[bytes], int]:
+def _capture(buffer: bytearray, limit: int, flags: dict, on_write: Optional[Callable[[bytes], None]] = None) -> Callable[[bytes], int]:
     def write(data: bytes) -> int:
         room = limit - len(buffer)
         if room <= 0:
             flags["truncated"] = True
             return -errno.EIO
-        buffer.extend(data[:room])
+        chunk = bytes(data[:room])
+        buffer.extend(chunk)
+        if on_write is not None and chunk:
+            try:
+                on_write(chunk)   # live terminal: forward output as the program writes it
+            except Exception:
+                pass
         if len(data) > room:
             flags["truncated"] = True
             return -errno.EIO
@@ -338,14 +345,27 @@ def run_wasi(
     memory_limit: int = 256 << 20,
     output_limit: int = 1 << 20,
     workdir: Optional[Path] = None,
+    stdin_file: Optional[str] = None,
+    on_stdout: Optional[Callable[[bytes], None]] = None,
+    on_stderr: Optional[Callable[[bytes], None]] = None,
+    use_run_slot: bool = True,
 ) -> WasiResult:
-    """Run a WASI command module to completion inside a fresh store."""
+    """Run a WASI command module to completion inside a fresh store.
+
+    ``stdin_file`` reads input from an existing path (the live terminal passes
+    a named pipe, so the program blocks until the user types); ``on_stdout`` /
+    ``on_stderr`` receive output chunks as they are written. Interactive runs
+    pass ``use_run_slot=False``: they mostly wait for the user and must not
+    hold one of the shared batch slots while doing so.
+    """
     wasmtime = _wasmtime()
     eng = engine()
     own_dir = workdir is None
     scratch = new_workdir("run-") if own_dir else workdir
-    stdin_path = scratch / f".stdin-{threading.get_ident()}-{time.monotonic_ns()}"
-    stdin_path.write_bytes(stdin or b"")
+    own_stdin = stdin_file is None
+    stdin_path = scratch / f".stdin-{threading.get_ident()}-{time.monotonic_ns()}" if own_stdin else Path(stdin_file)
+    if own_stdin:
+        stdin_path.write_bytes(stdin or b"")
     stdout, stderr = bytearray(), bytearray()
     flags = {"truncated": False}
     wasi = wasmtime.WasiConfig()
@@ -354,14 +374,14 @@ def run_wasi(
     for host, guest, writable in preopens:
         wasi.preopen_dir(str(host), guest, bool(writable))
     wasi.stdin_file = str(stdin_path)
-    wasi.stdout_custom = _capture(stdout, output_limit, flags)
-    wasi.stderr_custom = _capture(stderr, output_limit, flags)
+    wasi.stdout_custom = _capture(stdout, output_limit, flags, on_stdout)
+    wasi.stderr_custom = _capture(stderr, output_limit, flags, on_stderr)
 
     exit_code = 0
     timed_out = False
     trap = ""
     started = time.monotonic()
-    with _run_slots:
+    with (_run_slots if use_run_slot else contextlib.nullcontext()):
         store = wasmtime.Store(eng)
         try:
             store.set_wasi(wasi)
@@ -391,7 +411,8 @@ def run_wasi(
         finally:
             store.close()
             wasi = None
-            stdin_path.unlink(missing_ok=True)
+            if own_stdin:
+                stdin_path.unlink(missing_ok=True)
             if own_dir:
                 shutil.rmtree(scratch, ignore_errors=True)
     return WasiResult(

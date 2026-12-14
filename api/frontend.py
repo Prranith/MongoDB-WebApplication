@@ -9802,6 +9802,159 @@ label.ide-key { cursor:pointer; }
 #exam-mentor-create-panel .ecx-status #ecx-sum-line { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-left:12px; }
 @media (max-width:560px) { .ide-row { grid-template-columns:1fr; gap:4px; padding:6px 14px; } .ide-num { margin-left:0; } }
 
+/* ── Live terminal (workspace console) ─────────────────────────────────── */
+#terminal-view { flex:1; min-height:0; flex-direction:column; overflow:hidden; background:#141414; }
+.lt { flex:1; min-height:0; display:flex; flex-direction:column; background:#141414; cursor:text; }
+.lt-bar { flex:0 0 auto; display:flex; align-items:center; gap:10px; height:26px; padding:0 12px; border-bottom:1px solid #232323; background:#181818; font:11px 'JetBrains Mono',monospace; color:#8a8a8a; cursor:default; user-select:none; }
+.lt-shell { display:inline-flex; align-items:center; gap:6px; color:#c8c8c8; }
+.lt-shell svg { color:#6fbf73; }
+.lt-shell b { font-weight:600; }
+.lt-state { padding:1px 7px; border-radius:9px; border:1px solid #2c2c2c; color:#9a9a9a; font-size:10px; text-transform:lowercase; }
+.lt-state[data-kind="run"] { color:#7ee787; border-color:rgba(126,231,135,.35); background:rgba(126,231,135,.07); }
+.lt-state[data-kind="wait"] { color:#e3b341; border-color:rgba(227,179,65,.35); background:rgba(227,179,65,.07); }
+.lt-state[data-kind="ok"] { color:#7ee787; border-color:rgba(126,231,135,.3); }
+.lt-state[data-kind="fail"] { color:#ff7b72; border-color:rgba(255,123,114,.35); }
+.lt-keys { margin-left:auto; color:#5c5c5c; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lt-screen { flex:1; min-height:0; overflow-y:auto; padding:8px 14px 14px; font:13px/1.5 'JetBrains Mono','Cascadia Code',Consolas,monospace; color:#d6d6d6; white-space:pre-wrap; word-break:break-word; scrollbar-width:thin; scrollbar-color:#333 transparent; }
+.lt-screen span { white-space:pre-wrap; }
+.lt-cmd { color:#6fbf73; }
+.lt-in { color:#79c0ff; }
+.lt-err { color:#ff7b72; }
+.lt-warn { color:#e3b341; }
+.lt-dim { color:#6b6b6b; }
+.lt-done { color:#6b6b6b; }
+.lt-fail { color:#ff7b72; opacity:.85; }
+.lt-input { display:inline-block; min-width:2ch; width:calc(100% - 4ch); max-width:100%; padding:0; margin:0; border:0; outline:none; background:transparent; color:#79c0ff; font:inherit; line-height:inherit; caret-color:#e8e8e8; vertical-align:baseline; }
+.lt-input:disabled { width:1px; min-width:0; opacity:0; }
+.lt-pulse { display:inline-block; width:7px; height:7px; border-radius:50%; background:#e3b341; box-shadow:0 0 0 0 rgba(227,179,65,.6); animation:ltPulse 1.4s infinite; vertical-align:middle; margin-right:2px; }
+@keyframes ltPulse { 0% { box-shadow:0 0 0 0 rgba(227,179,65,.55); } 70% { box-shadow:0 0 0 6px rgba(227,179,65,0); } 100% { box-shadow:0 0 0 0 rgba(227,179,65,0); } }
+
+/* ── Create room v4: polished IDE window ───────────────────────────────── */
+#exam-mentor-create-panel .ecx-body { background:
+  radial-gradient(900px 420px at 50% -10%, rgba(184,216,111,.09), transparent 60%),
+  radial-gradient(600px 300px at 100% 100%, rgba(46,160,67,.06), transparent 60%),
+  linear-gradient(rgba(255,255,255,.018) 1px, transparent 1px) 0 0/100% 28px; }
+#exam-mentor-create-panel .ide-win { width:min(680px,100%); border:1px solid rgba(184,216,111,.16); border-radius:10px; overflow:hidden;
+  box-shadow:0 0 0 1px rgba(0,0,0,.4), 0 24px 70px rgba(0,0,0,.6), 0 0 80px rgba(184,216,111,.05); animation:ideWinIn .35s cubic-bezier(.2,.8,.2,1); }
+@keyframes ideWinIn { from { opacity:0; transform:translateY(10px) scale(.985); } to { opacity:1; transform:none; } }
+#exam-mentor-create-panel .ecx-tabs { background:linear-gradient(#171c16,#121611); border-bottom:1px solid var(--ecx-line); }
+#exam-mentor-create-panel .ecx-tab.active, #exam-mentor-create-panel .ecx-tab[aria-selected="true"] { box-shadow:inset 0 2px 0 var(--ecx-acc); background:var(--ecx-panel); }
+.ide-sheet { padding:6px 0 10px; background:linear-gradient(180deg, rgba(184,216,111,.02), transparent 120px), var(--ecx-panel); }
+.ide-group { display:flex; align-items:center; gap:10px; color:#7f9a5a; padding:14px 18px 6px; }
+.ide-group::after { content:''; flex:1; height:1px; background:linear-gradient(90deg, var(--ecx-line), transparent); }
+.ide-row { min-height:40px; padding:4px 18px; transition:background .15s, border-color .15s; }
+.ide-row:hover, .ide-row:focus-within { background:linear-gradient(90deg, rgba(184,216,111,.07), rgba(184,216,111,.01) 70%); }
+.ide-key { position:relative; padding-left:12px; }
+.ide-key::before { content:''; position:absolute; left:0; top:50%; width:5px; height:5px; margin-top:-3px; border-radius:50%; background:#3d4a30; transition:background .15s, box-shadow .15s; }
+.ide-row:focus-within .ide-key::before { background:var(--ecx-acc); box-shadow:0 0 6px var(--ecx-acc); }
+#exam-mentor-create-panel .ide-input { height:30px !important; border-radius:5px !important; transition:border-color .15s, box-shadow .15s; }
+#exam-mentor-create-panel .ide-input:focus { box-shadow:0 0 0 3px rgba(184,216,111,.12) !important; }
+#exam-mentor-create-panel .ide-seg { height:30px; border-radius:6px; }
+#exam-mentor-create-panel .ide-seg label span { padding:4px 12px; border-radius:4px; transition:background .15s, color .15s; }
+.ide-toolbar { padding:10px 14px; background:linear-gradient(#11150f,#0d100c); gap:10px; }
+.ide-ghost { height:32px; border-radius:6px; transition:border-color .15s, color .15s, background .15s; }
+.ide-ghost:hover { background:rgba(184,216,111,.06); }
+.ide-primary { height:32px; padding:0 16px; border-radius:6px; background:linear-gradient(#2ea043,#238636); box-shadow:0 1px 0 rgba(255,255,255,.12) inset, 0 6px 18px rgba(46,160,67,.25); transition:transform .12s, box-shadow .15s, filter .15s; }
+.ide-primary:hover:not(:disabled) { background:linear-gradient(#3fb950,#2ea043); transform:translateY(-1px); box-shadow:0 1px 0 rgba(255,255,255,.15) inset, 0 10px 24px rgba(46,160,67,.35); }
+.ide-primary:active:not(:disabled) { transform:none; }
+#exam-mentor-create-panel .ecx-status { background:linear-gradient(90deg,#1f6f3a,#1a5c31); color:rgba(255,255,255,.85); border-top:0; }
+#exam-mentor-create-panel .ecx-status b, #exam-mentor-create-panel .ecx-status * { color:inherit; }
+@media (prefers-reduced-motion:reduce) { #exam-mentor-create-panel .ide-win { animation:none; } .ide-primary:hover:not(:disabled) { transform:none; } }
+
+
+/* ── Create room: IDE settings editor (cx-*) ───────────────────────────── */
+#exam-mentor-create-panel { --cx-bg:#0b0e0b; --cx-win:#111511; --cx-pane:#0e120e; --cx-line:#212821; --cx-line2:#2b342b;
+  --cx-text:#d6dcd3; --cx-dim:#8b968a; --cx-mute:#5f6a5e; --cx-acc:#b8d86f; --cx-green:#2ea043; --cx-blue:#79b8ff; --cx-orange:#ffab70; }
+#exam-mentor-create-panel .ecx-body { padding:22px; display:flex; align-items:center; justify-content:center; overflow:hidden;
+  background:radial-gradient(900px 420px at 50% -15%, rgba(184,216,111,.08), transparent 65%), var(--cx-bg); }
+.cx-win { width:min(1180px,100%); height:min(640px,100%); display:flex; flex-direction:column; border:1px solid var(--cx-line2); border-radius:10px;
+  background:var(--cx-win); overflow:hidden; box-shadow:0 30px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.03); animation:cxIn .25s ease-out; }
+@keyframes cxIn { from { opacity:0; transform:translateY(6px) scale(.995); } to { opacity:1; transform:none; } }
+
+.cx-titlebar { flex:0 0 38px; display:flex; align-items:stretch; background:#0c100c; border-bottom:1px solid var(--cx-line); padding-right:8px; gap:0; }
+.cx-tab { display:flex; align-items:center; gap:7px; padding:0 14px; font:12px 'JetBrains Mono',monospace; color:var(--cx-dim); border-right:1px solid var(--cx-line); user-select:none; }
+.cx-tab svg { color:var(--cx-acc); flex:0 0 auto; }
+.cx-tab.is-active { background:var(--cx-win); color:var(--cx-text); box-shadow:inset 0 2px 0 var(--cx-acc); }
+.cx-tab-ghost svg { color:#e3b341; }
+.cx-tab em { font-style:normal; font-size:10px; color:var(--cx-mute); }
+.cx-dirty { width:7px; height:7px; border-radius:50%; background:var(--cx-text); opacity:.7; display:inline-block; margin-left:2px; }
+.cx-fill { flex:1; }
+.cx-icon-btn { align-self:center; display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 10px; margin-right:8px; border-radius:5px;
+  border:1px solid var(--cx-line2); background:transparent; color:var(--cx-dim); font:11.5px 'JetBrains Mono',monospace; cursor:pointer; }
+.cx-icon-btn:hover { color:var(--cx-text); border-color:#3a463a; background:#151a15; }
+.cx-primary { align-self:center; display:inline-flex; align-items:center; gap:7px; height:28px; padding:0 8px 0 12px; border-radius:5px; border:1px solid #3fb950;
+  background:linear-gradient(180deg,#2ea043,#238636); color:#fff; font:600 12px 'Inter',system-ui,sans-serif; cursor:pointer; box-shadow:0 4px 14px rgba(46,160,67,.28); }
+.cx-primary:hover:not(:disabled) { filter:brightness(1.08); }
+.cx-primary:disabled { opacity:.6; cursor:default; }
+.cx-primary kbd { font:10px 'JetBrains Mono',monospace; padding:2px 5px; border-radius:3px; background:rgba(0,0,0,.25); color:rgba(255,255,255,.85); border:0; }
+
+.cx-main { flex:1; min-height:0; display:grid; grid-template-columns:170px minmax(0,1fr) minmax(250px,320px); }
+.cx-pane-title { font:600 10px 'JetBrains Mono',monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--cx-mute); padding:12px 14px 8px; }
+.cx-pane-title span { letter-spacing:0; text-transform:none; color:#3fb950; font-weight:400; }
+.cx-mt { margin-top:10px; border-top:1px solid var(--cx-line); }
+.cx-outline { background:var(--cx-pane); border-right:1px solid var(--cx-line); overflow:auto; }
+.cx-ol { display:flex; align-items:center; gap:8px; padding:5px 14px; font:12px 'JetBrains Mono',monospace; color:var(--cx-dim); text-decoration:none !important; border-left:2px solid transparent; }
+.cx-ol span { width:14px; text-align:center; color:var(--cx-mute); }
+.cx-ol:hover { background:#141914; color:var(--cx-text); }
+.cx-ol.is-active { color:var(--cx-text); background:#151b15; border-left-color:var(--cx-acc); }
+.cx-ol.is-active span { color:var(--cx-acc); }
+.cx-room { display:flex; flex-direction:column; gap:2px; margin:0 12px; padding:8px 10px; border:1px solid var(--cx-line2); border-radius:6px; background:#121712; }
+.cx-room .exam-create-id-label { font:10px 'JetBrains Mono',monospace; color:var(--cx-mute); text-transform:uppercase; letter-spacing:.1em; }
+.cx-room .exam-create-id-value { font:600 13px 'JetBrains Mono',monospace; color:var(--cx-text); letter-spacing:.04em; }
+
+.cx-settings { overflow-y:auto; padding:6px 26px 24px; border:0 !important; background:transparent !important; box-shadow:none !important; max-width:none !important; width:auto !important;
+  scrollbar-width:thin; scrollbar-color:#2a332a transparent; }
+.cx-sec { padding-top:6px; }
+.cx-sec-h { margin:14px 0 4px; padding-bottom:6px; font:600 13px 'Inter',system-ui,sans-serif; color:var(--cx-text); border-bottom:1px solid var(--cx-line); }
+.cx-set { position:relative; padding:12px 12px 12px 14px; margin:0 -12px 0 -14px; border-left:2px solid transparent; border-radius:0 4px 4px 0; }
+.cx-set:hover { background:#131813; }
+.cx-set:focus-within { background:#141a14; border-left-color:var(--cx-acc); }
+.cx-key { display:block; font:12.5px 'Inter',system-ui,sans-serif; color:var(--cx-dim); margin:0 0 3px; cursor:default; }
+.cx-key b { color:var(--cx-text); font-weight:600; }
+.cx-req { margin-left:8px; padding:0 5px; border-radius:3px; font:10px 'JetBrains Mono',monospace; color:var(--cx-orange); border:1px solid rgba(255,171,112,.35); }
+.cx-desc { margin:0 0 8px; font-size:12px; line-height:1.45; color:var(--cx-mute); }
+.cx-input { height:30px; max-width:520px; font:13px 'JetBrains Mono',monospace !important; background:#0b0e0b !important; border:1px solid var(--cx-line2) !important; border-radius:4px !important; color:var(--cx-text) !important; }
+.cx-input:focus { border-color:var(--cx-acc) !important; box-shadow:0 0 0 2px rgba(184,216,111,.12) !important; outline:none; }
+.cx-date { width:220px; }
+.cx-line { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.cx-seg { display:inline-flex; padding:2px; border:1px solid var(--cx-line2); border-radius:5px; background:#0b0e0b; }
+.cx-seg label { margin:0; }
+.cx-seg input { position:absolute; opacity:0; pointer-events:none; }
+.cx-seg span { display:inline-block; padding:4px 12px; border-radius:3px; font:12px 'JetBrains Mono',monospace; color:var(--cx-dim); cursor:pointer; }
+.cx-seg input:checked + span { background:#1d261d; color:var(--cx-acc); box-shadow:inset 0 0 0 1px rgba(184,216,111,.3); }
+.cx-seg input:focus-visible + span { outline:1px solid var(--cx-acc); }
+.cx-set-check { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:4px 12px; align-items:start; }
+.cx-set-check .cx-desc { margin:0; }
+.cx-tog { margin-top:2px; }
+.cx-num { display:inline-flex; align-items:center; gap:6px; font:11.5px 'JetBrains Mono',monospace; color:var(--cx-dim); align-self:center; }
+.cx-num .cx-input { width:64px; text-align:center; }
+.cx-err { margin-top:12px; }
+
+.cx-json { background:var(--cx-pane); border-left:1px solid var(--cx-line); min-width:0; display:flex; flex-direction:column; }
+.cx-code { flex:1; margin:0; padding:4px 10px 14px 0; overflow:auto; font:12px/1.7 'JetBrains Mono',monospace; color:#c9d1c7; white-space:pre; scrollbar-width:thin; }
+.cx-code .j-ln { display:inline-block; width:34px; padding-right:12px; text-align:right; color:#3d483c; user-select:none; }
+.cx-code .j-k { color:var(--cx-blue); }
+.cx-code .j-s { color:#a5d6a7; }
+.cx-code .j-n { color:var(--cx-orange); }
+.cx-code .j-b { color:#d2a8ff; }
+
+.cx-status { flex:0 0 24px; display:flex; align-items:stretch; background:linear-gradient(90deg,#1f6f3a,#1a5c31); color:rgba(255,255,255,.88); font:11px 'JetBrains Mono',monospace; }
+.cx-st { display:inline-flex; align-items:center; gap:6px; padding:0 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cx-st:hover { background:rgba(255,255,255,.08); }
+.cx-st-strong { background:rgba(0,0,0,.18); max-width:280px; }
+.cx-st b { font-weight:600; overflow:hidden; text-overflow:ellipsis; }
+#cx-problems { color:#ffd8a8; }
+#cx-problems.is-ok { color:#d7f5dc; }
+
+@media (max-width:1000px) { .cx-main { grid-template-columns:150px minmax(0,1fr); } .cx-json { display:none; } }
+@media (max-width:680px) {
+  #exam-mentor-create-panel .ecx-body { padding:0; align-items:stretch; }
+  .cx-win { height:100%; border-radius:0; border:0; }
+  .cx-main { grid-template-columns:1fr; } .cx-outline { display:none; }
+  .cx-icon-btn span, .cx-tab-ghost, .cx-status .cx-st:nth-last-child(-n+3) { display:none; }
+}
+@media (prefers-reduced-motion:reduce) { .cx-win { animation:none; } }
+
 </style>
 </head>
 <body>
@@ -10237,7 +10390,6 @@ label.ide-key { cursor:pointer; }
 
         <!-- Console Tabs (Row 2) -->
         <div id="console-tabs" style="height: 28px; background: var(--bg); border-bottom: 1px solid var(--border); display: flex; align-items: stretch; flex-shrink: 0;">
-          <div class="ctab" id="ctab-stdin" onclick="setConTab('stdin')" style="display: none;">Input (stdin)</div>
           <div class="ctab active" id="ctab-output" onclick="setConTab('output')">Output</div>
           <div class="ctab" id="ctab-logs" onclick="setConTab('logs')">Logs</div>
         </div>
@@ -10282,9 +10434,17 @@ label.ide-key { cursor:pointer; }
               <span class="out-info">// Execution diagnostics will appear here.</span>
             </div>
           </div>
-          <!-- Unified terminal console (stdout/stderr + stdin) -->
-          <div class="con-view" id="terminal-view" style="display:none;flex-direction:column;flex:1;overflow:hidden;background:#181818">
-            <textarea id="terminal-interactive-console" onkeydown="if(event.ctrlKey && event.key === 'Enter') runQuery()" style="flex:1;background:transparent;border:none;color:#d4d4d4;font-family:'Consolas', 'JetBrains Mono', monospace;font-size:12px;line-height:1.6;padding:12px;resize:none;outline:none;user-select:text" placeholder="// Type standard input (stdin) directly here...&#10;// Then click Run (or press Ctrl+Enter) to execute code and see output in this terminal console."></textarea>
+          <!-- Live terminal: program output and typed input in one place, like a real terminal -->
+          <div class="con-view" id="terminal-view" style="display:none">
+            <div class="lt" id="live-term" onmouseup="LiveTerm.focusIfNoSelection()">
+              <div class="lt-bar">
+                <span class="lt-shell" id="live-term-title"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5h18v14H3V5zm2 2v10h14V7H5zm1.5 1.5L10 12l-3.5 3.5-1-1L8 12 5.5 9.5l1-1zM11 15h6v1.5h-6V15z"/></svg><b>terminal</b></span>
+                <span class="lt-state" id="live-term-state">idle</span>
+                <span class="lt-keys">Enter send · Ctrl+C stop · Ctrl+D end input · Ctrl+L clear</span>
+              </div>
+              <div class="lt-screen" id="live-term-screen" role="log" aria-live="polite"><span class="lt-dim">Run the program (Ctrl+Enter). Its output appears here and you type its input right here, like a terminal.
+</span><input id="live-term-input" class="lt-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Program input" disabled/></div>
+            </div>
           </div>
         </div>
       </div>
@@ -14969,16 +15129,11 @@ async function runQuery() {
     return;
   }
   if (lang !== 'mongodb') {
-    const consoleEl = document.getElementById('terminal-interactive-console');
-    let stdin = '';
-    if (consoleEl) {
-      const fullText = consoleEl.value;
-      const parts = fullText.split('================= Output =================');
-      stdin = parts[0].trim();
-    }
+    // Programs run in the live terminal: output streams in and the user types
+    // stdin as the program asks for it (no separate input box).
     const execution = beginWorkspaceExecution();
     try {
-      await runPlaygroundCode(lang, editor.getValue(), stdin);
+      await LiveTerm.run(lang, editor.getValue(), S.activeFile || '', execution);
     } finally {
       finishWorkspaceExecution(execution);
     }
@@ -15253,7 +15408,8 @@ function setConTab(tab) {
   const lang = getWorkspaceLanguage();
   const isMongo = lang === 'mongodb';
 
-  ['output', 'logs', 'stdin'].forEach(function(t) {
+  if (tab === 'stdin') tab = S.conTab = 'output';
+  ['output', 'logs'].forEach(function(t) {
     const el = document.getElementById(`ctab-${t}`);
     if (el) el.classList.toggle('active', t === tab);
   });
@@ -15279,12 +15435,11 @@ function setConTab(tab) {
     if (viewBtns) viewBtns.style.display = 'none';
     if (logsView) logsView.style.display = tab === 'logs' ? 'flex' : 'none';
     
-    if (tab === 'stdin') {
+    if (tab === 'output') {
+      // Programs: the live terminal is the output (and the input).
       if (outputView) outputView.style.display = 'none';
       if (terminalView) terminalView.style.display = 'flex';
-    } else if (tab === 'output') {
-      if (outputView) outputView.style.display = 'block';
-      if (terminalView) terminalView.style.display = 'none';
+      if (window.LiveTerm) LiveTerm.focusIfNoSelection();
     } else {
       if (outputView) outputView.style.display = 'none';
       if (terminalView) terminalView.style.display = 'none';
@@ -15310,10 +15465,7 @@ function clearConsole() {
   document.getElementById('output-text').innerHTML = `<span class="out-info">// Console cleared</span>`;
   const executionLog = document.getElementById('execution-log-output');
   if (executionLog) executionLog.innerHTML = `<span class="out-info">// Execution diagnostics cleared</span>`;
-  const termConsole = document.getElementById('terminal-interactive-console');
-  if (termConsole) {
-    termConsole.value = '';
-  }
+  if (window.LiveTerm) LiveTerm.clear();
   setConsoleStatus('— Ready');
 }
 
@@ -15648,19 +15800,18 @@ function updateWorkspaceConsoleLayout(newLang) {
   // Toggle console views
   const conTabs = document.getElementById('console-tabs');
   const conSubTabs = document.getElementById('console-sub-tabs');
-  const ctabStdin = document.getElementById('ctab-stdin');
+  const ctabOutput = document.getElementById('ctab-output');
+  if (ctabOutput) ctabOutput.textContent = isMongo ? 'Output' : 'Terminal';
 
   if (isMongo) {
     if (conTabs) conTabs.style.display = 'flex';
     if (conSubTabs) conSubTabs.style.display = 'flex';
-    if (ctabStdin) ctabStdin.style.display = 'none';
     if (S.conTab === 'stdin') S.conTab = 'output';
     setConTab(S.conTab);
   } else {
     if (conTabs) conTabs.style.display = 'flex';
     if (conSubTabs) conSubTabs.style.display = 'none';
-    if (ctabStdin) ctabStdin.style.display = 'block';
-    if (!['output', 'logs', 'stdin'].includes(S.conTab)) {
+    if (!['output', 'logs'].includes(S.conTab)) {
       S.conTab = 'output';
     }
     setConTab(S.conTab);
@@ -15669,6 +15820,263 @@ function updateWorkspaceConsoleLayout(newLang) {
 
 // Make it globally accessible
 window.updateWorkspaceConsoleLayout = updateWorkspaceConsoleLayout;
+
+
+// ═══════════════════════════════════════════════════════════════════
+// Live terminal: programs run as a session whose output streams in while
+// the user types stdin on the same screen (like VS Code's terminal).
+// Server: POST /api/sandbox/interactive (NDJSON stream) and
+//         POST /api/sandbox/interactive/<id>/input {seq, kind, data}.
+// ═══════════════════════════════════════════════════════════════════
+const LiveTerm = (() => {
+  const MAX_NODES = 4000;
+  const COMMANDS = { python: 'python3 main.py', c: 'gcc main.c && ./a.out', cpp: 'g++ main.cpp && ./a.out', java: 'java', javascript: 'node' };
+  let session = null;
+  const history = [];
+  let historyIndex = 0;
+
+  const screen = () => document.getElementById('live-term-screen');
+  const input = () => document.getElementById('live-term-input');
+  const stateEl = () => document.getElementById('live-term-state');
+
+  function setState(text, kind) {
+    const el = stateEl();
+    if (!el) return;
+    el.textContent = text;
+    el.dataset.kind = kind || '';
+  }
+
+  function write(text, cls) {
+    const s = screen(), box = input();
+    if (!s || !box || !text) return;
+    const last = box.previousSibling;
+    // Consecutive writes of the same kind extend one text node: fewer DOM nodes, faster.
+    if (last && last.nodeType === 1 && last.tagName === 'SPAN' && (last.className || '') === (cls || '') && !last.dataset.sealed) {
+      last.textContent += text;
+    } else {
+      const span = document.createElement('span');
+      if (cls) span.className = cls;
+      span.textContent = text;
+      s.insertBefore(span, box);
+    }
+    while (s.childNodes.length > MAX_NODES) s.removeChild(s.firstChild);
+    const nearBottom = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+    if (nearBottom || cls === 'lt-in') s.scrollTop = s.scrollHeight;
+  }
+
+  function seal() {
+    const box = input();
+    const last = box && box.previousSibling;
+    if (last && last.dataset) last.dataset.sealed = '1';
+  }
+
+  function clear() {
+    const s = screen(), box = input();
+    if (!s || !box) return;
+    while (s.firstChild && s.firstChild !== box) s.removeChild(s.firstChild);
+    if (!session) write('Run the program (Ctrl+Enter). Its output appears here and you type its input right here, like a terminal.\\n', 'lt-dim');
+  }
+
+  function focusIfNoSelection() {
+    const sel = window.getSelection && window.getSelection();
+    if (sel && String(sel).length) return;
+    const box = input();
+    if (box && !box.disabled) box.focus({ preventScroll: true });
+  }
+
+  function post(item) {
+    const current = session;
+    current.chain = current.chain.then(() => fetch(`/api/sandbox/interactive/${encodeURIComponent(current.id)}/input`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item),
+    }).catch(() => {}));
+  }
+
+  function send(kind, data) {
+    if (!session || session.ended) return;
+    const item = { seq: session.seq++, kind, data: data || '' };
+    if (!session.id) session.waiting.push(item);
+    else post(item);
+  }
+
+  function onKey(event) {
+    const box = input();
+    if (!session || session.ended || !box) return;
+    const key = event.key;
+    if (key === 'Enter') {
+      event.preventDefault();
+      const line = box.value;
+      box.value = '';
+      if (line) { history.push(line); if (history.length > 100) history.shift(); }
+      historyIndex = history.length;
+      seal();
+      write(line + '\\n', 'lt-in');
+      seal();
+      send('in', line + '\\n');
+    } else if ((event.ctrlKey || event.metaKey) && (key === 'c' || key === 'C') && !String(window.getSelection() || '')) {
+      event.preventDefault();
+      write('^C\\n', 'lt-dim');
+      send('kill');
+      if (activeWorkspaceExecution) stopWorkspaceExecution();
+    } else if (event.ctrlKey && (key === 'd' || key === 'D')) {
+      event.preventDefault();
+      if (box.value) { write(box.value, 'lt-in'); send('in', box.value); box.value = ''; }
+      write('^D\\n', 'lt-dim');
+      send('eof');
+      box.disabled = true;
+      box.placeholder = '';
+      setState('input closed', 'run');
+    } else if (event.ctrlKey && (key === 'l' || key === 'L')) {
+      event.preventDefault();
+      const s = screen();
+      while (s.firstChild && s.firstChild !== box) s.removeChild(s.firstChild);
+    } else if (key === 'ArrowUp' && history.length) {
+      event.preventDefault();
+      historyIndex = Math.max(0, historyIndex - 1);
+      box.value = history[historyIndex] || '';
+    } else if (key === 'ArrowDown' && history.length) {
+      event.preventDefault();
+      historyIndex = Math.min(history.length, historyIndex + 1);
+      box.value = history[historyIndex] || '';
+    }
+  }
+
+  function bind() {
+    const box = input();
+    if (box && !box.dataset.bound) {
+      box.dataset.bound = '1';
+      box.addEventListener('keydown', onKey);
+    }
+  }
+
+  async function run(language, code, filename, execution) {
+    bind();
+    const statEl = document.getElementById('console-status');
+    const timeEl = document.getElementById('console-time');
+    const countEl = document.getElementById('console-count');
+    const allowed = ['c', 'cpp', 'java', 'python', 'javascript'];
+    if (typeof setConsoleOpen === 'function') setConsoleOpen(true);
+    setConTab('output');
+    if (!allowed.includes(language)) {
+      write(`${language || 'This'} format cannot be run.\\n`, 'lt-err');
+      return;
+    }
+    const name = String(filename || '').split('/').pop() || ({ python: 'main.py', c: 'main.c', cpp: 'main.cpp', java: 'Main.java', javascript: 'main.js' })[language];
+    const command = language === 'java' ? `java ${name}` : language === 'javascript' ? `node ${name}` : (COMMANDS[language] || '').replace(/main\\.(py|c|cpp)/, name);
+    const title = document.getElementById('live-term-title');
+    if (title) title.querySelector('b').textContent = command.split(' ')[0];
+    if (countEl) countEl.textContent = 'Terminal';
+    resetExecutionCli();
+    appendExecutionCli('[codeleaf] Starting an interactive session on the CodeLeaf execution service…');
+
+    const s = screen(), box = input();
+    if (!s || !box) return;
+    while (s.firstChild && s.firstChild !== box) s.removeChild(s.firstChild);
+    write(`$ ${command}\\n`, 'lt-cmd');
+    seal();
+
+    session = { id: null, seq: 0, waiting: [], chain: Promise.resolve(), ended: false };
+    const mine = session;
+    box.disabled = false;
+    box.value = '';
+    box.placeholder = '';
+    focusIfNoSelection();
+    setState('starting', 'wait');
+    if (statEl) statEl.innerHTML = '<span class="lt-pulse"></span> Starting…';
+    const started = performance.now();
+    const ticker = setInterval(() => {
+      if (timeEl) timeEl.textContent = `${((performance.now() - started) / 1000).toFixed(1)}s`;
+    }, 100);
+    const onAbort = () => { if (!mine.ended) send('kill'); };
+    execution.controller.signal.addEventListener('abort', onAbort);
+    let exit = null;
+    try {
+      const response = await fetch('/api/sandbox/interactive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+        body: JSON.stringify({ language, code, filename: filename || '' }),
+        signal: execution.controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        let message = `HTTP ${response.status}`;
+        try { const data = await response.json(); message = data.error || message; } catch (_) {}
+        if (response.status === 401) message = 'Sign in to run programs.';
+        write(message + '\\n', 'lt-err');
+        throw new Error(message);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffered = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffered += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffered.indexOf('\\n')) >= 0) {
+          const line = buffered.slice(0, newline);
+          buffered = buffered.slice(newline + 1);
+          if (!line.trim()) continue;
+          let event;
+          try { event = JSON.parse(line); } catch (_) { continue; }
+          if (event.type === 'session') {
+            mine.id = event.id;
+            mine.waiting.splice(0).forEach(post);
+            appendExecutionCli(`[codeleaf] Session started (up to ${Math.round(event.maxSeconds || 45)} s).`);
+          } else if (event.type === 'status') {
+            if (event.data === 'running') {
+              setState('running', 'run');
+              if (statEl) statEl.innerHTML = '<span class="lt-pulse"></span> Running — type input in the terminal and press Enter';
+              appendExecutionCli('[codeleaf] Program started.');
+            } else {
+              setState(event.data.replace(/…$/, '').toLowerCase(), 'wait');
+              if (statEl) statEl.innerHTML = `<span class="lt-pulse"></span> ${esc(event.data)}`;
+              appendExecutionCli(`[codeleaf] ${event.data}`);
+            }
+          } else if (event.type === 'out') {
+            write(event.data, '');
+          } else if (event.type === 'err') {
+            write(event.data, 'lt-err');
+          } else if (event.type === 'exit') {
+            exit = event;
+          }
+        }
+      }
+    } catch (err) {
+      if (!workspaceExecutionStopped(execution)) {
+        appendExecutionCli(`[codeleaf] [error] ${err.message || err}`);
+        if (!exit) write(`\\nConnection to the execution service was lost: ${err.message || err}\\n`, 'lt-err');
+      }
+    } finally {
+      clearInterval(ticker);
+      execution.controller.signal.removeEventListener('abort', onAbort);
+      mine.ended = true;
+      if (session === mine) {
+        box.disabled = true;
+        box.value = '';
+      }
+    }
+
+    const seconds = exit ? (exit.durationMs / 1000) : (performance.now() - started) / 1000;
+    if (timeEl) timeEl.textContent = `${seconds.toFixed(2)}s`;
+    seal();
+    if (exit) {
+      if (exit.note) write(`\\n${exit.note}\\n`, 'lt-warn');
+      const ok = exit.code === 0;
+      write(`\\n[Process exited with code ${exit.code} in ${seconds.toFixed(2)} s]\\n`, ok ? 'lt-done' : 'lt-fail');
+      setState(ok ? 'exited 0' : `exited ${exit.code}`, ok ? 'ok' : 'fail');
+      if (statEl) statEl.innerHTML = ok ? '<span style="color:var(--green3)">✓ Process exited with code 0</span>' : `<span style="color:var(--red)">✗ Process exited with code ${exit.code}</span>`;
+      if (typeof saveToHistory === 'function') saveToHistory(`${language.toUpperCase()} Code Run`, ok ? 'ok' : 'error', 0, (seconds * 1000).toFixed(0));
+    } else if (workspaceExecutionStopped(execution)) {
+      write('\\n[Process stopped]\\n', 'lt-warn');
+      setState('stopped', 'fail');
+      if (statEl) statEl.textContent = '■ Stopped';
+    } else {
+      setState('disconnected', 'fail');
+    }
+  }
+
+  return { run, clear, focusIfNoSelection, write };
+})();
+window.LiveTerm = LiveTerm;
 
 </script>
 <script>
@@ -16551,75 +16959,111 @@ window.WorkspaceAIAssistant = WorkspaceAIAssistant;
     <span class="ecx-crumbs"><span>Exams</span><i>/</i><b>New room</b></span>
   </div>
   <div class="exam-body ecx-body">
-    <div class="ecx-window ide-win">
-      <div class="ecx-tabs">
-        <span class="ecx-tab is-active"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>exam.config</span>
-        <span class="ecx-tab-fill"></span>
-        <span class="exam-create-id ecx-id" title="Room ID — students join with it">
-          <span class="exam-create-id-label">room</span>
-          <span class="exam-create-id-value is-pending" id="mentor-room-id-display" aria-live="polite">Creating room…</span>
-        </span>
-      </div>
-      <div class="ide-sheet exam-create-card">
-        <div class="ide-group">General</div>
-        <div class="ide-row">
-          <label class="ide-key" for="mentor-title">title</label>
-          <div class="ide-val">
-            <input class="exam-input ide-input" id="mentor-title" type="text" placeholder="Data Structures Mid-Term" autocomplete="off" maxlength="120"/>
-            <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
-          </div>
-        </div>
-        <div class="ide-row">
-          <span class="ide-key">start</span>
-          <div class="ide-val">
-            <div class="ide-line">
-              <div class="exam-seg ide-seg" role="radiogroup" aria-label="How the exam starts">
-                <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>manual</span></label>
-                <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>scheduled</span></label>
-              </div>
-              <span id="mentor-schedule-field" style="display:none">
-                <input class="exam-input ide-input ide-date" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
-              </span>
-            </div>
-            <div class="exam-input-err" id="mentor-schedule-err" style="display:none"></div>
-          </div>
-        </div>
-        <div class="ide-group">Rules</div>
-        <div class="ide-row">
-          <label class="ide-key" for="mentor-timed-toggle">time_limit</label>
-          <div class="ide-val ide-line">
-            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
-            <span class="ide-hint">off = untimed</span>
-            <span class="ide-num" id="mentor-duration-field" style="display:none"><input class="exam-input ide-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/>min</span>
-          </div>
-        </div>
-        <div class="ide-row">
-          <label class="ide-key" for="mentor-fullscreen-toggle">fullscreen</label>
-          <div class="ide-val ide-line">
-            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
-            <span class="ide-hint">exits are flagged</span>
-            <span class="ide-num" id="mentor-max-exits-field" style="display:none">max<input class="exam-input ide-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/>exits</span>
-          </div>
-        </div>
-        <div class="ide-row">
-          <label class="ide-key" for="mentor-block-copypaste-toggle">block_paste</label>
-          <div class="ide-val ide-line">
-            <label class="exam-toggle ide-tog"><input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
-            <span class="ide-hint">attempts are flagged</span>
-            <span class="ide-num" id="mentor-max-copypaste-field" style="display:none">max<input class="exam-input ide-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/>tries</span>
-          </div>
-        </div>
-        <div id="mentor-create-err" class="exam-error-msg ide-err" style="display:none"></div>
-      </div>
-      <div class="ide-toolbar">
-        <button type="button" class="ide-ghost" onclick="document.getElementById('file-import-paper-create').click()" title="Start from a paper you exported earlier">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg>Load paper…
+    <div class="cx-win">
+      <!-- Title bar: tabs on the left, actions on the right (like an editor) -->
+      <div class="cx-titlebar">
+        <span class="cx-tab is-active"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 000-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 00-1.7-1L15 3h-4l-.4 2.7a7.3 7.3 0 00-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 000 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z"/></svg>exam.config<i class="cx-dirty" title="Not created yet"></i></span>
+        <span class="cx-tab cx-tab-ghost"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 3H6a2 2 0 00-2 2v4a2 2 0 01-2 2 2 2 0 012 2v4a2 2 0 002 2h2v-2H6v-4a4 4 0 00-1.2-3A4 4 0 006 8V5h2V3zm8 0h2a2 2 0 012 2v4a2 2 0 002 2 2 2 0 00-2 2v4a2 2 0 01-2 2h-2v-2h2v-4a4 4 0 011.2-3A4 4 0 0118 8V5h-2V3z"/></svg>exam.json<em>read-only</em></span>
+        <span class="cx-fill"></span>
+        <button type="button" class="cx-icon-btn" onclick="document.getElementById('file-import-paper-create').click()" title="Load a saved paper (.json)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg><span>Load paper</span>
         </button>
         <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
-        <span class="ecx-tab-fill"></span>
-        <button class="ide-primary" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">Create room<kbd>Ctrl ↵</kbd></button>
+        <button class="cx-primary" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Create room<kbd>Ctrl ↵</kbd>
+        </button>
       </div>
-      <div class="ecx-status"><span><i class="ecx-dot"></i><b id="ecx-sum-title">Untitled exam</b></span><span id="ecx-sum-line">manual · untimed · proctoring off</span></div>
+
+      <div class="cx-main">
+        <!-- Outline -->
+        <nav class="cx-outline" aria-label="Sections">
+          <div class="cx-pane-title">Outline</div>
+          <a href="#cx-sec-general" class="cx-ol is-active" onclick="event.preventDefault();document.getElementById('cx-sec-general').scrollIntoView({block:'start',behavior:'smooth'})"><span>{}</span>general</a>
+          <a href="#cx-sec-schedule" class="cx-ol" onclick="event.preventDefault();document.getElementById('cx-sec-schedule').scrollIntoView({block:'start',behavior:'smooth'})"><span>◷</span>schedule</a>
+          <a href="#cx-sec-proctoring" class="cx-ol" onclick="event.preventDefault();document.getElementById('cx-sec-proctoring').scrollIntoView({block:'start',behavior:'smooth'})"><span>◉</span>proctoring</a>
+          <div class="cx-pane-title cx-mt">Room</div>
+          <span class="exam-create-id cx-room" title="Room ID — students join with it">
+            <span class="exam-create-id-label">id</span>
+            <span class="exam-create-id-value is-pending" id="mentor-room-id-display" aria-live="polite">Creating room…</span>
+          </span>
+        </nav>
+
+        <!-- Settings editor -->
+        <div class="cx-settings exam-create-card">
+          <section class="cx-sec" id="cx-sec-general">
+            <h3 class="cx-sec-h">General</h3>
+            <div class="cx-set">
+              <label class="cx-key" for="mentor-title">Exam: <b>Title</b><span class="cx-req">required</span></label>
+              <p class="cx-desc">Shown to students on the waiting screen, in the paper and in every email.</p>
+              <input class="exam-input cx-input" id="mentor-title" type="text" placeholder="Data Structures Mid-Term" autocomplete="off" maxlength="120"/>
+              <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
+            </div>
+          </section>
+
+          <section class="cx-sec" id="cx-sec-schedule">
+            <h3 class="cx-sec-h">Schedule</h3>
+            <div class="cx-set">
+              <span class="cx-key">Exam: <b>Start</b></span>
+              <p class="cx-desc">Start it yourself from the dashboard, or let it open on its own at a set time.</p>
+              <div class="cx-line">
+                <div class="exam-seg cx-seg" role="radiogroup" aria-label="How the exam starts">
+                  <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>manual</span></label>
+                  <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>scheduled</span></label>
+                </div>
+                <span id="mentor-schedule-field" style="display:none">
+                  <input class="exam-input cx-input cx-date" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
+                </span>
+              </div>
+              <div class="exam-input-err" id="mentor-schedule-err" style="display:none"></div>
+            </div>
+            <div class="cx-set cx-set-check">
+              <label class="exam-toggle cx-tog"><input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+              <div>
+                <label class="cx-key" for="mentor-timed-toggle">Exam: <b>Time Limit</b></label>
+                <p class="cx-desc">Everyone's clock runs from the start time. Off means untimed.</p>
+              </div>
+              <span class="cx-num" id="mentor-duration-field" style="display:none"><input class="exam-input cx-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/>min</span>
+            </div>
+          </section>
+
+          <section class="cx-sec" id="cx-sec-proctoring">
+            <h3 class="cx-sec-h">Proctoring</h3>
+            <div class="cx-set cx-set-check">
+              <label class="exam-toggle cx-tog"><input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+              <div>
+                <label class="cx-key" for="mentor-fullscreen-toggle">Proctoring: <b>Require Fullscreen</b></label>
+                <p class="cx-desc">Each exit is flagged; the student is blocked at the limit.</p>
+              </div>
+              <span class="cx-num" id="mentor-max-exits-field" style="display:none">max<input class="exam-input cx-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/>exits</span>
+            </div>
+            <div class="cx-set cx-set-check">
+              <label class="exam-toggle cx-tog"><input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+              <div>
+                <label class="cx-key" for="mentor-block-copypaste-toggle">Proctoring: <b>Block Copy &amp; Paste</b></label>
+                <p class="cx-desc">Pasting from outside the editor is blocked and flagged.</p>
+              </div>
+              <span class="cx-num" id="mentor-max-copypaste-field" style="display:none">max<input class="exam-input cx-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/>tries</span>
+            </div>
+          </section>
+          <div id="mentor-create-err" class="exam-error-msg cx-err" style="display:none"></div>
+        </div>
+
+        <!-- Live JSON preview -->
+        <aside class="cx-json" aria-label="exam.json preview">
+          <div class="cx-pane-title">exam.json <span>· live</span></div>
+          <pre class="cx-code" id="cx-json"></pre>
+        </aside>
+      </div>
+
+      <!-- Status bar -->
+      <div class="cx-status">
+        <span class="cx-st cx-st-strong"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3a3 3 0 00-1 5.8v6.4A3 3 0 106.8 21a3 3 0 00.2-1.2 5 5 0 015-4.8h1a7 7 0 006.9-6.1A3 3 0 1018 8.8 5 5 0 0113 13h-1a7 7 0 00-5 2.1V8.8A3 3 0 006 3z"/></svg><b id="ecx-sum-title">Untitled exam</b></span>
+        <span class="cx-st" id="cx-problems">⊘ 1 problem</span>
+        <span class="cx-fill"></span>
+        <span class="cx-st" id="ecx-sum-line">manual · untimed · proctoring off</span>
+        <span class="cx-st">JSON</span>
+        <span class="cx-st">Ctrl+Enter create</span>
+      </div>
     </div>
   </div>
 </div>
@@ -18414,7 +18858,50 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     if (checked('mentor-block-copypaste-toggle')) parts.push(`paste ≤${value('mentor-max-copypaste') || 3}`);
     if (!checked('mentor-fullscreen-toggle') && !checked('mentor-block-copypaste-toggle')) parts.push('proctoring off');
     if (el('ecx-sum-line')) el('ecx-sum-line').textContent = parts.join(' · ');
+
+    // Live exam.json preview with line numbers and syntax colours.
+    const title = value('mentor-title').trim();
+    const config = {
+      roomId: ((el('mentor-room-id-display') || {}).textContent || '').replace(/[^0-9]/g, '') || null,
+      title: title || null,
+      start: checked('mentor-schedule-toggle') ? (value('mentor-schedule-at') || null) : 'manual',
+      timeLimitMinutes: checked('mentor-timed-toggle') ? Number(value('mentor-duration') || 60) : null,
+      proctoring: {
+        fullscreen: checked('mentor-fullscreen-toggle') ? { maxExits: Number(value('mentor-max-exits') || 5) } : false,
+        blockCopyPaste: checked('mentor-block-copypaste-toggle') ? { maxAttempts: Number(value('mentor-max-copypaste') || 3) } : false,
+      },
+    };
+    const jsonEl = el('cx-json');
+    if (jsonEl) {
+      const esc = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      jsonEl.innerHTML = JSON.stringify(config, null, 2).split('\\n').map((line, i) => {
+        const coloured = esc(line)
+          .replace(/^(\\s*)("[^"]+")(:)/, '$1<span class="j-k">$2</span>$3')
+          .replace(/: ("[^"]*")/, ': <span class="j-s">$1</span>')
+          .replace(/: (-?\\d+(?:\\.\\d+)?)/, ': <span class="j-n">$1</span>')
+          .replace(/: (true|false|null)/, ': <span class="j-b">$1</span>');
+        return `<span class="j-ln">${i + 1}</span>${coloured}`;
+      }).join('\\n');
+    }
+    const problems = [];
+    if (!title) problems.push('title is required');
+    if (checked('mentor-schedule-toggle') && !value('mentor-schedule-at')) problems.push('pick a start time');
+    const probEl = el('cx-problems');
+    if (probEl) {
+      probEl.textContent = problems.length ? `⊘ ${problems.length} problem${problems.length > 1 ? 's' : ''}` : '✓ ready';
+      probEl.title = problems.join('\\n');
+      probEl.classList.toggle('is-ok', !problems.length);
+    }
   }
+
+  // Outline follows the section in view.
+  document.addEventListener('scroll', e => {
+    const box = e.target;
+    if (!box || !box.classList || !box.classList.contains('cx-settings')) return;
+    let current = 'cx-sec-general';
+    box.querySelectorAll('.cx-sec').forEach(sec => { if (sec.offsetTop - box.offsetTop <= box.scrollTop + 24) current = sec.id; });
+    document.querySelectorAll('.cx-ol').forEach(a => a.classList.toggle('is-active', a.getAttribute('href') === '#' + current));
+  }, true);
   ['input', 'change'].forEach(type => document.addEventListener(type, e => {
     if (e.target && e.target.closest && e.target.closest('#exam-mentor-create-panel')) updateCreateSummary();
   }));
@@ -18822,6 +19309,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (display) display.textContent = 'Assigned on create';
       if (detail) detail.textContent = 'A unique ID is assigned when you create the room';
     }
+    updateCreateSummary();   // the room ID appears in exam.json
   }
 
   // Signing in on the create form (the API needs an account) reserves an ID.
@@ -19012,12 +19500,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
 
         el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = 'Create room<kbd>Ctrl ↵</kbd>';
+        el('btn-create-room').innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Create room<kbd>Ctrl ↵</kbd>';
 
         mentor.initDashboard();
       } else {
         el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = 'Create room<kbd>Ctrl ↵</kbd>';
+        el('btn-create-room').innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Create room<kbd>Ctrl ↵</kbd>';
         el('mentor-create-err').textContent = res.error || 'Failed to create room';
         el('mentor-create-err').style.display = 'block';
       }
@@ -24934,9 +25422,22 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.student.isPasting = true;
       setTimeout(() => { state.student.isPasting = false; }, 100);
       
+      // One paste = one attempt: a held key, a repeated shortcut or a second
+      // event from the same gesture within 1.5 s is blocked but not counted again.
+      const now = Date.now();
+      if (state.student.pasteReportInFlight || now - (state.student.lastPasteReportAt || 0) < 1500) return;
+      state.student.pasteReportInFlight = true;
+      state.student.lastPasteReportAt = now;
+
       // Report violation and show modal asynchronously to avoid blocking browser's event loop
       setTimeout(async () => {
-        const violation = await studentNS.reportFlaggedViolation('copy_paste_attempt');
+        let violation;
+        try {
+          violation = await studentNS.reportFlaggedViolation('copy_paste_attempt');
+        } finally {
+          state.student.pasteReportInFlight = false;
+          state.student.lastPasteReportAt = Date.now();
+        }
         if (!violation || !violation.blocked) {
           showAppWarningModal(
             "Paste Restricted",

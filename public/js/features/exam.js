@@ -872,7 +872,50 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     if (checked('mentor-block-copypaste-toggle')) parts.push(`paste ≤${value('mentor-max-copypaste') || 3}`);
     if (!checked('mentor-fullscreen-toggle') && !checked('mentor-block-copypaste-toggle')) parts.push('proctoring off');
     if (el('ecx-sum-line')) el('ecx-sum-line').textContent = parts.join(' · ');
+
+    // Live exam.json preview with line numbers and syntax colours.
+    const title = value('mentor-title').trim();
+    const config = {
+      roomId: ((el('mentor-room-id-display') || {}).textContent || '').replace(/[^0-9]/g, '') || null,
+      title: title || null,
+      start: checked('mentor-schedule-toggle') ? (value('mentor-schedule-at') || null) : 'manual',
+      timeLimitMinutes: checked('mentor-timed-toggle') ? Number(value('mentor-duration') || 60) : null,
+      proctoring: {
+        fullscreen: checked('mentor-fullscreen-toggle') ? { maxExits: Number(value('mentor-max-exits') || 5) } : false,
+        blockCopyPaste: checked('mentor-block-copypaste-toggle') ? { maxAttempts: Number(value('mentor-max-copypaste') || 3) } : false,
+      },
+    };
+    const jsonEl = el('cx-json');
+    if (jsonEl) {
+      const esc = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      jsonEl.innerHTML = JSON.stringify(config, null, 2).split('\n').map((line, i) => {
+        const coloured = esc(line)
+          .replace(/^(\s*)("[^"]+")(:)/, '$1<span class="j-k">$2</span>$3')
+          .replace(/: ("[^"]*")/, ': <span class="j-s">$1</span>')
+          .replace(/: (-?\d+(?:\.\d+)?)/, ': <span class="j-n">$1</span>')
+          .replace(/: (true|false|null)/, ': <span class="j-b">$1</span>');
+        return `<span class="j-ln">${i + 1}</span>${coloured}`;
+      }).join('\n');
+    }
+    const problems = [];
+    if (!title) problems.push('title is required');
+    if (checked('mentor-schedule-toggle') && !value('mentor-schedule-at')) problems.push('pick a start time');
+    const probEl = el('cx-problems');
+    if (probEl) {
+      probEl.textContent = problems.length ? `⊘ ${problems.length} problem${problems.length > 1 ? 's' : ''}` : '✓ ready';
+      probEl.title = problems.join('\n');
+      probEl.classList.toggle('is-ok', !problems.length);
+    }
   }
+
+  // Outline follows the section in view.
+  document.addEventListener('scroll', e => {
+    const box = e.target;
+    if (!box || !box.classList || !box.classList.contains('cx-settings')) return;
+    let current = 'cx-sec-general';
+    box.querySelectorAll('.cx-sec').forEach(sec => { if (sec.offsetTop - box.offsetTop <= box.scrollTop + 24) current = sec.id; });
+    document.querySelectorAll('.cx-ol').forEach(a => a.classList.toggle('is-active', a.getAttribute('href') === '#' + current));
+  }, true);
   ['input', 'change'].forEach(type => document.addEventListener(type, e => {
     if (e.target && e.target.closest && e.target.closest('#exam-mentor-create-panel')) updateCreateSummary();
   }));
@@ -1280,6 +1323,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (display) display.textContent = 'Assigned on create';
       if (detail) detail.textContent = 'A unique ID is assigned when you create the room';
     }
+    updateCreateSummary();   // the room ID appears in exam.json
   }
 
   // Signing in on the create form (the API needs an account) reserves an ID.
@@ -1470,12 +1514,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
 
         el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = 'Create room<kbd>Ctrl ↵</kbd>';
+        el('btn-create-room').innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Create room<kbd>Ctrl ↵</kbd>';
 
         mentor.initDashboard();
       } else {
         el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = 'Create room<kbd>Ctrl ↵</kbd>';
+        el('btn-create-room').innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Create room<kbd>Ctrl ↵</kbd>';
         el('mentor-create-err').textContent = res.error || 'Failed to create room';
         el('mentor-create-err').style.display = 'block';
       }

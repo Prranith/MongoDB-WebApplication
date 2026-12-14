@@ -55,7 +55,13 @@ class ProctoringService:
             p.setdefault("fullscreenExits", 0)
             p.setdefault("copyPasteAttempts", 0)
             p[stamp_key] = now
-            p[count_key] = max(int(p.get(count_key) or 0), count)
+            # At least one more than the freshest record; the counter only
+            # raises it (it cannot lower it if it is missing or failed).
+            try:
+                count = int(count)
+            except (TypeError, ValueError):
+                count = 0
+            p[count_key] = max(int(p.get(count_key) or 0) + 1, count)
 
         # Room settings and participant counters survive page reloads, making
         # the server the source of truth for both violation thresholds.
