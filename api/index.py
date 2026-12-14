@@ -101,9 +101,10 @@ def _before_request():
     # Exams and meetings always need a signed-in account, whatever
     # AUTH_REQUIRED says: the account is what ties a seat, a score or a host
     # to a person. (EXAM_AUTH_REQUIRED=0 only for automated tests.)
-    # Two exam URLs carry their own proof instead of a sign-in: QStash's
-    # wake-up call (signed JWT) and the results-email archive link (HMAC).
-    signed_exam_path = request.path == "/api/exam/timer" or (
+    # Three exam URLs carry their own proof instead of a sign-in: QStash's
+    # wake-up call (signed JWT), the results-email archive link (HMAC) and the
+    # grading-queue drain call (shared secret).
+    signed_exam_path = request.path in ("/api/exam/timer", "/api/exam/grading/drain") or (
         request.path.startswith("/api/exam/room/") and request.path.endswith("/archive/download"))
     if (request.path.startswith("/api/exam/") or request.path.startswith("/api/meeting/")) and not g.user and not signed_exam_path             and os.getenv("EXAM_AUTH_REQUIRED", "1").strip().lower() not in {"0", "false", "no"}:
         return jsonify({"error": "Sign in to continue", "code": "AUTH_REQUIRED"}), 401

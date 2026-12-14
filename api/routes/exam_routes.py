@@ -759,6 +759,88 @@ def api_exam_freeze_answer(room_id: str):
         return _json_response({"status": "error", "error": str(e)}, status=500)
 
 
+def _truthy(value) -> bool:
+    return value in (True, "true", "True", 1, "1")
+
+
+def _submit_through_queue(room_id, student_id, question_id, marks, body, scope):
+    """Graded coding submissions go through the grading queue.
+
+    Returns the response, or None for answers graded inline as before (MCQ,
+    query and SQL questions, autosaves, dry runs, or the queue switched off or
+    unreachable).
+    """
+    from services.exam import grading_queue
+
+    if not grading_queue.enabled() or _truthy(body.get("isAutoSave")) or _truthy(body.get("dryRun")):
+        return None
+    question = SubmissionService.check_submittable(room_id, student_id, question_id)
+    if question.get("type") != "coding":
+        return None
+    try:
+        job = grading_queue.enqueue(room_id, student_id, question_id, marks, body, str(body.get("submissionKey") or ""))
+        if job.get("status") in (grading_queue.QUEUED, grading_queue.RUNNING):
+            grading_queue.grade_own(job["_id"])      # graded now when a slot is free
+            job = grading_queue.get_job(job["_id"]) or job
+        payload = grading_queue.status_payload(job)
+    except grading_queue.GradingQueueUnavailable:
+        log.warning("grading_queue_unavailable_inline", room_id=room_id)
+        return None
+    grading = payload.get("grading")
+    if grading == grading_queue.DONE:
+        recorded = dict(payload)
+        if recorded.get("cases"):
+            recorded["cases"] = [{k: v for k, v in case.items() if k != "detail"} for case in recorded["cases"]]
+        _exam_record(recorded, scope=scope)
+        return _json_response(payload)
+    if grading == grading_queue.FAILED:
+        if payload.get("error") == "kicked":
+            return _json_response(payload, status=403)
+        return _json_response(payload, status=400 if job.get("errorKind") == "invalid" else 500)
+    log.info("submission_queued", room_id=room_id, job_id=job["_id"], position=payload.get("position"))
+    return _json_response(payload)
+
+
+@exam_bp.route("/api/exam/room/<room_id>/grading/<job_id>", methods=["GET"])
+def api_exam_grading_status(room_id: str, job_id: str):
+    """A queued submission's status. While it waits, this request also grades
+    waiting submissions (oldest first) if a grading slot is free."""
+    from services.exam import grading_queue
+
+    student_id = request.args.get("studentId", "")
+    try:
+        _assert_student_account(room_id, student_id)
+        job = grading_queue.get_job(job_id)
+        if not job or job.get("roomId") != room_id or job.get("studentId") != student_id:
+            return _json_response({"status": "error", "error": "Submission not found"}, status=404)
+        if job.get("status") in (grading_queue.QUEUED, grading_queue.RUNNING):
+            grading_queue.drain(prefer_job_id=job_id)
+            job = grading_queue.get_job(job_id) or job
+        payload = grading_queue.status_payload(job)
+        if payload.get("error") == "kicked":
+            return _json_response(payload, status=403)
+        return _json_response(payload)
+    except PermissionError as e:
+        return _json_response({"status": "error", "error": str(e)}, status=403)
+    except grading_queue.GradingQueueUnavailable as e:
+        return _json_response({"status": "error", "error": str(e)}, status=503)
+
+
+@exam_bp.route("/api/exam/grading/drain", methods=["POST"])
+def api_exam_grading_drain():
+    """Safety net for an outside scheduler (e.g. cron-job.org): grade waiting
+    submissions when no student is around to trigger it. Needs the secret."""
+    import hmac
+    import os
+    from services.exam import grading_queue
+
+    secret = os.getenv("EXAM_GRADING_DRAIN_SECRET", "").strip()
+    given = request.headers.get("X-Grading-Secret", "")
+    if not secret or not hmac.compare_digest(secret, given):
+        return _json_response({"status": "error", "error": "Not found"}, status=404)
+    return _json_response({"status": "ok", "graded": grading_queue.drain()})
+
+
 @exam_bp.route("/api/exam/room/<room_id>/submit", methods=["POST"])
 @progress_stream
 def api_exam_submit_answer(room_id: str):
@@ -784,6 +866,9 @@ def api_exam_submit_answer(room_id: str):
         replay = _exam_replay(scope)
         if replay:
             return replay
+        queued = _submit_through_queue(room_id, student_id, question_id, marks, body, scope)
+        if queued is not None:
+            return queued
         res = SubmissionService.submit_answer(room_id, student_id, question_id, q_type, marks, body)
         
         # Check if it was an auto-save operation

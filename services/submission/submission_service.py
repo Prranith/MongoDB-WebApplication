@@ -169,8 +169,37 @@ class SubmissionService:
         except Exception as e:
             return {"status": "error", "error": f"Execution error: {str(e)}", "traceback": traceback.format_exc()}
 
+    @staticmethod
+    def check_submittable(room_id: str, student_id: str, question_id: str) -> dict:
+        """Cheap checks done before a submission is queued; returns the stored question.
+
+        Raises the same errors as ``submit_answer``: KeyError (room or question
+        missing), ValueError (exam not live) and PermissionError (removed).
+        """
+        raw = redis_one(["HMGET", f"room:{room_id}", "status", "questions"])
+        if not raw or all(v is None for v in raw):
+            raise KeyError("Room not found")
+        if raw[0] != "live":
+            raise ValueError("Exam is not live")
+        try:
+            question = next((q for q in json.loads(raw[1] or "[]") if q.get("id") == question_id), None)
+        except Exception:
+            question = None
+        if question is None:
+            raise KeyError("Question not found")
+        reason = get_kick_reason(room_id, student_id)
+        if reason is not None:
+            raise PermissionError(f"kicked:{reason or 'Removed by Mentor'}")
+        return question
+
     @classmethod
-    def submit_answer(cls, room_id: str, student_id: str, question_id: str, q_type: str, marks: int, body: dict) -> dict:
+    def submit_answer(cls, room_id: str, student_id: str, question_id: str, q_type: str, marks: int, body: dict, queued: bool = False) -> dict:
+        """Grade and store one answer.
+
+        ``queued`` is set by the grading queue: the exam was live when the
+        submission was accepted, so it is graded even if the exam has ended
+        while it waited.
+        """
         fields = [
             "status", "questions",
             f"q_answer:{question_id}", f"submissions:{student_id}",
@@ -185,8 +214,8 @@ class SubmissionService:
         frozen_json = raw[2]
         subs_json = raw[3]
 
-        # Validate room is live
-        if status != "live":
+        # Validate room is live (a queued submission was checked when accepted)
+        if status != "live" and not queued:
             raise ValueError("Exam is not live")
 
         # The question's own type decides how an answer is stored and graded;

@@ -1067,6 +1067,35 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     }
   }
 
+  // A coding submission can be queued when many students submit at once. Its
+  // status is checked with growing gaps (each check may also grade waiting
+  // submissions on the server) until it is graded.
+  async function waitForGrading(first, onProgress) {
+    const delays = [1200, 2000, 3000, 4500, 6500, 9000, 12000];
+    const roomId = state.student.roomId;
+    const studentId = state.student.studentId;
+    let res = first;
+    const started = Date.now();
+    for (let attempt = 0; res && res.status === 'queued' && Date.now() - started < 15 * 60 * 1000; attempt++) {
+      if (onProgress) {
+        const ahead = Number(res.position) || 0;
+        const label = res.grading === 'running' ? 'Grading on the server' : (ahead > 0 ? `Queued: ${ahead} submission${ahead === 1 ? '' : 's'} ahead of yours` : 'Queued: yours is next');
+        onProgress({ percent: res.grading === 'running' ? 60 : 15, label, stage: 'queue' });
+      }
+      await new Promise(resolve => setTimeout(resolve, delays[Math.min(attempt, delays.length - 1)]));
+      const next = await apiCall(`/api/exam/room/${roomId}/grading/${encodeURIComponent(res.jobId)}?studentId=${encodeURIComponent(studentId)}`, 'GET');
+      if (next && next.status === 'error' && /Connection error/.test(next.error || '')) continue;   // keep waiting
+      res = next && next.status ? next : res;
+    }
+    if (res && res.status === 'queued') {
+      return { status: 'error', error: 'Grading is taking longer than usual. Your submission is saved and will be graded; check back in a minute.' };
+    }
+    if (res && res.status === 'superseded') {
+      return { status: 'error', error: 'A newer submission of this question replaced this one.' };
+    }
+    return res;
+  }
+
   // One progress bar per Run/Submit action, shown in the console header and
   // mirrored in the execution card. `segment(lo, hi)` maps a request's
   // 0-100% into part of the bar when one action makes two requests.
@@ -6011,9 +6040,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
 
       const gradeProgress = q.type === 'coding' ? startExamProgress('Submitting for grading') : null;
-      const res = gradeProgress
+      if (q.type === 'coding') body.submissionKey = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      let res = gradeProgress
         ? await apiStream(`/api/exam/room/${state.student.roomId}/submit`, body, { onProgress: gradeProgress.onProgress })
         : await apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', body);
+      if (res && res.status === 'queued') res = await waitForGrading(res, gradeProgress && gradeProgress.onProgress);
       if (gradeProgress) {
         gradeProgress.finish(res.status === 'ok' ? 'done' : 'error', res.status === 'ok' ? 'Graded on the server' : 'Grading failed');
         finishStudentExecutionCard();

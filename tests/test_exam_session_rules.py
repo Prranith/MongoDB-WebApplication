@@ -350,6 +350,14 @@ def test_concurrent_submits_cannot_exceed_the_reveal_budget(cleanup):
     with patch.object(CompilerService, "execute_batch", return_value=runs), patch("api.routes.exam_routes._assert_student_account"):
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(submit, range(8)))
+        # One student's submissions are graded one at a time, so an overlapping
+        # Submit can come back "queued"; the browser then follows its status.
+        for index, data in enumerate(results):
+            for _ in range(20):
+                if data.get("status") != "queued":
+                    break
+                data = client.get(f"/api/exam/room/{room_id}/grading/{data['jobId']}?studentId=s1").get_json()
+            results[index] = data
     revealed = sum(1 for data in results if any("detail" in case for case in data["cases"]))
     assert revealed == SubmissionService.MAX_HIDDEN_REVEALS
 
