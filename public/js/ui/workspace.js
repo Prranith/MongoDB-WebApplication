@@ -855,13 +855,13 @@ function openFileInTab(path) {
     lang = 'python';
     cmMode = 'python';
     langIndicator = 'Python 3';
-  } else if (lowerPath.endsWith('.cpp')) {
+  } else if (/\.(cpp|cc|cxx|h|hpp)$/.test(lowerPath)) {
     lang = 'cpp';
     cmMode = 'text/x-c++src';
     langIndicator = 'C++';
   } else if (lowerPath.endsWith('.c')) {
     lang = 'c';
-    cmMode = 'text/x-c++src';
+    cmMode = 'text/x-csrc';
     langIndicator = 'C';
   } else if (lowerPath.endsWith('.java')) {
     lang = 'java';
@@ -875,6 +875,13 @@ function openFileInTab(path) {
   } else if (lowerPath.endsWith('.mongo') || lowerPath.endsWith('.mongodb')) {
     lang = 'mongodb';
     langIndicator = 'MongoDB Query';
+  }
+  if (typeof isRunnableWorkspaceFile === 'function' && !isRunnableWorkspaceFile(lowerPath)) {
+    lang = 'plain';
+    if (/\.(json|jsonc)$/.test(lowerPath)) { cmMode = 'application/json'; langIndicator = 'JSON'; }
+    else if (/\.(ts|tsx|jsx|mjs|cjs)$/.test(lowerPath)) { cmMode = 'text/typescript'; langIndicator = 'TypeScript'; }
+    else if (/\.(h|hpp)$/.test(lowerPath)) { cmMode = 'text/x-c++src'; langIndicator = 'C/C++ Header'; }
+    else { cmMode = null; langIndicator = 'Plain Text'; }
   }
   
   const langIndicatorEl = document.getElementById('sb-lang-indicator');

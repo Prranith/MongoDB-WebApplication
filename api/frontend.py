@@ -9955,6 +9955,82 @@ label.ide-key { cursor:pointer; }
 }
 @media (prefers-reduced-motion:reduce) { .cx-win { animation:none; } }
 
+/* ── Console v2: VS Code panel ─────────────────────────────────────────── */
+#console { --con-zoom: 1; background:#181818; border-top:1px solid #2b2b2b; }
+#console-tabs { display:none !important; }
+#console-header.vp-head { height:35px; display:flex; align-items:center; gap:10px; padding:0 8px 0 10px; background:#181818; border-bottom:0; flex-shrink:0; }
+.vp-tabs { display:flex; align-items:stretch; height:100%; gap:2px; }
+#console-header .ctab { padding:0 10px; height:100%; border:0; border-bottom:1px solid transparent; background:transparent; color:#9d9d9d; font:500 11px/1 'Segoe UI',system-ui,sans-serif; letter-spacing:.4px; text-transform:uppercase; }
+#console-header .ctab:hover { color:#e7e7e7; background:transparent; }
+#console-header .ctab.active { color:#e7e7e7; border-bottom-color:#e7e7e7; background:transparent; }
+.vp-status { min-width:0; flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:12px 'Segoe UI',system-ui,sans-serif; color:#8b8b8b; display:flex; align-items:center; gap:6px; }
+.vp-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
+.vp-meta { padding:0 6px; font:11px 'Segoe UI',system-ui,sans-serif; color:#8b8b8b; background:none; border:0; }
+.vp-icon { width:24px; height:24px; display:inline-flex; align-items:center; justify-content:center; border:0; border-radius:5px; background:transparent; color:#c5c5c5; cursor:pointer; padding:0; }
+.vp-icon:hover { background:rgba(90,93,94,.31); color:#fff; }
+#console-sub-tabs { background:#181818 !important; border-bottom:1px solid #2b2b2b !important; height:28px !important; }
+#console-body, #terminal-view, .lt, #logs-view, #output-view { background:#181818 !important; }
+.lt-bar { display:none !important; }
+.lt-screen { padding:2px 20px 12px; color:#cccccc; font-family:Menlo,Monaco,'Cascadia Mono',Consolas,'Courier New',monospace; font-size:calc(13px * var(--con-zoom)); line-height:1.4; }
+.lt-cmd { color:#cccccc; }
+.lt-in { color:#cccccc; }
+.lt-err { color:#f14c4c; }
+.lt-warn { color:#cca700; }
+.lt-dim, .lt-done { color:#7f7f7f; }
+.lt-fail { color:#f14c4c; opacity:1; }
+.lt-input { color:#cccccc; caret-color:#cccccc; }
+#console #output-text, #console #execution-log-output, #console #raw-view, #console #raw-view *, #console #tree-rows, #console #tree-rows * { font-size:calc(12px * var(--con-zoom)) !important; }
+#console .tree-table-hdr { font-size:calc(11px * var(--con-zoom)) !important; }
+
+/* Thin resize bar above the console: a 1px divider that turns blue on hover */
+#console-resizer { height:5px !important; margin:-2px 0 -3px; position:relative; z-index:6; background:transparent !important; }
+#console-resizer:hover, #console-resizer.dragging { background:linear-gradient(#0078d4,#0078d4) center/100% 2px no-repeat !important; }
+
+/* Thin, VS Code-like scrollbars on the tab strip and the editor (Chromium ignores
+   ::-webkit-scrollbar once scrollbar-width/color are set, so reset them there). */
+#tabbar, .CodeMirror-hscrollbar, .CodeMirror-vscrollbar, .lt-screen { scrollbar-width:auto; scrollbar-color:auto; }
+#tabbar::-webkit-scrollbar { height:3px; }
+#tabbar::-webkit-scrollbar-thumb { background:transparent; }
+#tabbar:hover::-webkit-scrollbar-thumb { background:rgba(121,121,121,.55); }
+.CodeMirror-hscrollbar::-webkit-scrollbar { height:6px; }
+.CodeMirror-vscrollbar::-webkit-scrollbar { width:8px; }
+.CodeMirror-hscrollbar::-webkit-scrollbar-thumb, .CodeMirror-vscrollbar::-webkit-scrollbar-thumb, .lt-screen::-webkit-scrollbar-thumb { background:rgba(121,121,121,.4); border-radius:0; }
+.CodeMirror-hscrollbar::-webkit-scrollbar-thumb:hover, .CodeMirror-vscrollbar::-webkit-scrollbar-thumb:hover { background:rgba(100,100,100,.7); }
+.lt-screen::-webkit-scrollbar { width:8px; }
+@supports not selector(::-webkit-scrollbar) {
+  #tabbar, .CodeMirror-hscrollbar, .CodeMirror-vscrollbar, .lt-screen { scrollbar-width:thin; scrollbar-color:#4a4a4a transparent; }
+}
+
+/* Files that cannot run open as a plain editor: no Run, no console. */
+body.workspace-not-runnable #console,
+body.workspace-not-runnable #console-resizer,
+body.workspace-not-runnable #btn-toggle-console,
+body.workspace-not-runnable .tbtn-run { display:none !important; }
+
+/* ── Editor colours: VS Code Dark+ ─────────────────────────────────────── */
+.cm-s-default span.cm-keyword, .CodeMirror.cm-theme-default span.cm-keyword { color:#569cd6 !important; font-weight:normal !important; }
+.cm-s-default span.cm-keyword.cm-ctl, .CodeMirror.cm-theme-default span.cm-keyword.cm-ctl, .cm-s-default span.cm-ctl.cm-keyword, .CodeMirror.cm-theme-default span.cm-ctl.cm-keyword { color:#c586c0 !important; }
+.cm-s-default span.cm-atom, .CodeMirror.cm-theme-default span.cm-atom { color:#569cd6 !important; }
+.cm-s-default span.cm-number, .CodeMirror.cm-theme-default span.cm-number { color:#b5cea8 !important; }
+.cm-s-default span.cm-def, .CodeMirror.cm-theme-default span.cm-def { color:#9cdcfe !important; }
+.cm-s-default span.cm-variable, .CodeMirror.cm-theme-default span.cm-variable, .cm-s-default span.cm-variable-2, .CodeMirror.cm-theme-default span.cm-variable-2 { color:#9cdcfe !important; }
+.cm-s-default span.cm-variable-3, .CodeMirror.cm-theme-default span.cm-variable-3, .cm-s-default span.cm-type, .CodeMirror.cm-theme-default span.cm-type { color:#4ec9b0 !important; }
+.cm-s-default span.cm-builtin, .CodeMirror.cm-theme-default span.cm-builtin { color:#4ec9b0 !important; }
+.cm-s-default span.cm-property, .CodeMirror.cm-theme-default span.cm-property { color:#9cdcfe !important; }
+.cm-s-default span.cm-fn, .CodeMirror.cm-theme-default span.cm-fn { color:#dcdcaa !important; }
+.cm-s-default span.cm-cls, .CodeMirror.cm-theme-default span.cm-cls { color:#4ec9b0 !important; }
+.cm-s-default span.cm-operator, .CodeMirror.cm-theme-default span.cm-operator, .cm-s-default span.cm-punctuation, .CodeMirror.cm-theme-default span.cm-punctuation, .cm-s-default span.cm-bracket, .CodeMirror.cm-theme-default span.cm-bracket { color:#d4d4d4 !important; }
+.cm-s-default span.cm-comment, .CodeMirror.cm-theme-default span.cm-comment, .cm-s-default span.cm-comment.cm-fn, .CodeMirror.cm-theme-default span.cm-comment.cm-fn, .cm-s-default span.cm-comment.cm-cls, .CodeMirror.cm-theme-default span.cm-comment.cm-cls, .cm-s-default span.cm-comment.cm-ctl, .CodeMirror.cm-theme-default span.cm-comment.cm-ctl { color:#6a9955 !important; font-style:normal !important; }
+.cm-s-default span.cm-string, .CodeMirror.cm-theme-default span.cm-string, .cm-s-default span.cm-string-2, .CodeMirror.cm-theme-default span.cm-string-2, .cm-s-default span.cm-string.cm-fn, .CodeMirror.cm-theme-default span.cm-string.cm-fn, .cm-s-default span.cm-string.cm-cls, .CodeMirror.cm-theme-default span.cm-string.cm-cls, .cm-s-default span.cm-string.cm-ctl, .CodeMirror.cm-theme-default span.cm-string.cm-ctl { color:#ce9178 !important; }
+.cm-s-default span.cm-meta, .CodeMirror.cm-theme-default span.cm-meta { color:#c586c0 !important; }
+.cm-s-default span.cm-qualifier, .CodeMirror.cm-theme-default span.cm-qualifier { color:#d7ba7d !important; }
+.cm-s-default span.cm-tag, .CodeMirror.cm-theme-default span.cm-tag { color:#569cd6 !important; }
+.cm-s-default span.cm-attribute, .CodeMirror.cm-theme-default span.cm-attribute { color:#9cdcfe !important; }
+.cm-s-default span.cm-escape, .CodeMirror.cm-theme-default span.cm-escape { color:#d7ba7d !important; }
+.cm-s-default span.cm-mongo-op, .CodeMirror.cm-theme-default span.cm-mongo-op { color:#c586c0 !important; }
+.cm-s-default span.cm-string.cm-mongo-op, .CodeMirror.cm-theme-default span.cm-string.cm-mongo-op { color:#ce9178 !important; }
+.CodeMirror-matchingbracket { color:inherit !important; outline:1px solid #888 !important; background:rgba(0,100,0,.1) !important; }
+
 </style>
 </head>
 <body>
@@ -10377,22 +10453,24 @@ label.ide-key { cursor:pointer; }
       <!-- Console -->
       <div id="console" style="display:none">
         <!-- Console Header (Row 1) -->
-        <div id="console-header" style="height: 35px; background: var(--bg2); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 12px; gap: 12px; flex-shrink: 0;">
-          <div style="font-size: 11px; font-weight: 700; color: #bbbbbb; letter-spacing: 0.5px;">CONSOLE</div>
-          <div id="console-status" style="font-size: 12px; color: var(--green2); display: flex; align-items: center; gap: 6px;">— Ready</div>
-          <div style="margin-left: auto; display: flex; gap: 8px; align-items: center;">
-            <div id="console-time" style="padding: 2px 8px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; font-size: 11px; color: #ccc;">0ms</div>
-            <div id="console-count" style="padding: 2px 8px; background: rgba(71, 162, 72, 0.2); border: 1px solid rgba(71, 162, 72, 0.4); border-radius: 4px; font-size: 11px; color: var(--green2);">0 docs</div>
-            <button class="console-btn" onclick="clearConsole()" style="padding: 2px 8px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; font-size: 11px; color: #ccc; cursor: pointer;">Clear</button>
-            <button type="button" class="console-close-btn" onclick="setConsoleOpen(false)" title="Close console (Ctrl+`)" aria-label="Close console">&times;</button>
+        <div id="console-header" class="vp-head">
+          <div class="vp-tabs" role="tablist">
+            <div class="ctab active" id="ctab-output" onclick="setConTab('output')">Terminal</div>
+            <div class="ctab" id="ctab-logs" onclick="setConTab('logs')">Logs</div>
+          </div>
+          <div id="console-status" class="vp-status">Ready</div>
+          <div class="vp-actions">
+            <div id="console-time" class="vp-meta">0ms</div>
+            <div id="console-count" class="vp-meta">0 docs</div>
+            <button type="button" class="vp-icon" onclick="ConsoleZoom.step(-1)" title="Zoom out (Ctrl+-)" aria-label="Zoom out"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3 7.5h10v1H3z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="ConsoleZoom.step(1)" title="Zoom in (Ctrl+=)" aria-label="Zoom in"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M7.5 3h1v4.5H13v1H8.5V13h-1V8.5H3v-1h4.5z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="clearConsole()" title="Clear (Ctrl+L)" aria-label="Clear"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M10 3h3v1h-1v9l-1 1H5l-1-1V4H3V3h3V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1zM9 2H7v1h2V2zM5 4v9h6V4H5zm1 2h1v5H6V6zm3 0h1v5H9V6z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="setConsoleOpen(false)" title="Close panel (Ctrl+`)" aria-label="Close console"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 8.707l3.646 3.647.708-.707L8.707 8l3.647-3.646-.707-.708L8 7.293 4.354 3.646l-.707.708L7.293 8l-3.646 3.646.707.708L8 8.707z"/></svg></button>
           </div>
         </div>
 
-        <!-- Console Tabs (Row 2) -->
-        <div id="console-tabs" style="height: 28px; background: var(--bg); border-bottom: 1px solid var(--border); display: flex; align-items: stretch; flex-shrink: 0;">
-          <div class="ctab active" id="ctab-output" onclick="setConTab('output')">Output</div>
-          <div class="ctab" id="ctab-logs" onclick="setConTab('logs')">Logs</div>
-        </div>
+        <!-- Tabs now live in the header above; this row stays for scripts that toggle it. -->
+        <div id="console-tabs" hidden></div>
         
         <!-- Output Sub-Tabs (Row 3) -->
         <div id="console-sub-tabs" style="height: 30px; background: var(--bg); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 12px; flex-shrink: 0;">
@@ -10454,12 +10532,8 @@ label.ide-key { cursor:pointer; }
 
 <!-- ══ STATUS BAR ═════════════════════════════════════════════════════ -->
 <div id="statusbar" style="display: none;">
-  <div class="sb-item sb-green" onclick="showView('intro')" title="Go to Welcome Dashboard">❖ Sandbox Mode</div>
-  <div class="sb-sep"></div>
-  <div class="sb-item" onclick="setSidePanel('db')">⛁ practice_db</div>
-  <div class="sb-item" id="sb-coll">users</div>
-  <div class="sb-sep"></div>
-  <div class="sb-item" id="sb-docs">0 docs</div>
+  <div class="sb-item" id="sb-coll" hidden>users</div>
+  <div class="sb-item" id="sb-docs" hidden>0 docs</div>
   <div class="sb-right">
     <div class="sb-item" id="sb-timing">0.0ms</div>
     <div class="sb-sep"></div>
@@ -10579,16 +10653,20 @@ label.ide-key { cursor:pointer; }
       </div>
       
       <div class="setting-group" style="display: flex; align-items: center; margin-bottom: 16px;">
-        <label style="width: 140px; color: #ccc; font-size: 13px;">Max Results:</label>
+        <label style="width: 140px; color: #ccc; font-size: 13px;">Max query results:</label>
         <input type="number" id="set-max-results" style="flex: 1; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none" value="10000"/>
       </div>
       
       <div class="setting-group" style="display: flex; align-items: center; margin-bottom: 24px;">
-        <label style="width: 140px; color: #ccc; font-size: 13px;">Query Timeout:</label>
+        <label style="width: 140px; color: #ccc; font-size: 13px;" title="How long a program may run in the terminal, including the time it waits for your input">Program time limit:</label>
         <select id="set-timeout" style="flex: 1; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none">
-          <option value="10 s">10 s</option>
-          <option value="30 s" selected>30 s</option>
-          <option value="60 s">60 s</option>
+          <option value="15">15 s</option>
+          <option value="30">30 s</option>
+          <option value="60" selected>60 s (default)</option>
+          <option value="90">90 s</option>
+          <option value="120">120 s</option>
+          <option value="150">150 s</option>
+          <option value="180">180 s (maximum)</option>
         </select>
       </div>
       
@@ -11888,7 +11966,8 @@ function loadSettingsFromLocalStorage() {
     fontSizeUnit: 'pt',
     tabWidth: '4 spaces',
     maxResults: 10000,
-    timeout: '30 s'
+    timeout: '30 s',
+    runTimeLimit: 60
   };
   const saved = JSON.parse(localStorage.getItem(accountStorageKey('mongosandbox_settings')) || '{}');
   S.settings = { ...defaults, ...saved };
@@ -11907,7 +11986,13 @@ function loadSettingsFromLocalStorage() {
   document.getElementById('set-font-size-unit').value = S.settings.fontSizeUnit;
   document.getElementById('set-tab-width').value = S.settings.tabWidth;
   document.getElementById('set-max-results').value = S.settings.maxResults;
-  document.getElementById('set-timeout').value = S.settings.timeout;
+  document.getElementById('set-timeout').value = String(programTimeLimit());
+}
+
+// Seconds a program may run in the terminal: default 60, at most 180.
+function programTimeLimit() {
+  const value = parseInt(S && S.settings ? S.settings.runTimeLimit : 60, 10);
+  return Math.max(5, Math.min(180, Number.isFinite(value) ? value : 60));
 }
 
 function saveSettings() {
@@ -11915,8 +12000,10 @@ function saveSettings() {
   S.settings.fontSizeVal = parseInt(document.getElementById('set-font-size-val').value) || 11;
   S.settings.fontSizeUnit = document.getElementById('set-font-size-unit').value;
   S.settings.tabWidth = document.getElementById('set-tab-width').value;
-  S.settings.maxResults = parseInt(document.getElementById('set-max-results').value) || 10000;
-  S.settings.timeout = document.getElementById('set-timeout').value;
+  S.settings.maxResults = Math.max(1, Math.min(100000, parseInt(document.getElementById('set-max-results').value) || 10000));
+  S.settings.fontSizeVal = Math.max(8, Math.min(40, S.settings.fontSizeVal));
+  S.settings.runTimeLimit = parseInt(document.getElementById('set-timeout').value, 10) || 60;
+  S.settings.timeout = `${S.settings.runTimeLimit} s`;
   
   // Maintain S.settings.fontSize for older dependencies
   S.settings.fontSize = S.settings.fontSizeVal + S.settings.fontSizeUnit;
@@ -12545,6 +12632,7 @@ function setConsoleOpen(open) {
 
 function toggleConsole(force) {
   if (!S.activeFile && force !== true) return;
+  if (S.activeFile && typeof isRunnableWorkspaceFile === 'function' && !isRunnableWorkspaceFile(S.activeFile)) return;
   const consoleEl = document.getElementById('console');
   const resizer = document.getElementById('console-resizer');
   if (!consoleEl) return;
@@ -13856,13 +13944,13 @@ function openFileInTab(path) {
     lang = 'python';
     cmMode = 'python';
     langIndicator = 'Python 3';
-  } else if (lowerPath.endsWith('.cpp')) {
+  } else if (/\\.(cpp|cc|cxx|h|hpp)$/.test(lowerPath)) {
     lang = 'cpp';
     cmMode = 'text/x-c++src';
     langIndicator = 'C++';
   } else if (lowerPath.endsWith('.c')) {
     lang = 'c';
-    cmMode = 'text/x-c++src';
+    cmMode = 'text/x-csrc';
     langIndicator = 'C';
   } else if (lowerPath.endsWith('.java')) {
     lang = 'java';
@@ -13876,6 +13964,13 @@ function openFileInTab(path) {
   } else if (lowerPath.endsWith('.mongo') || lowerPath.endsWith('.mongodb')) {
     lang = 'mongodb';
     langIndicator = 'MongoDB Query';
+  }
+  if (typeof isRunnableWorkspaceFile === 'function' && !isRunnableWorkspaceFile(lowerPath)) {
+    lang = 'plain';
+    if (/\\.(json|jsonc)$/.test(lowerPath)) { cmMode = 'application/json'; langIndicator = 'JSON'; }
+    else if (/\\.(ts|tsx|jsx|mjs|cjs)$/.test(lowerPath)) { cmMode = 'text/typescript'; langIndicator = 'TypeScript'; }
+    else if (/\\.(h|hpp)$/.test(lowerPath)) { cmMode = 'text/x-c++src'; langIndicator = 'C/C++ Header'; }
+    else { cmMode = null; langIndicator = 'Plain Text'; }
   }
   
   const langIndicatorEl = document.getElementById('sb-lang-indicator');
@@ -15070,6 +15165,7 @@ async function runQuery() {
     stopWorkspaceExecution();
     return;
   }
+  if (S.activeFile && !isRunnableWorkspaceFile(S.activeFile)) return;
   if (window.Auth && !Auth.user) {
     Auth.require(() => runQuery());
     return;
@@ -15778,8 +15874,17 @@ async function runPlaygroundCode(language, code, stdin) {
   }
 }
 
+// Only these files can run; any other file opens as a plain editor (no Run, no console).
+const RUNNABLE_FILE = /\\.(py|c|cc|cpp|cxx|java|js|mongo|mongodb|sql)$/i;
+function isRunnableWorkspaceFile(path) {
+  return RUNNABLE_FILE.test(String(path || ''));
+}
+window.isRunnableWorkspaceFile = isRunnableWorkspaceFile;
+
 function updateWorkspaceConsoleLayout(newLang) {
   const activePath = String(S.activeFile || '');
+  const runnable = isRunnableWorkspaceFile(activePath);
+  document.body.classList.toggle('workspace-not-runnable', Boolean(activePath) && !runnable);
   const isMongoFile = /\\.(mongo|mongodb|js)$/i.test(activePath);
   const isMongo = newLang === 'mongodb' && isMongoFile;
   const isInspectorFile = /\\.(sql|mongo|mongodb)$/i.test(activePath);
@@ -15802,6 +15907,8 @@ function updateWorkspaceConsoleLayout(newLang) {
   const conSubTabs = document.getElementById('console-sub-tabs');
   const ctabOutput = document.getElementById('ctab-output');
   if (ctabOutput) ctabOutput.textContent = isMongo ? 'Output' : 'Terminal';
+  const countBadge = document.getElementById('console-count');
+  if (countBadge) countBadge.style.display = isMongo ? '' : 'none';
 
   if (isMongo) {
     if (conTabs) conTabs.style.display = 'flex';
@@ -16001,7 +16108,7 @@ const LiveTerm = (() => {
       const response = await fetch('/api/sandbox/interactive', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
-        body: JSON.stringify({ language, code, filename: filename || '' }),
+        body: JSON.stringify({ language, code, filename: filename || '', timeLimit: programTimeLimit() }),
         signal: execution.controller.signal,
       });
       if (!response.ok || !response.body) {
@@ -16032,7 +16139,7 @@ const LiveTerm = (() => {
           } else if (event.type === 'status') {
             if (event.data === 'running') {
               setState('running', 'run');
-              if (statEl) statEl.innerHTML = '<span class="lt-pulse"></span> Running — type input in the terminal and press Enter';
+              if (statEl) statEl.innerHTML = '<span class="lt-pulse"></span> Running';
               appendExecutionCli('[codeleaf] Program started.');
             } else {
               setState(event.data.replace(/…$/, '').toLowerCase(), 'wait');
@@ -16086,6 +16193,55 @@ const LiveTerm = (() => {
 })();
 window.LiveTerm = LiveTerm;
 
+// Console zoom: Ctrl +/-/0 or a trackpad pinch over the console scales only the console text.
+const ConsoleZoom = (() => {
+  const KEY = 'codeleaf_console_zoom';
+  const MIN = 0.6, MAX = 2.4;
+  let zoom = 1;
+  try { zoom = Math.max(MIN, Math.min(MAX, parseFloat(localStorage.getItem(KEY)) || 1)); } catch (_) {}
+  let hovered = false;
+
+  function apply() {
+    const el = document.getElementById('console');
+    if (el) el.style.setProperty('--con-zoom', String(zoom));
+    try { localStorage.setItem(KEY, String(zoom)); } catch (_) {}
+  }
+  function set(value) { zoom = Math.round(Math.max(MIN, Math.min(MAX, value)) * 100) / 100; apply(); }
+  function step(direction) { set(direction === 0 ? 1 : zoom + direction * 0.1); }
+  function active() {
+    const el = document.getElementById('console');
+    if (!el || el.style.display === 'none') return false;
+    return hovered || el.contains(document.activeElement);
+  }
+
+  function init() {
+    const el = document.getElementById('console');
+    if (!el || el.dataset.zoomBound) return;
+    el.dataset.zoomBound = '1';
+    apply();
+    el.addEventListener('mouseenter', () => { hovered = true; });
+    el.addEventListener('mouseleave', () => { hovered = false; });
+    // A trackpad pinch arrives as a wheel event with ctrlKey set.
+    el.addEventListener('wheel', event => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      set(zoom * Math.exp(-event.deltaY * 0.01));
+    }, { passive: false });
+    document.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || !active()) return;
+      const key = event.key;
+      if (key === '+' || key === '=' ) { event.preventDefault(); step(1); }
+      else if (key === '-' || key === '_') { event.preventDefault(); step(-1); }
+      else if (key === '0') { event.preventDefault(); step(0); }
+    }, true);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+  return { step, set, init };
+})();
+window.ConsoleZoom = ConsoleZoom;
+
 </script>
 <script>
 // ═══════════════════════════════════════════════════════════════════
@@ -16101,17 +16257,110 @@ const CODEX_KEYWORDS = {
   sql: ['SELECT', 'FROM', 'WHERE', 'JOIN', 'INNER', 'LEFT', 'RIGHT', 'CROSS', 'ON', 'GROUP BY', 'HAVING', 'ORDER BY', 'LIMIT', 'OFFSET', 'DISTINCT', 'AS', 'AND', 'OR', 'NOT', 'NULL', 'IS', 'IN', 'BETWEEN', 'LIKE', 'UNION', 'WITH', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX']
 };
 
+// Words already typed in the file (variables, functions, classes), most used first,
+// the way HackerRank/VS Code suggest them. `skipAt` excludes the word being typed.
+function codexaDocumentWords(cm, skipLine, skipFrom) {
+  const counts = new Map();
+  const re = /[A-Za-z_$][\\w$]*/g;
+  const total = cm.lineCount();
+  const first = Math.max(0, skipLine - 4000), last = Math.min(total, skipLine + 4000);
+  for (let n = first; n < last; n++) {
+    const text = cm.getLine(n);
+    if (!text) continue;
+    let m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text))) {
+      if (n === skipLine && m.index === skipFrom) continue;
+      if (m[0].length < 2) continue;
+      counts.set(m[0], (counts.get(m[0]) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
 function codexaKeywordHint(cm, language) {
   const lang = typeof language === 'string' ? language : (typeof language === 'function' ? language() : 'mongodb');
-  const keywords = CODEX_KEYWORDS[lang] || CODEX_KEYWORDS.mongodb;
+  const keywords = lang === 'plain' ? [] : (CODEX_KEYWORDS[lang] || CODEX_KEYWORDS.mongodb);
   const cur = cm.getCursor();
   const line = cm.getLine(cur.line).slice(0, cur.ch);
-  const match = line.match(/[A-Za-z_][A-Za-z0-9_ ]*$/);
-  const typed = (match ? match[0] : '').trim().toLowerCase();
-  const start = match ? cur.ch - match[0].length : cur.ch;
-  const list = keywords.filter(keyword => keyword.toLowerCase().startsWith(typed)).map(keyword => ({ text: keyword, displayText: `${keyword} — keyword` }));
+  const match = line.match(/[A-Za-z_$][\\w$]*$/);
+  if (!match) return null;
+  const typedRaw = match[0];
+  const typed = typedRaw.toLowerCase();
+  const start = cur.ch - typedRaw.length;
+  const seen = new Set();
+  const list = [];
+  const words = [...codexaDocumentWords(cm, cur.line, start).entries()]
+    .filter(([word]) => word !== typedRaw && word.toLowerCase().startsWith(typed))
+    .sort((a, b) => b[1] - a[1] || a[0].length - b[0].length || a[0].localeCompare(b[0]));
+  const keywordSet = new Set(keywords);
+  for (const [word] of words) {
+    if (keywordSet.has(word)) continue;
+    seen.add(word);
+    list.push({ text: word, displayText: word, className: 'cx-hint-word' });
+  }
+  for (const keyword of keywords) {
+    if (seen.has(keyword) || keyword === typedRaw || !keyword.toLowerCase().startsWith(typed)) continue;
+    seen.add(keyword);
+    list.push({ text: keyword, displayText: keyword, className: 'cx-hint-kw' });
+  }
   if (!list.length) return null;
-  return { list, from: CodeMirror.Pos(cur.line, start), to: cur };
+  return { list: list.slice(0, 40), from: CodeMirror.Pos(cur.line, start), to: cur };
+}
+
+// ── VS Code Dark+ style colouring on top of the CodeMirror modes ─────────────
+// Control-flow keywords purple, function calls yellow, class names teal.
+const CODEX_CONTROL = {
+  common: ['if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return', 'try', 'catch', 'finally', 'throw', 'goto'],
+  python: ['elif', 'except', 'raise', 'with', 'yield', 'import', 'from', 'as', 'pass', 'await', 'async', 'del', 'assert'],
+  javascript: ['import', 'export', 'from', 'await', 'yield', 'of', 'in'],
+  java: ['import', 'package', 'throws', 'yield'],
+  cpp: ['co_return', 'co_await', 'co_yield'],
+  c: [],
+  sql: [],
+};
+const CODEX_NOT_CALLS = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'sizeof', 'typeof', 'function', 'def', 'class', 'elif', 'and', 'or', 'not', 'in', 'is', 'with', 'except', 'print_function', 'new', 'super', 'this', 'throw', 'await', 'yield', 'lambda', 'SELECT', 'FROM', 'WHERE', 'VALUES', 'IN', 'INTO', 'EXISTS', 'ON', 'AS', 'AND', 'OR', 'NOT']);
+
+function codexaModeLanguage(mode) {
+  const name = typeof mode === 'string' ? mode : (mode && mode.name) || '';
+  if (/python/.test(name)) return 'python';
+  if (/java$|x-java/.test(name)) return 'java';
+  if (/x-c\\+\\+|c\\+\\+src/.test(name)) return 'cpp';
+  if (/x-csrc/.test(name)) return 'c';
+  if (/sql/.test(name)) return 'sql';
+  if (/javascript|typescript|json/.test(name)) return 'javascript';
+  return '';
+}
+
+function attachCodexaSyntaxOverlay(cm) {
+  if (!cm || cm._codexaOverlay) return;
+  const sets = {};
+  const controlFor = lang => sets[lang] || (sets[lang] = new Set([...CODEX_CONTROL.common, ...(CODEX_CONTROL[lang] || [])]));
+  const overlay = {
+    token(stream) {
+      const lang = codexaModeLanguage(cm.getOption('mode'));
+      if (!lang || lang === 'sql') { stream.skipToEnd(); return null; }
+      if (stream.match(/^[A-Za-z_$][\\w$]*/)) {
+        const word = stream.current();
+        const before = stream.string.charAt(stream.start - 1);
+        if (before !== '.' && controlFor(lang).has(word)) return 'ctl';
+        if (/^\\s*\\(/.test(stream.string.slice(stream.pos)) && !CODEX_NOT_CALLS.has(word)) {
+          return /^[A-Z][a-z]/.test(word) && lang !== 'python' ? 'cls' : 'fn';
+        }
+        if (lang !== 'python' && /^[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)*$/.test(word)) return 'cls';
+        return null;
+      }
+      if (stream.match(/^\\d[\\w.]*/)) return null;
+      stream.next();
+      return null;
+    },
+  };
+  cm._codexaOverlay = overlay;
+  cm.addOverlay(overlay, { opaque: false });
+}
+
+if (typeof CodeMirror !== 'undefined' && CodeMirror.defineInitHook) {
+  CodeMirror.defineInitHook(cm => { try { attachCodexaSyntaxOverlay(cm); } catch (_) {} });
 }
 
 CodeMirror.registerHelper('hint', 'codexaKeywords', cm => codexaKeywordHint(cm, cm._codexaKeywordLanguage));
@@ -16127,7 +16376,11 @@ function attachCodexaKeywordHints(cm, languageGetter) {
   });
   cm.setOption('extraKeys', keys);
   cm.on('inputRead', (instance, change) => {
-    if (change && change.text && /^[A-Za-z_]$/.test(change.text[0] || '')) show();
+    if (!change || !change.text || !/^[A-Za-z_$]$/.test(change.text[0] || '')) return;
+    const lang = typeof cm._codexaKeywordLanguage === 'function' ? cm._codexaKeywordLanguage() : cm._codexaKeywordLanguage;
+    if (lang === 'mongodb' && cm.getOption('mode') === 'javascript' && cm === (typeof editor !== 'undefined' ? editor : null)) return; // Mongo hints below
+    if (instance.state.completionActive) return;
+    show();
   });
 }
 
@@ -16230,8 +16483,12 @@ function setupMongoIntelliSense() {
       from = CodeMirror.Pos(cur.line, cur.ch - operatorMatch[0].length); // replace starting from '$'
     } else if (generalMatch) {
       const typed = generalMatch[1].toLowerCase();
-      list = KEYWORDS_INFO.filter(k => k.text.toLowerCase().includes(typed));
       from = CodeMirror.Pos(cur.line, cur.ch - generalMatch[1].length);
+      const words = [...codexaDocumentWords(cm, cur.line, from.ch).entries()]
+        .filter(([w]) => w !== generalMatch[1] && w.toLowerCase().startsWith(typed))
+        .sort((a, b) => b[1] - a[1])
+        .map(([w]) => ({ text: w, displayText: w }));
+      list = [...KEYWORDS_INFO.filter(k => k.text.toLowerCase().startsWith(typed)), ...words.filter(w => w.text !== 'db')];
     }
     
     if (!list.length) return null;
@@ -16268,6 +16525,7 @@ function getWorkspaceLanguage() {
   if (path.endsWith('.java')) return 'java';
   if (path.endsWith('.sql')) return 'sql';
   if (path.endsWith('.mongo') || path.endsWith('.mongodb')) return 'mongodb';
+  if (path && typeof isRunnableWorkspaceFile === 'function' && !isRunnableWorkspaceFile(path)) return 'plain';
   if (path.endsWith('.js')) {
     const source = typeof editor !== 'undefined' && editor
       ? editor.getValue()
@@ -23193,6 +23451,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
       });
       state.student.examEditor = cm;
+      if (typeof attachCodexaKeywordHints === 'function') {
+        attachCodexaKeywordHints(cm, () => codexaModeLanguage(cm.getOption('mode')) || 'mongodb');
+      }
       attachCodexaKeywordHints(cm, () => {
         const q = state.student.questions[state.student.currentQIdx];
         return q && q.type === 'sql' ? 'sql' : (q && q.type === 'query' ? 'mongodb' : ((q && q.language) || 'python'));

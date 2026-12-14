@@ -17,6 +17,7 @@ function getWorkspaceLanguage() {
   if (path.endsWith('.java')) return 'java';
   if (path.endsWith('.sql')) return 'sql';
   if (path.endsWith('.mongo') || path.endsWith('.mongodb')) return 'mongodb';
+  if (path && typeof isRunnableWorkspaceFile === 'function' && !isRunnableWorkspaceFile(path)) return 'plain';
   if (path.endsWith('.js')) {
     const source = typeof editor !== 'undefined' && editor
       ? editor.getValue()

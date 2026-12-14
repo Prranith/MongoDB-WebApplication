@@ -5199,6 +5199,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
       });
       state.student.examEditor = cm;
+      if (typeof attachCodexaKeywordHints === 'function') {
+        attachCodexaKeywordHints(cm, () => codexaModeLanguage(cm.getOption('mode')) || 'mongodb');
+      }
       attachCodexaKeywordHints(cm, () => {
         const q = state.student.questions[state.student.currentQIdx];
         return q && q.type === 'sql' ? 'sql' : (q && q.type === 'query' ? 'mongodb' : ((q && q.language) || 'python'));

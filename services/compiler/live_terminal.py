@@ -45,12 +45,29 @@ _local_lock = threading.Lock()
 _indexed = False
 
 
-def max_seconds() -> float:
-    """Whole-session budget; Vercel ends a request at 60 s."""
+DEFAULT_SECONDS = 60.0
+LIMIT_SECONDS = 180.0
+
+
+def max_seconds(requested=None) -> float:
+    """Session budget: the user's setting (default 60 s), never above 180 s.
+
+    vercel.json gives the function 200 s so the stream can finish cleanly.
+    """
     try:
-        return max(5.0, min(float(os.getenv("LIVE_TERMINAL_MAX_SECONDS", "50")), 55.0))
+        ceiling = min(float(os.getenv("LIVE_TERMINAL_MAX_SECONDS", str(LIMIT_SECONDS))), LIMIT_SECONDS)
     except ValueError:
-        return 50.0
+        ceiling = LIMIT_SECONDS
+    try:
+        wanted = float(requested) if requested not in (None, "") else DEFAULT_SECONDS
+    except (TypeError, ValueError):
+        wanted = DEFAULT_SECONDS
+    return max(5.0, min(wanted, ceiling))
+
+
+def limit_note(budget: float) -> str:
+    return (f"Time limit reached ({int(budget)} s). If your program really needs longer, "
+            f"raise \u201cProgram time limit\u201d in Settings (up to {int(LIMIT_SECONDS)} s).")
 
 
 def supported() -> bool:
@@ -201,13 +218,13 @@ class _Pipe:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def run_session(language: str, code: str, owner: str, emit: Callable[[dict], None], filename: str = "") -> None:
+def run_session(language: str, code: str, owner: str, emit: Callable[[dict], None], filename: str = "", time_limit=None) -> None:
     """Run one live session, calling ``emit`` for every event. Never raises."""
     language = "cpp" if language in {"c++", "cpp"} else str(language or "").lower()
     if language == "js":
         language = "javascript"
     session = Session(owner)
-    budget = max_seconds()
+    budget = max_seconds(time_limit)
     started = time.monotonic()
     emit({"type": "session", "id": session.id, "maxSeconds": budget})
     try:
@@ -319,7 +336,7 @@ def _run_wasi_program(session: Session, language: str, code: str, emit, budget: 
     if session.killed.is_set():
         note = "Stopped (Ctrl+C)."
     elif raw.timed_out:
-        note = f"The session time limit ({int(budget)} s) was reached."
+        note = limit_note(budget)
     elif raw.trap:
         note = f"The program crashed: {raw.trap}."
     elif raw.output_truncated:
@@ -405,7 +422,7 @@ def _run_javascript(session: Session, code: str, emit, budget: float, started: f
     if session.killed.is_set():
         note = "Stopped (Ctrl+C)."
     elif timed_out:
-        code_value, note = 124, f"The session time limit ({int(budget)} s) was reached."
+        code_value, note = 124, limit_note(budget)
     event = {"type": "exit", "code": int(code_value) if code_value >= 0 else 137, "durationMs": int((time.monotonic() - run_started) * 1000)}
     if note:
         event["note"] = note
@@ -485,7 +502,7 @@ def _run_java_live(session: Session, code: str, filename: str, emit, budget: flo
         feeder.join(timeout=1)
         shutil.rmtree(workdir, ignore_errors=True)
     note = "Stopped (Ctrl+C)." if session.killed.is_set() else (
-        f"Stopped: the program ran longer than {int(budget)} s." if timed_out else "")
+        limit_note(budget) if timed_out else "")
     event = {"type": "exit", "code": process.returncode if process.returncode is not None else 1,
              "durationMs": int((time.monotonic() - started) * 1000)}
     if note:
@@ -533,13 +550,13 @@ def _run_java_batch(session: Session, code: str, emit, budget: float, started: f
     emit({"type": "exit", "code": int(result.get("code") or 0), "durationMs": int((time.monotonic() - started) * 1000)})
 
 
-def stream_events(language: str, code: str, owner: str, filename: str = ""):
+def stream_events(language: str, code: str, owner: str, filename: str = "", time_limit=None):
     """Generator of NDJSON lines for a Flask streaming response."""
     events: "queue.Queue[Optional[dict]]" = queue.Queue()
 
     def work():
         try:
-            run_session(language, code, owner, events.put, filename)
+            run_session(language, code, owner, events.put, filename, time_limit)
         finally:
             events.put(None)
 

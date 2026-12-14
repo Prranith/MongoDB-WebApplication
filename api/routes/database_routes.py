@@ -216,7 +216,7 @@ def api_sandbox_interactive():
         return _json_response({"status": "error", "error": "The program is larger than 128 KB."}, status=400)
     language = str(body.get("language") or "python").strip().lower()
     return Response(
-        stream_with_context(live_terminal.stream_events(language, code, _terminal_owner(), str(body.get("filename") or ""))),
+        stream_with_context(live_terminal.stream_events(language, code, _terminal_owner(), str(body.get("filename") or ""), body.get("timeLimit"))),
         mimetype="application/x-ndjson",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )

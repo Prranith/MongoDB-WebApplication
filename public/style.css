@@ -9839,3 +9839,79 @@ label.ide-key { cursor:pointer; }
   .cx-icon-btn span, .cx-tab-ghost, .cx-status .cx-st:nth-last-child(-n+3) { display:none; }
 }
 @media (prefers-reduced-motion:reduce) { .cx-win { animation:none; } }
+
+/* ── Console v2: VS Code panel ─────────────────────────────────────────── */
+#console { --con-zoom: 1; background:#181818; border-top:1px solid #2b2b2b; }
+#console-tabs { display:none !important; }
+#console-header.vp-head { height:35px; display:flex; align-items:center; gap:10px; padding:0 8px 0 10px; background:#181818; border-bottom:0; flex-shrink:0; }
+.vp-tabs { display:flex; align-items:stretch; height:100%; gap:2px; }
+#console-header .ctab { padding:0 10px; height:100%; border:0; border-bottom:1px solid transparent; background:transparent; color:#9d9d9d; font:500 11px/1 'Segoe UI',system-ui,sans-serif; letter-spacing:.4px; text-transform:uppercase; }
+#console-header .ctab:hover { color:#e7e7e7; background:transparent; }
+#console-header .ctab.active { color:#e7e7e7; border-bottom-color:#e7e7e7; background:transparent; }
+.vp-status { min-width:0; flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font:12px 'Segoe UI',system-ui,sans-serif; color:#8b8b8b; display:flex; align-items:center; gap:6px; }
+.vp-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
+.vp-meta { padding:0 6px; font:11px 'Segoe UI',system-ui,sans-serif; color:#8b8b8b; background:none; border:0; }
+.vp-icon { width:24px; height:24px; display:inline-flex; align-items:center; justify-content:center; border:0; border-radius:5px; background:transparent; color:#c5c5c5; cursor:pointer; padding:0; }
+.vp-icon:hover { background:rgba(90,93,94,.31); color:#fff; }
+#console-sub-tabs { background:#181818 !important; border-bottom:1px solid #2b2b2b !important; height:28px !important; }
+#console-body, #terminal-view, .lt, #logs-view, #output-view { background:#181818 !important; }
+.lt-bar { display:none !important; }
+.lt-screen { padding:2px 20px 12px; color:#cccccc; font-family:Menlo,Monaco,'Cascadia Mono',Consolas,'Courier New',monospace; font-size:calc(13px * var(--con-zoom)); line-height:1.4; }
+.lt-cmd { color:#cccccc; }
+.lt-in { color:#cccccc; }
+.lt-err { color:#f14c4c; }
+.lt-warn { color:#cca700; }
+.lt-dim, .lt-done { color:#7f7f7f; }
+.lt-fail { color:#f14c4c; opacity:1; }
+.lt-input { color:#cccccc; caret-color:#cccccc; }
+#console #output-text, #console #execution-log-output, #console #raw-view, #console #raw-view *, #console #tree-rows, #console #tree-rows * { font-size:calc(12px * var(--con-zoom)) !important; }
+#console .tree-table-hdr { font-size:calc(11px * var(--con-zoom)) !important; }
+
+/* Thin resize bar above the console: a 1px divider that turns blue on hover */
+#console-resizer { height:5px !important; margin:-2px 0 -3px; position:relative; z-index:6; background:transparent !important; }
+#console-resizer:hover, #console-resizer.dragging { background:linear-gradient(#0078d4,#0078d4) center/100% 2px no-repeat !important; }
+
+/* Thin, VS Code-like scrollbars on the tab strip and the editor (Chromium ignores
+   ::-webkit-scrollbar once scrollbar-width/color are set, so reset them there). */
+#tabbar, .CodeMirror-hscrollbar, .CodeMirror-vscrollbar, .lt-screen { scrollbar-width:auto; scrollbar-color:auto; }
+#tabbar::-webkit-scrollbar { height:3px; }
+#tabbar::-webkit-scrollbar-thumb { background:transparent; }
+#tabbar:hover::-webkit-scrollbar-thumb { background:rgba(121,121,121,.55); }
+.CodeMirror-hscrollbar::-webkit-scrollbar { height:6px; }
+.CodeMirror-vscrollbar::-webkit-scrollbar { width:8px; }
+.CodeMirror-hscrollbar::-webkit-scrollbar-thumb, .CodeMirror-vscrollbar::-webkit-scrollbar-thumb, .lt-screen::-webkit-scrollbar-thumb { background:rgba(121,121,121,.4); border-radius:0; }
+.CodeMirror-hscrollbar::-webkit-scrollbar-thumb:hover, .CodeMirror-vscrollbar::-webkit-scrollbar-thumb:hover { background:rgba(100,100,100,.7); }
+.lt-screen::-webkit-scrollbar { width:8px; }
+@supports not selector(::-webkit-scrollbar) {
+  #tabbar, .CodeMirror-hscrollbar, .CodeMirror-vscrollbar, .lt-screen { scrollbar-width:thin; scrollbar-color:#4a4a4a transparent; }
+}
+
+/* Files that cannot run open as a plain editor: no Run, no console. */
+body.workspace-not-runnable #console,
+body.workspace-not-runnable #console-resizer,
+body.workspace-not-runnable #btn-toggle-console,
+body.workspace-not-runnable .tbtn-run { display:none !important; }
+
+/* ── Editor colours: VS Code Dark+ ─────────────────────────────────────── */
+.cm-s-default span.cm-keyword, .CodeMirror.cm-theme-default span.cm-keyword { color:#569cd6 !important; font-weight:normal !important; }
+.cm-s-default span.cm-keyword.cm-ctl, .CodeMirror.cm-theme-default span.cm-keyword.cm-ctl, .cm-s-default span.cm-ctl.cm-keyword, .CodeMirror.cm-theme-default span.cm-ctl.cm-keyword { color:#c586c0 !important; }
+.cm-s-default span.cm-atom, .CodeMirror.cm-theme-default span.cm-atom { color:#569cd6 !important; }
+.cm-s-default span.cm-number, .CodeMirror.cm-theme-default span.cm-number { color:#b5cea8 !important; }
+.cm-s-default span.cm-def, .CodeMirror.cm-theme-default span.cm-def { color:#9cdcfe !important; }
+.cm-s-default span.cm-variable, .CodeMirror.cm-theme-default span.cm-variable, .cm-s-default span.cm-variable-2, .CodeMirror.cm-theme-default span.cm-variable-2 { color:#9cdcfe !important; }
+.cm-s-default span.cm-variable-3, .CodeMirror.cm-theme-default span.cm-variable-3, .cm-s-default span.cm-type, .CodeMirror.cm-theme-default span.cm-type { color:#4ec9b0 !important; }
+.cm-s-default span.cm-builtin, .CodeMirror.cm-theme-default span.cm-builtin { color:#4ec9b0 !important; }
+.cm-s-default span.cm-property, .CodeMirror.cm-theme-default span.cm-property { color:#9cdcfe !important; }
+.cm-s-default span.cm-fn, .CodeMirror.cm-theme-default span.cm-fn { color:#dcdcaa !important; }
+.cm-s-default span.cm-cls, .CodeMirror.cm-theme-default span.cm-cls { color:#4ec9b0 !important; }
+.cm-s-default span.cm-operator, .CodeMirror.cm-theme-default span.cm-operator, .cm-s-default span.cm-punctuation, .CodeMirror.cm-theme-default span.cm-punctuation, .cm-s-default span.cm-bracket, .CodeMirror.cm-theme-default span.cm-bracket { color:#d4d4d4 !important; }
+.cm-s-default span.cm-comment, .CodeMirror.cm-theme-default span.cm-comment, .cm-s-default span.cm-comment.cm-fn, .CodeMirror.cm-theme-default span.cm-comment.cm-fn, .cm-s-default span.cm-comment.cm-cls, .CodeMirror.cm-theme-default span.cm-comment.cm-cls, .cm-s-default span.cm-comment.cm-ctl, .CodeMirror.cm-theme-default span.cm-comment.cm-ctl { color:#6a9955 !important; font-style:normal !important; }
+.cm-s-default span.cm-string, .CodeMirror.cm-theme-default span.cm-string, .cm-s-default span.cm-string-2, .CodeMirror.cm-theme-default span.cm-string-2, .cm-s-default span.cm-string.cm-fn, .CodeMirror.cm-theme-default span.cm-string.cm-fn, .cm-s-default span.cm-string.cm-cls, .CodeMirror.cm-theme-default span.cm-string.cm-cls, .cm-s-default span.cm-string.cm-ctl, .CodeMirror.cm-theme-default span.cm-string.cm-ctl { color:#ce9178 !important; }
+.cm-s-default span.cm-meta, .CodeMirror.cm-theme-default span.cm-meta { color:#c586c0 !important; }
+.cm-s-default span.cm-qualifier, .CodeMirror.cm-theme-default span.cm-qualifier { color:#d7ba7d !important; }
+.cm-s-default span.cm-tag, .CodeMirror.cm-theme-default span.cm-tag { color:#569cd6 !important; }
+.cm-s-default span.cm-attribute, .CodeMirror.cm-theme-default span.cm-attribute { color:#9cdcfe !important; }
+.cm-s-default span.cm-escape, .CodeMirror.cm-theme-default span.cm-escape { color:#d7ba7d !important; }
+.cm-s-default span.cm-mongo-op, .CodeMirror.cm-theme-default span.cm-mongo-op { color:#c586c0 !important; }
+.cm-s-default span.cm-string.cm-mongo-op, .CodeMirror.cm-theme-default span.cm-string.cm-mongo-op { color:#ce9178 !important; }
+.CodeMirror-matchingbracket { color:inherit !important; outline:1px solid #888 !important; background:rgba(0,100,0,.1) !important; }

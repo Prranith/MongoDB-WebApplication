@@ -380,6 +380,7 @@ async function runQuery() {
     stopWorkspaceExecution();
     return;
   }
+  if (S.activeFile && !isRunnableWorkspaceFile(S.activeFile)) return;
   if (window.Auth && !Auth.user) {
     Auth.require(() => runQuery());
     return;
@@ -1088,8 +1089,17 @@ async function runPlaygroundCode(language, code, stdin) {
   }
 }
 
+// Only these files can run; any other file opens as a plain editor (no Run, no console).
+const RUNNABLE_FILE = /\.(py|c|cc|cpp|cxx|java|js|mongo|mongodb|sql)$/i;
+function isRunnableWorkspaceFile(path) {
+  return RUNNABLE_FILE.test(String(path || ''));
+}
+window.isRunnableWorkspaceFile = isRunnableWorkspaceFile;
+
 function updateWorkspaceConsoleLayout(newLang) {
   const activePath = String(S.activeFile || '');
+  const runnable = isRunnableWorkspaceFile(activePath);
+  document.body.classList.toggle('workspace-not-runnable', Boolean(activePath) && !runnable);
   const isMongoFile = /\.(mongo|mongodb|js)$/i.test(activePath);
   const isMongo = newLang === 'mongodb' && isMongoFile;
   const isInspectorFile = /\.(sql|mongo|mongodb)$/i.test(activePath);
@@ -1112,6 +1122,8 @@ function updateWorkspaceConsoleLayout(newLang) {
   const conSubTabs = document.getElementById('console-sub-tabs');
   const ctabOutput = document.getElementById('ctab-output');
   if (ctabOutput) ctabOutput.textContent = isMongo ? 'Output' : 'Terminal';
+  const countBadge = document.getElementById('console-count');
+  if (countBadge) countBadge.style.display = isMongo ? '' : 'none';
 
   if (isMongo) {
     if (conTabs) conTabs.style.display = 'flex';
@@ -1311,7 +1323,7 @@ const LiveTerm = (() => {
       const response = await fetch('/api/sandbox/interactive', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
-        body: JSON.stringify({ language, code, filename: filename || '' }),
+        body: JSON.stringify({ language, code, filename: filename || '', timeLimit: programTimeLimit() }),
         signal: execution.controller.signal,
       });
       if (!response.ok || !response.body) {
@@ -1342,7 +1354,7 @@ const LiveTerm = (() => {
           } else if (event.type === 'status') {
             if (event.data === 'running') {
               setState('running', 'run');
-              if (statEl) statEl.innerHTML = '<span class="lt-pulse"></span> Running — type input in the terminal and press Enter';
+              if (statEl) statEl.innerHTML = '<span class="lt-pulse"></span> Running';
               appendExecutionCli('[codeleaf] Program started.');
             } else {
               setState(event.data.replace(/…$/, '').toLowerCase(), 'wait');
@@ -1395,3 +1407,52 @@ const LiveTerm = (() => {
   return { run, clear, focusIfNoSelection, write };
 })();
 window.LiveTerm = LiveTerm;
+
+// Console zoom: Ctrl +/-/0 or a trackpad pinch over the console scales only the console text.
+const ConsoleZoom = (() => {
+  const KEY = 'codeleaf_console_zoom';
+  const MIN = 0.6, MAX = 2.4;
+  let zoom = 1;
+  try { zoom = Math.max(MIN, Math.min(MAX, parseFloat(localStorage.getItem(KEY)) || 1)); } catch (_) {}
+  let hovered = false;
+
+  function apply() {
+    const el = document.getElementById('console');
+    if (el) el.style.setProperty('--con-zoom', String(zoom));
+    try { localStorage.setItem(KEY, String(zoom)); } catch (_) {}
+  }
+  function set(value) { zoom = Math.round(Math.max(MIN, Math.min(MAX, value)) * 100) / 100; apply(); }
+  function step(direction) { set(direction === 0 ? 1 : zoom + direction * 0.1); }
+  function active() {
+    const el = document.getElementById('console');
+    if (!el || el.style.display === 'none') return false;
+    return hovered || el.contains(document.activeElement);
+  }
+
+  function init() {
+    const el = document.getElementById('console');
+    if (!el || el.dataset.zoomBound) return;
+    el.dataset.zoomBound = '1';
+    apply();
+    el.addEventListener('mouseenter', () => { hovered = true; });
+    el.addEventListener('mouseleave', () => { hovered = false; });
+    // A trackpad pinch arrives as a wheel event with ctrlKey set.
+    el.addEventListener('wheel', event => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      set(zoom * Math.exp(-event.deltaY * 0.01));
+    }, { passive: false });
+    document.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || !active()) return;
+      const key = event.key;
+      if (key === '+' || key === '=' ) { event.preventDefault(); step(1); }
+      else if (key === '-' || key === '_') { event.preventDefault(); step(-1); }
+      else if (key === '0') { event.preventDefault(); step(0); }
+    }, true);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+  return { step, set, init };
+})();
+window.ConsoleZoom = ConsoleZoom;

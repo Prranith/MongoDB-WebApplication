@@ -530,22 +530,24 @@
       <!-- Console -->
       <div id="console" style="display:none">
         <!-- Console Header (Row 1) -->
-        <div id="console-header" style="height: 35px; background: var(--bg2); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 12px; gap: 12px; flex-shrink: 0;">
-          <div style="font-size: 11px; font-weight: 700; color: #bbbbbb; letter-spacing: 0.5px;">CONSOLE</div>
-          <div id="console-status" style="font-size: 12px; color: var(--green2); display: flex; align-items: center; gap: 6px;">— Ready</div>
-          <div style="margin-left: auto; display: flex; gap: 8px; align-items: center;">
-            <div id="console-time" style="padding: 2px 8px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; font-size: 11px; color: #ccc;">0ms</div>
-            <div id="console-count" style="padding: 2px 8px; background: rgba(71, 162, 72, 0.2); border: 1px solid rgba(71, 162, 72, 0.4); border-radius: 4px; font-size: 11px; color: var(--green2);">0 docs</div>
-            <button class="console-btn" onclick="clearConsole()" style="padding: 2px 8px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; font-size: 11px; color: #ccc; cursor: pointer;">Clear</button>
-            <button type="button" class="console-close-btn" onclick="setConsoleOpen(false)" title="Close console (Ctrl+`)" aria-label="Close console">&times;</button>
+        <div id="console-header" class="vp-head">
+          <div class="vp-tabs" role="tablist">
+            <div class="ctab active" id="ctab-output" onclick="setConTab('output')">Terminal</div>
+            <div class="ctab" id="ctab-logs" onclick="setConTab('logs')">Logs</div>
+          </div>
+          <div id="console-status" class="vp-status">Ready</div>
+          <div class="vp-actions">
+            <div id="console-time" class="vp-meta">0ms</div>
+            <div id="console-count" class="vp-meta">0 docs</div>
+            <button type="button" class="vp-icon" onclick="ConsoleZoom.step(-1)" title="Zoom out (Ctrl+-)" aria-label="Zoom out"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3 7.5h10v1H3z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="ConsoleZoom.step(1)" title="Zoom in (Ctrl+=)" aria-label="Zoom in"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M7.5 3h1v4.5H13v1H8.5V13h-1V8.5H3v-1h4.5z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="clearConsole()" title="Clear (Ctrl+L)" aria-label="Clear"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M10 3h3v1h-1v9l-1 1H5l-1-1V4H3V3h3V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1zM9 2H7v1h2V2zM5 4v9h6V4H5zm1 2h1v5H6V6zm3 0h1v5H9V6z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="setConsoleOpen(false)" title="Close panel (Ctrl+`)" aria-label="Close console"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 8.707l3.646 3.647.708-.707L8.707 8l3.647-3.646-.707-.708L8 7.293 4.354 3.646l-.707.708L7.293 8l-3.646 3.646.707.708L8 8.707z"/></svg></button>
           </div>
         </div>
 
-        <!-- Console Tabs (Row 2) -->
-        <div id="console-tabs" style="height: 28px; background: var(--bg); border-bottom: 1px solid var(--border); display: flex; align-items: stretch; flex-shrink: 0;">
-          <div class="ctab active" id="ctab-output" onclick="setConTab('output')">Output</div>
-          <div class="ctab" id="ctab-logs" onclick="setConTab('logs')">Logs</div>
-        </div>
+        <!-- Tabs now live in the header above; this row stays for scripts that toggle it. -->
+        <div id="console-tabs" hidden></div>
         
         <!-- Output Sub-Tabs (Row 3) -->
         <div id="console-sub-tabs" style="height: 30px; background: var(--bg); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 12px; flex-shrink: 0;">
@@ -607,12 +609,8 @@
 
 <!-- ══ STATUS BAR ═════════════════════════════════════════════════════ -->
 <div id="statusbar" style="display: none;">
-  <div class="sb-item sb-green" onclick="showView('intro')" title="Go to Welcome Dashboard">❖ Sandbox Mode</div>
-  <div class="sb-sep"></div>
-  <div class="sb-item" onclick="setSidePanel('db')">⛁ practice_db</div>
-  <div class="sb-item" id="sb-coll">users</div>
-  <div class="sb-sep"></div>
-  <div class="sb-item" id="sb-docs">0 docs</div>
+  <div class="sb-item" id="sb-coll" hidden>users</div>
+  <div class="sb-item" id="sb-docs" hidden>0 docs</div>
   <div class="sb-right">
     <div class="sb-item" id="sb-timing">0.0ms</div>
     <div class="sb-sep"></div>
@@ -732,16 +730,20 @@
       </div>
       
       <div class="setting-group" style="display: flex; align-items: center; margin-bottom: 16px;">
-        <label style="width: 140px; color: #ccc; font-size: 13px;">Max Results:</label>
+        <label style="width: 140px; color: #ccc; font-size: 13px;">Max query results:</label>
         <input type="number" id="set-max-results" style="flex: 1; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none" value="10000"/>
       </div>
       
       <div class="setting-group" style="display: flex; align-items: center; margin-bottom: 24px;">
-        <label style="width: 140px; color: #ccc; font-size: 13px;">Query Timeout:</label>
+        <label style="width: 140px; color: #ccc; font-size: 13px;" title="How long a program may run in the terminal, including the time it waits for your input">Program time limit:</label>
         <select id="set-timeout" style="flex: 1; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none">
-          <option value="10 s">10 s</option>
-          <option value="30 s" selected>30 s</option>
-          <option value="60 s">60 s</option>
+          <option value="15">15 s</option>
+          <option value="30">30 s</option>
+          <option value="60" selected>60 s (default)</option>
+          <option value="90">90 s</option>
+          <option value="120">120 s</option>
+          <option value="150">150 s</option>
+          <option value="180">180 s (maximum)</option>
         </select>
       </div>
       

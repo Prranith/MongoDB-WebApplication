@@ -150,3 +150,11 @@ def test_stream_route_returns_ndjson_and_input_route_rejects_unknown_session():
     assert lines[0]["type"] == "session" and lines[-1]["type"] == "exit"
     missing = client.post("/api/sandbox/interactive/nope/input", json={"seq": 0, "kind": "in", "data": "x"})
     assert missing.status_code == 404
+
+
+def test_time_limit_defaults_to_60_and_is_capped_at_180():
+    assert live_terminal.max_seconds() == 60
+    assert live_terminal.max_seconds(120) == 120
+    assert live_terminal.max_seconds("999") == 180
+    assert live_terminal.max_seconds("junk") == 60
+    assert "Settings" in live_terminal.limit_note(60)

@@ -11,17 +11,110 @@ const CODEX_KEYWORDS = {
   sql: ['SELECT', 'FROM', 'WHERE', 'JOIN', 'INNER', 'LEFT', 'RIGHT', 'CROSS', 'ON', 'GROUP BY', 'HAVING', 'ORDER BY', 'LIMIT', 'OFFSET', 'DISTINCT', 'AS', 'AND', 'OR', 'NOT', 'NULL', 'IS', 'IN', 'BETWEEN', 'LIKE', 'UNION', 'WITH', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX']
 };
 
+// Words already typed in the file (variables, functions, classes), most used first,
+// the way HackerRank/VS Code suggest them. `skipAt` excludes the word being typed.
+function codexaDocumentWords(cm, skipLine, skipFrom) {
+  const counts = new Map();
+  const re = /[A-Za-z_$][\w$]*/g;
+  const total = cm.lineCount();
+  const first = Math.max(0, skipLine - 4000), last = Math.min(total, skipLine + 4000);
+  for (let n = first; n < last; n++) {
+    const text = cm.getLine(n);
+    if (!text) continue;
+    let m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text))) {
+      if (n === skipLine && m.index === skipFrom) continue;
+      if (m[0].length < 2) continue;
+      counts.set(m[0], (counts.get(m[0]) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
 function codexaKeywordHint(cm, language) {
   const lang = typeof language === 'string' ? language : (typeof language === 'function' ? language() : 'mongodb');
-  const keywords = CODEX_KEYWORDS[lang] || CODEX_KEYWORDS.mongodb;
+  const keywords = lang === 'plain' ? [] : (CODEX_KEYWORDS[lang] || CODEX_KEYWORDS.mongodb);
   const cur = cm.getCursor();
   const line = cm.getLine(cur.line).slice(0, cur.ch);
-  const match = line.match(/[A-Za-z_][A-Za-z0-9_ ]*$/);
-  const typed = (match ? match[0] : '').trim().toLowerCase();
-  const start = match ? cur.ch - match[0].length : cur.ch;
-  const list = keywords.filter(keyword => keyword.toLowerCase().startsWith(typed)).map(keyword => ({ text: keyword, displayText: `${keyword} — keyword` }));
+  const match = line.match(/[A-Za-z_$][\w$]*$/);
+  if (!match) return null;
+  const typedRaw = match[0];
+  const typed = typedRaw.toLowerCase();
+  const start = cur.ch - typedRaw.length;
+  const seen = new Set();
+  const list = [];
+  const words = [...codexaDocumentWords(cm, cur.line, start).entries()]
+    .filter(([word]) => word !== typedRaw && word.toLowerCase().startsWith(typed))
+    .sort((a, b) => b[1] - a[1] || a[0].length - b[0].length || a[0].localeCompare(b[0]));
+  const keywordSet = new Set(keywords);
+  for (const [word] of words) {
+    if (keywordSet.has(word)) continue;
+    seen.add(word);
+    list.push({ text: word, displayText: word, className: 'cx-hint-word' });
+  }
+  for (const keyword of keywords) {
+    if (seen.has(keyword) || keyword === typedRaw || !keyword.toLowerCase().startsWith(typed)) continue;
+    seen.add(keyword);
+    list.push({ text: keyword, displayText: keyword, className: 'cx-hint-kw' });
+  }
   if (!list.length) return null;
-  return { list, from: CodeMirror.Pos(cur.line, start), to: cur };
+  return { list: list.slice(0, 40), from: CodeMirror.Pos(cur.line, start), to: cur };
+}
+
+// ── VS Code Dark+ style colouring on top of the CodeMirror modes ─────────────
+// Control-flow keywords purple, function calls yellow, class names teal.
+const CODEX_CONTROL = {
+  common: ['if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'return', 'try', 'catch', 'finally', 'throw', 'goto'],
+  python: ['elif', 'except', 'raise', 'with', 'yield', 'import', 'from', 'as', 'pass', 'await', 'async', 'del', 'assert'],
+  javascript: ['import', 'export', 'from', 'await', 'yield', 'of', 'in'],
+  java: ['import', 'package', 'throws', 'yield'],
+  cpp: ['co_return', 'co_await', 'co_yield'],
+  c: [],
+  sql: [],
+};
+const CODEX_NOT_CALLS = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'sizeof', 'typeof', 'function', 'def', 'class', 'elif', 'and', 'or', 'not', 'in', 'is', 'with', 'except', 'print_function', 'new', 'super', 'this', 'throw', 'await', 'yield', 'lambda', 'SELECT', 'FROM', 'WHERE', 'VALUES', 'IN', 'INTO', 'EXISTS', 'ON', 'AS', 'AND', 'OR', 'NOT']);
+
+function codexaModeLanguage(mode) {
+  const name = typeof mode === 'string' ? mode : (mode && mode.name) || '';
+  if (/python/.test(name)) return 'python';
+  if (/java$|x-java/.test(name)) return 'java';
+  if (/x-c\+\+|c\+\+src/.test(name)) return 'cpp';
+  if (/x-csrc/.test(name)) return 'c';
+  if (/sql/.test(name)) return 'sql';
+  if (/javascript|typescript|json/.test(name)) return 'javascript';
+  return '';
+}
+
+function attachCodexaSyntaxOverlay(cm) {
+  if (!cm || cm._codexaOverlay) return;
+  const sets = {};
+  const controlFor = lang => sets[lang] || (sets[lang] = new Set([...CODEX_CONTROL.common, ...(CODEX_CONTROL[lang] || [])]));
+  const overlay = {
+    token(stream) {
+      const lang = codexaModeLanguage(cm.getOption('mode'));
+      if (!lang || lang === 'sql') { stream.skipToEnd(); return null; }
+      if (stream.match(/^[A-Za-z_$][\w$]*/)) {
+        const word = stream.current();
+        const before = stream.string.charAt(stream.start - 1);
+        if (before !== '.' && controlFor(lang).has(word)) return 'ctl';
+        if (/^\s*\(/.test(stream.string.slice(stream.pos)) && !CODEX_NOT_CALLS.has(word)) {
+          return /^[A-Z][a-z]/.test(word) && lang !== 'python' ? 'cls' : 'fn';
+        }
+        if (lang !== 'python' && /^[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)*$/.test(word)) return 'cls';
+        return null;
+      }
+      if (stream.match(/^\d[\w.]*/)) return null;
+      stream.next();
+      return null;
+    },
+  };
+  cm._codexaOverlay = overlay;
+  cm.addOverlay(overlay, { opaque: false });
+}
+
+if (typeof CodeMirror !== 'undefined' && CodeMirror.defineInitHook) {
+  CodeMirror.defineInitHook(cm => { try { attachCodexaSyntaxOverlay(cm); } catch (_) {} });
 }
 
 CodeMirror.registerHelper('hint', 'codexaKeywords', cm => codexaKeywordHint(cm, cm._codexaKeywordLanguage));
@@ -37,7 +130,11 @@ function attachCodexaKeywordHints(cm, languageGetter) {
   });
   cm.setOption('extraKeys', keys);
   cm.on('inputRead', (instance, change) => {
-    if (change && change.text && /^[A-Za-z_]$/.test(change.text[0] || '')) show();
+    if (!change || !change.text || !/^[A-Za-z_$]$/.test(change.text[0] || '')) return;
+    const lang = typeof cm._codexaKeywordLanguage === 'function' ? cm._codexaKeywordLanguage() : cm._codexaKeywordLanguage;
+    if (lang === 'mongodb' && cm.getOption('mode') === 'javascript' && cm === (typeof editor !== 'undefined' ? editor : null)) return; // Mongo hints below
+    if (instance.state.completionActive) return;
+    show();
   });
 }
 
@@ -140,8 +237,12 @@ function setupMongoIntelliSense() {
       from = CodeMirror.Pos(cur.line, cur.ch - operatorMatch[0].length); // replace starting from '$'
     } else if (generalMatch) {
       const typed = generalMatch[1].toLowerCase();
-      list = KEYWORDS_INFO.filter(k => k.text.toLowerCase().includes(typed));
       from = CodeMirror.Pos(cur.line, cur.ch - generalMatch[1].length);
+      const words = [...codexaDocumentWords(cm, cur.line, from.ch).entries()]
+        .filter(([w]) => w !== generalMatch[1] && w.toLowerCase().startsWith(typed))
+        .sort((a, b) => b[1] - a[1])
+        .map(([w]) => ({ text: w, displayText: w }));
+      list = [...KEYWORDS_INFO.filter(k => k.text.toLowerCase().startsWith(typed)), ...words.filter(w => w.text !== 'db')];
     }
     
     if (!list.length) return null;

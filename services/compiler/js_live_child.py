@@ -44,7 +44,7 @@ def main() -> int:
         const out = (...v) => __clOut(v.map(format).join(' ') + '\\n');
         const err = (...v) => __clErr(v.map(format).join(' ') + '\\n');
         Object.defineProperty(globalThis, 'console', { value: Object.freeze({ log: out, info: out, warn: err, error: err }) });
-        Object.defineProperty(globalThis, 'readline', { value: () => __clRead() });
+        Object.defineProperty(globalThis, 'readline', { value: (message) => { if (message !== undefined) __clOut(String(message)); return __clRead(); } });
         Object.defineProperty(globalThis, 'prompt', { value: (message) => { if (message !== undefined) __clOut(String(message)); return __clRead(); } });
       })();
     """)

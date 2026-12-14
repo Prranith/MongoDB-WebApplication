@@ -311,6 +311,7 @@ function setConsoleOpen(open) {
 
 function toggleConsole(force) {
   if (!S.activeFile && force !== true) return;
+  if (S.activeFile && typeof isRunnableWorkspaceFile === 'function' && !isRunnableWorkspaceFile(S.activeFile)) return;
   const consoleEl = document.getElementById('console');
   const resizer = document.getElementById('console-resizer');
   if (!consoleEl) return;
