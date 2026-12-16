@@ -93,9 +93,88 @@ def handler(kind: str):
     return wrap
 
 
-def enabled() -> bool:
+# ── Live settings ────────────────────────────────────────────────────────────
+# Administrators change these from the admin portal; they are stored in MongoDB
+# and every instance re-reads them every few seconds, so no redeploy is needed.
+# The environment variables above are the defaults when nothing is stored.
+
+SETTINGS_COLLECTION = "queue_settings"
+SETTINGS_ID = "execution"
+SETTINGS_TTL_SECONDS = 10
+SETTING_LIMITS = {"slots": (1, 200), "leaseSeconds": (30, 600), "maxAttempts": (1, 10)}
+_settings_cache: dict = {"at": 0.0, "doc": {}}
+
+
+def _stored_settings() -> dict:
+    now = time.monotonic()
+    if now - _settings_cache["at"] < SETTINGS_TTL_SECONDS:
+        return _settings_cache["doc"]
+    doc = {}
+    try:
+        db = _db()
+        doc = db[SETTINGS_COLLECTION].find_one({"_id": SETTINGS_ID}) or {}
+    except Exception as exc:                  # keep the last known values
+        log.warning("queue_settings_read_failed", error=str(exc)[:200])
+        doc = _settings_cache["doc"]
+    _settings_cache.update(at=now, doc=doc)
+    return doc
+
+
+def settings() -> dict:
+    """Effective settings: stored values over the environment defaults."""
+    stored = _stored_settings()
     flag = os.getenv("EXECUTION_QUEUE", os.getenv("EXAM_GRADING_QUEUE", "1"))
-    return flag.strip().lower() not in {"0", "false", "no", "off"}
+    out = {
+        "slots": SLOTS, "leaseSeconds": LEASE_SECONDS, "maxAttempts": MAX_ATTEMPTS,
+        "enabled": flag.strip().lower() not in {"0", "false", "no", "off"},
+    }
+    for key, (low, high) in SETTING_LIMITS.items():
+        if isinstance(stored.get(key), (int, float)) and not isinstance(stored.get(key), bool):
+            out[key] = max(low, min(high, int(stored[key])))
+    if isinstance(stored.get("enabled"), bool):
+        out["enabled"] = stored["enabled"]
+    out["source"] = {k: ("admin" if k in stored else "default") for k in ("slots", "leaseSeconds", "maxAttempts", "enabled")}
+    out["updatedAt"], out["updatedBy"] = stored.get("updatedAt"), stored.get("updatedBy")
+    return out
+
+
+def update_settings(changes: dict, by: str = "") -> dict:
+    """Store new values (validated); ``None`` resets a value to its default."""
+    sets, unsets = {}, {}
+    for key, value in (changes or {}).items():
+        if key in SETTING_LIMITS:
+            if value is None:
+                unsets[key] = ""
+                continue
+            low, high = SETTING_LIMITS[key]
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key} must be a whole number")
+            if not low <= number <= high:
+                raise ValueError(f"{key} must be between {low} and {high}")
+            sets[key] = number
+        elif key == "enabled":
+            if value is None:
+                unsets[key] = ""
+            elif isinstance(value, bool):
+                sets[key] = value
+            else:
+                raise ValueError("enabled must be true or false")
+    update = {"$set": {**sets, "updatedAt": _now(), "updatedBy": by}}
+    if unsets:
+        update["$unset"] = unsets
+    _db()[SETTINGS_COLLECTION].update_one({"_id": SETTINGS_ID}, update, upsert=True)
+    _settings_cache["at"] = 0.0                # this instance applies it at once
+    return settings()
+
+
+def slots() -> int:
+    return settings()["slots"]
+
+
+def enabled() -> bool:
+    return settings()["enabled"]
 
 
 def _now() -> datetime:
@@ -210,7 +289,7 @@ def _claim(token: str, job_id: str | None = None, skip=()) -> dict | None:
         query = {"$and": [query, {"_id": {"$nin": list(skip)}}]}
     return jobs().find_one_and_update(
         query,
-        {"$set": {"status": RUNNING, "worker": token, "leaseUntil": now + timedelta(seconds=LEASE_SECONDS),
+        {"$set": {"status": RUNNING, "worker": token, "leaseUntil": now + timedelta(seconds=settings()["leaseSeconds"]),
                   "startedAt": now, "updatedAt": now},
          "$inc": {"attempts": 1}},
         sort=[("priority", 1), ("createdAt", 1)],
@@ -225,7 +304,7 @@ def _lock(serial: str, token: str) -> bool:
     try:
         locks().find_one_and_update(
             {"_id": serial, "leaseUntil": {"$lt": now}},
-            {"$set": {"owner": token, "leaseUntil": now + timedelta(seconds=LEASE_SECONDS)}},
+            {"$set": {"owner": token, "leaseUntil": now + timedelta(seconds=settings()["leaseSeconds"])}},
             upsert=True,
         )
         return True
@@ -271,7 +350,7 @@ def _encode(result: dict) -> str:
 
 def _process(job: dict, token: str) -> tuple[str, dict | None]:
     """Run one claimed job. Returns (outcome, result-or-None)."""
-    if int(job.get("attempts") or 0) > MAX_ATTEMPTS:
+    if int(job.get("attempts") or 0) > settings()["maxAttempts"]:
         _finish(job, token, {"status": FAILED, "error": "The job failed repeatedly. Try again.", "errorKind": "retries"})
         return FAILED, None
     serial = job.get("serial") or ""
@@ -290,7 +369,7 @@ def _process(job: dict, token: str) -> tuple[str, dict | None]:
             return FAILED, None
         except Exception as exc:
             log.error("queue_job_failed", job_id=job["_id"], kind=job.get("kind"), attempt=job.get("attempts"), error=str(exc)[:300])
-            if int(job.get("attempts") or 0) >= MAX_ATTEMPTS:
+            if int(job.get("attempts") or 0) >= settings()["maxAttempts"]:
                 _finish(job, token, {"status": FAILED, "errorKind": "error", "httpStatus": 500,
                                      "error": "The server could not finish this job. Try again.", "lastError": str(exc)[:500]})
                 return FAILED, None
@@ -304,7 +383,7 @@ def _process(job: dict, token: str) -> tuple[str, dict | None]:
 
 def run_own(job_id: str) -> tuple[str, dict | None]:
     """Run this job now if a slot is free. Returns (outcome, result)."""
-    if running_now() >= SLOTS:
+    if running_now() >= slots():
         return "full", None
     token = uuid.uuid4().hex
     job = _claim(token, job_id=job_id)
@@ -322,7 +401,7 @@ def drain(prefer_job_id: str | None = None, window: float | None = None) -> int:
     token = uuid.uuid4().hex
     ran, skip = 0, set()
     while time.monotonic() - started < window:
-        if running_now() >= SLOTS:
+        if running_now() >= slots():
             break
         job = _claim(token, job_id=prefer_job_id) if prefer_job_id else None
         own = job is not None
@@ -442,7 +521,7 @@ def stats(window_minutes: int = 15) -> dict:
     oldest_age = int((now - _aware(oldest["createdAt"])).total_seconds()) if oldest else 0
     finished = sum(r["n"] for r in recent)
     return {
-        "slots": SLOTS,
+        "slots": slots(),
         "runningNow": running_now(),
         "queued": by_status.get(QUEUED, 0),
         "byStatus": by_status,
@@ -456,7 +535,7 @@ def stats(window_minutes: int = 15) -> dict:
             "avgRunMs": int(r.get("avgRun") or 0), "maxRunMs": int(r.get("maxRun") or 0),
             "avgWaitMs": int(r.get("avgWait") or 0), "maxWaitMs": int(r.get("maxWait") or 0),
         } for r in recent],
-        "settings": {"leaseSeconds": LEASE_SECONDS, "maxAttempts": MAX_ATTEMPTS, "startWindowSeconds": START_WINDOW_SECONDS},
+        "settings": {**settings(), "startWindowSeconds": START_WINDOW_SECONDS},
     }
 
 

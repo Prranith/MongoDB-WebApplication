@@ -366,11 +366,32 @@
   // ── Queue ────────────────────────────────────────────────────────────────
   async function queue(first) {
     if (first || !$('q-jobs')) {
-      $('view').innerHTML = `<div id="q-kpis" class="grid kpis"></div><div class="grid two"><div class="card"><h3>Waiting and running, by kind</h3><div id="q-kinds"></div></div><div class="card"><h3>Finished in the last hour</h3><div id="q-recent"></div></div></div>
+      $('view').innerHTML = `<div class="card"><h3>Live queue settings <span class="small" id="qs-source"></span></h3>
+        <form id="qs-form" class="toolbar">
+          <label class="small muted">Slots (jobs at once) <input id="qs-slots" type="number" min="1" max="200" style="width:90px"></label>
+          <label class="small muted">Lease seconds <input id="qs-lease" type="number" min="30" max="600" style="width:90px"></label>
+          <label class="small muted">Max tries <input id="qs-tries" type="number" min="1" max="10" style="width:70px"></label>
+          <label class="toggle small"><input id="qs-enabled" type="checkbox"> Queue on</label>
+          <button class="btn primary small" type="submit">Apply</button><button class="btn small" type="button" id="qs-reset">Reset to defaults</button>
+          <span class="small muted grow">Applies to every server instance within ~10 seconds. No redeploy.</span></form></div>
+        <div id="q-kpis" class="grid kpis"></div><div class="grid two"><div class="card"><h3>Waiting and running, by kind</h3><div id="q-kinds"></div></div><div class="card"><h3>Finished in the last hour</h3><div id="q-recent"></div></div></div>
         <div class="toolbar"><select id="q-status"><option value="">All jobs</option><option value="queued">Waiting</option><option value="running">Running</option><option value="done">Done</option><option value="failed">Failed</option><option value="superseded">Superseded</option></select>
         <span class="grow"></span><button id="q-drain" class="btn small">Run waiting jobs now</button></div><div id="q-jobs"></div>`;
       $('q-status').value = S.filters.qstatus || '';
       $('q-status').addEventListener('change', () => { S.filters.qstatus = $('q-status').value; queue(false); });
+      const loadSettings = async () => {
+        const qs = (await api('/api/admin/queue/settings')).settings;
+        $('qs-slots').value = qs.slots; $('qs-lease').value = qs.leaseSeconds; $('qs-tries').value = qs.maxAttempts; $('qs-enabled').checked = qs.enabled;
+        $('qs-source').textContent = qs.updatedBy ? `last changed by ${qs.updatedBy} ${ago(qs.updatedAt)}` : 'using deployment defaults';
+      };
+      loadSettings().catch((e) => toast(e.message, true));
+      $('qs-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const body = { slots: Number($('qs-slots').value), leaseSeconds: Number($('qs-lease').value), maxAttempts: Number($('qs-tries').value), enabled: $('qs-enabled').checked };
+        if (!body.enabled && !confirm('Turn the queue off? Every run will execute immediately with no limit.')) return;
+        act(() => api('/api/admin/queue/settings', { method: 'POST', body: JSON.stringify(body) }), 'Queue settings applied').then(loadSettings);
+      });
+      $('qs-reset').onclick = () => act(() => api('/api/admin/queue/settings', { method: 'POST', body: JSON.stringify({ slots: null, leaseSeconds: null, maxAttempts: null, enabled: null }) }), 'Back to defaults').then(loadSettings);
       $('q-drain').onclick = () => act(() => api('/api/admin/queue/drain', { method: 'POST' }), 'Drain started');
       $('q-jobs').addEventListener('click', (e) => { const j = e.target.closest('[data-job]'); if (j) { e.preventDefault(); openJob(j.dataset.job); } });
     }

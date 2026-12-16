@@ -761,6 +761,24 @@ def admin_job_detail(job_id):
     return jsonify(_json({"job": job, "result": result}))
 
 
+@admin_bp.get("/api/admin/queue/settings")
+@_require_admin()
+def admin_queue_settings():
+    return jsonify(_json({"settings": _queue().settings(), "limits": _queue().SETTING_LIMITS}))
+
+
+@admin_bp.post("/api/admin/queue/settings")
+@_require_admin("super_admin", "operations_admin")
+def admin_queue_settings_update():
+    body = request.get_json(silent=True) or {}
+    try:
+        updated = _queue().update_settings(body, by=g.admin.get("email", ""))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    _audit("admin_queue_settings", metadata=body)
+    return jsonify(_json({"settings": updated}))
+
+
 @admin_bp.post("/api/admin/queue/drain")
 @_require_admin("super_admin", "operations_admin")
 def admin_queue_drain():
@@ -984,7 +1002,6 @@ def admin_settings():
     return jsonify(_json({"settings": {
         "environment": os.getenv("APP_ENV", "production"),
         "authRequired": os.getenv("AUTH_REQUIRED", "0").lower() in {"1", "true", "yes"},
-        "queueEnabled": q.enabled(), "queueSlots": q.SLOTS, "queueLeaseSeconds": q.LEASE_SECONDS,
-        "queueMaxAttempts": q.MAX_ATTEMPTS, "requestMetrics": os.getenv("REQUEST_METRICS", "1"),
+        "queue": q.settings(), "requestMetrics": os.getenv("REQUEST_METRICS", "1"),
         "adminRole": g.admin.get("role", "unknown"),
     }}))

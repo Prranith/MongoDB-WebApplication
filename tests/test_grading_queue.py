@@ -195,3 +195,30 @@ def test_a_burst_is_graded_exactly_once_each_with_few_slots(room, client, monkey
     assert not pending
     assert sorted(calls) == sorted(f"code-{s}" for s in students)          # each exactly once
     assert grading_queue.jobs().count_documents({"meta.roomId": room, "status": "done"}) == 60
+
+
+def test_admin_settings_change_slots_live_without_redeploy(room, client, monkeypatch):
+    """Slots stored by an administrator override the deployment default at once."""
+    monkeypatch.setattr(grading_queue, "SLOTS", 4)
+    try:
+        grading_queue.update_settings({"slots": 0 + 1}, by="test")
+        assert grading_queue.slots() == 1
+        grading_queue.update_settings({"slots": None}, by="test")       # back to the default
+        assert grading_queue.slots() == 4
+        with pytest.raises(ValueError):
+            grading_queue.update_settings({"slots": 500})
+    finally:
+        grading_queue._db()[grading_queue.SETTINGS_COLLECTION].delete_many({})
+        grading_queue._settings_cache["at"] = 0.0
+
+
+def test_turning_the_queue_off_runs_jobs_inline(room, client, monkeypatch):
+    try:
+        grading_queue.update_settings({"enabled": False}, by="test")
+        monkeypatch.setattr(grading_queue, "SLOTS", 0)                  # would queue if the queue were on
+        with patch.object(CompilerService, "execute_batch", return_value=ALL_PASS):
+            code, data = _submit(client, room)
+        assert code == 200 and data["score"] == 10 and "jobId" not in data
+    finally:
+        grading_queue._db()[grading_queue.SETTINGS_COLLECTION].delete_many({})
+        grading_queue._settings_cache["at"] = 0.0
