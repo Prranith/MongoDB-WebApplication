@@ -10,7 +10,10 @@ def run_sql():
     query = body.get("query", "")
     limit = body.get("limit", 500)
     tables = body.get("tables")
-    from api.routes.job_routes import run_job
+    from api.routes.job_routes import rate_limited, run_job
+    limited = rate_limited("workspace.query")
+    if limited:
+        return limited
     return run_job("playground_sql", {"query": query, "limit": limit, "tables": tables}, meta={"language": "sql"})
 
 

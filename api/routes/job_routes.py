@@ -31,6 +31,24 @@ def client_key() -> str:
     return str(request.headers.get("Idempotency-Key") or body.get("submissionKey") or body.get("runKey") or "")[:128]
 
 
+def rate_limited(rule: str, subject: str | None = None):
+    """Take a token for ``rule``; returns a 429 response when none is left, else None."""
+    from services.shared import token_bucket
+
+    info = token_bucket.consume(rule, subject or owner_id())
+    if info["allowed"]:
+        return None
+    response = jsonify({
+        "status": "error", "code": "RATE_LIMITED", "error": token_bucket.message(info),
+        "stderr": token_bucket.message(info), "retryAfter": info["retryAfter"],
+        "limit": {"burst": info["burst"], "refillSeconds": info["every"], "rule": rule},
+    })
+    response.headers["Retry-After"] = str(info["retryAfter"])
+    response.headers["X-RateLimit-Limit"] = str(info["burst"])
+    response.headers["X-RateLimit-Remaining"] = "0"
+    return response, 429
+
+
 def safe(body):
     return json.loads(json_util.dumps(body))
 

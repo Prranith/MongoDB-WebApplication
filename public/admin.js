@@ -374,6 +374,12 @@
           <label class="toggle small"><input id="qs-enabled" type="checkbox"> Queue on</label>
           <button class="btn primary small" type="submit">Apply</button><button class="btn small" type="button" id="qs-reset">Reset to defaults</button>
           <span class="small muted grow">Applies to every server instance within ~10 seconds. No redeploy.</span></form></div>
+        <div class="card"><h3>Rate limits (token bucket) <span class="small" id="rl-source"></span></h3>
+          <p class="small muted" style="margin-top:0">Each user (workspace) or each exam student gets a bucket of <b>burst</b> requests that refills one token every <b>refill</b> seconds. When empty, the request is refused with a countdown. Changes apply everywhere within ~10 seconds.</p>
+          <form id="rl-form"><div id="rl-rules"></div>
+          <div class="toolbar" style="margin-top:10px"><label class="toggle small"><input id="rl-enabled" type="checkbox"> Rate limiting on</label>
+          <button class="btn primary small" type="submit">Apply limits</button><button class="btn small" type="button" id="rl-reset">Reset to defaults</button></div></form>
+          <h3 style="margin-top:16px">Blocked in the last hour</h3><div id="rl-blocked"></div></div>
         <div id="q-kpis" class="grid kpis"></div><div class="grid two"><div class="card"><h3>Waiting and running, by kind</h3><div id="q-kinds"></div></div><div class="card"><h3>Finished in the last hour</h3><div id="q-recent"></div></div></div>
         <div class="toolbar"><select id="q-status"><option value="">All jobs</option><option value="queued">Waiting</option><option value="running">Running</option><option value="done">Done</option><option value="failed">Failed</option><option value="superseded">Superseded</option></select>
         <span class="grow"></span><button id="q-drain" class="btn small">Run waiting jobs now</button></div><div id="q-jobs"></div>`;
@@ -385,6 +391,32 @@
         $('qs-source').textContent = qs.updatedBy ? `last changed by ${qs.updatedBy} ${ago(qs.updatedAt)}` : 'using deployment defaults';
       };
       loadSettings().catch((e) => toast(e.message, true));
+      const RULE_NAMES = { 'workspace.run': 'Workspace · Run code', 'workspace.query': 'Workspace · MongoDB / SQL query', 'exam.run': 'Exam · Run / custom check / dry run', 'exam.query': 'Exam · MongoDB / SQL query', 'exam.submit': 'Exam · graded Submit' };
+      const loadLimits = async () => {
+        const rl = await api('/api/admin/rate-limits');
+        $('rl-enabled').checked = rl.enabled;
+        $('rl-source').textContent = rl.updatedBy ? `last changed by ${rl.updatedBy} ${ago(rl.updatedAt)}` : 'using defaults';
+        $('rl-rules').innerHTML = table([
+          { h: 'Action', f: ([k]) => `${esc(RULE_NAMES[k] || k)} <span class="small muted mono">${esc(k)}</span>` },
+          { h: 'Burst', f: ([k, r]) => `<input type="number" min="1" max="100" data-rule="${esc(k)}" data-field="burst" value="${r.burst}" style="width:80px">` },
+          { h: 'Refill (s per token)', f: ([k, r]) => `<input type="number" min="0.5" max="600" step="0.5" data-rule="${esc(k)}" data-field="every" value="${r.every}" style="width:90px">` },
+          { h: 'Sustained rate', f: ([, r]) => `${num(60 / r.every, 1)} / min` },
+          { h: '', f: ([, r]) => (r.custom ? pill('custom', 'info') : '') },
+        ], Object.entries(rl.rules || {}));
+        $('rl-blocked').innerHTML = table([
+          { h: 'User', f: (b) => (b.userId ? `<a href="#" data-user="${esc(b.userId)}">${esc(b.email || b.userId)}</a>` : '<span class="muted">anonymous</span>') },
+          { h: 'Endpoint', f: (b) => `<span class="mono">${esc(b.route)}</span>` }, { h: 'Blocked', num: 1, f: (b) => num(b.count) }, { h: 'Last', f: (b) => ago(b.last) },
+        ], rl.blockedLastHour || [], { empty: 'Nobody was rate-limited in the last hour.' });
+      };
+      loadLimits().catch((e) => toast(e.message, true));
+      $('rl-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const rules = {};
+        $('rl-rules').querySelectorAll('input[data-rule]').forEach((i) => { (rules[i.dataset.rule] = rules[i.dataset.rule] || {})[i.dataset.field] = Number(i.value); });
+        act(() => api('/api/admin/rate-limits', { method: 'POST', body: JSON.stringify({ enabled: $('rl-enabled').checked, rules }) }), 'Rate limits applied').then(loadLimits);
+      });
+      $('rl-reset').onclick = () => act(() => api('/api/admin/rate-limits', { method: 'POST', body: JSON.stringify({ enabled: true, rules: Object.fromEntries(Object.keys(RULE_NAMES).map((k) => [k, null])) }) }), 'Back to defaults').then(loadLimits);
+      $('view').addEventListener('click', (e) => { const u = e.target.closest('[data-user]'); if (u && u.dataset.user) { e.preventDefault(); openUser(u.dataset.user); } });
       $('qs-form').addEventListener('submit', (e) => {
         e.preventDefault();
         const body = { slots: Number($('qs-slots').value), leaseSeconds: Number($('qs-lease').value), maxAttempts: Number($('qs-tries').value), enabled: $('qs-enabled').checked };

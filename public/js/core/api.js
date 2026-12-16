@@ -1,6 +1,51 @@
 // ═══════════════════════════════════════════════════════════════════
 // API CORE
 // ═══════════════════════════════════════════════════════════════════
+// Rate limits: the server answers 429 {code:'RATE_LIMITED', retryAfter}. A
+// small banner at the top of the page says why, counts down, and the Run /
+// Submit buttons stay dimmed until a token is back (like LeetCode's
+// "You have attempted to run code too soon").
+const RateLimitNotice = (() => {
+  let timer = null, until = 0, node = null;
+  function ensure() {
+    if (node) return node;
+    node = document.createElement('div');
+    node.className = 'rl-notice';
+    node.setAttribute('role', 'alert');
+    node.innerHTML = '<span class="rl-icon" aria-hidden="true">!</span><div class="rl-text"><b class="rl-title">Too many requests</b><span class="rl-msg"></span></div><span class="rl-count"></span><button class="rl-close" aria-label="Dismiss">\u00d7</button><i class="rl-bar"></i>';
+    node.querySelector('.rl-close').addEventListener('click', () => hide(true));
+    document.body.appendChild(node);
+    return node;
+  }
+  function hide(keepCooldown) {
+    if (node) node.classList.remove('show');
+    if (!keepCooldown) { document.body.classList.remove('rl-cooldown'); clearInterval(timer); timer = null; }
+  }
+  function show(data) {
+    const seconds = Math.max(1, Number(data && data.retryAfter) || 1);
+    const what = /submit/i.test((data && data.error) || '') ? 'submitting' : /quer/i.test((data && data.error) || '') ? 'running queries' : 'running code';
+    until = Date.now() + seconds * 1000;
+    const n = ensure();
+    n.querySelector('.rl-msg').textContent = `You're ${what} too fast. Please wait before trying again.`;
+    const bar = n.querySelector('.rl-bar');
+    bar.style.transition = 'none'; bar.style.transform = 'scaleX(1)';
+    requestAnimationFrame(() => { bar.style.transition = `transform ${seconds}s linear`; bar.style.transform = 'scaleX(0)'; });
+    n.classList.add('show');
+    document.body.classList.add('rl-cooldown');
+    clearInterval(timer);
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left <= 0) { hide(false); return; }
+      n.querySelector('.rl-count').textContent = `${left}s`;
+    };
+    tick();
+    timer = setInterval(tick, 250);
+  }
+  const check = (data) => { if (data && data.code === 'RATE_LIMITED') show(data); return data; };
+  return { show, hide, check };
+})();
+window.RateLimitNotice = RateLimitNotice;
+
 // Every program run, query and graded submission is a job in the server's
 // execution queue. When all slots are busy the server answers
 // {status:'queued', jobId, position}; this follows the job (each check also
@@ -61,6 +106,7 @@ async function fetchAPI(url, opts = {}) {
       : `The server returned a non-JSON error response (HTTP ${r.status}).`;
     throw new Error(`${detail}${requestId ? ` Request ID: ${requestId}.` : ''} Check the API deployment logs.`);
   }
+  RateLimitNotice.check(parsed);
   if (parsed && parsed.status === 'queued' && parsed.jobId) return followJob(parsed, { signal: opts.signal, onProgress: opts.onProgress });
   return parsed;
 }

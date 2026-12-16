@@ -10023,6 +10023,19 @@ body.workspace-not-runnable .tbtn-run { display:none !important; }
 .cm-s-default span.cm-string.cm-mongo-op, .CodeMirror.cm-theme-default span.cm-string.cm-mongo-op { color:#ce9178 !important; }
 .CodeMirror-matchingbracket { color:inherit !important; outline:1px solid #888 !important; background:rgba(0,100,0,.1) !important; }
 
+/* Rate-limit notice: compact banner at the top centre, with a countdown. */
+.rl-notice{position:fixed;top:14px;left:50%;z-index:100000;display:flex;align-items:center;gap:12px;min-width:320px;max-width:min(560px,calc(100vw - 24px));
+  padding:11px 14px 13px;border-radius:10px;background:#2a1c10;border:1px solid #8a5a1c;color:#ffe2b8;box-shadow:0 10px 30px rgba(0,0,0,.45);
+  font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;transform:translate(-50%,-140%);opacity:0;transition:transform .22s ease,opacity .22s ease;overflow:hidden}
+.rl-notice.show{transform:translate(-50%,0);opacity:1}
+.rl-notice .rl-icon{flex:0 0 22px;height:22px;border-radius:50%;background:#f0a63a;color:#2a1c10;font-weight:800;display:grid;place-items:center}
+.rl-notice .rl-text{display:grid;gap:1px;flex:1}.rl-notice .rl-title{color:#ffc670;font-size:13px}
+.rl-notice .rl-count{font:600 15px/1 ui-monospace,Consolas,monospace;color:#ffc670;min-width:34px;text-align:right}
+.rl-notice .rl-close{background:none;border:0;color:#d9b88c;font-size:18px;cursor:pointer;padding:0 2px}
+.rl-notice .rl-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:#f0a63a;transform-origin:left;transform:scaleX(1)}
+body.rl-cooldown .tbtn-run,body.rl-cooldown #student-run-btn,body.rl-cooldown #student-submit-query-btn,body.rl-cooldown [data-rate-limited-action]{opacity:.45;pointer-events:none;cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){.rl-notice{transition:none}.rl-notice .rl-bar{transition:none!important}}
+
 </style>
 </head>
 <body>
@@ -10898,6 +10911,51 @@ let editor;
 // ═══════════════════════════════════════════════════════════════════
 // API CORE
 // ═══════════════════════════════════════════════════════════════════
+// Rate limits: the server answers 429 {code:'RATE_LIMITED', retryAfter}. A
+// small banner at the top of the page says why, counts down, and the Run /
+// Submit buttons stay dimmed until a token is back (like LeetCode's
+// "You have attempted to run code too soon").
+const RateLimitNotice = (() => {
+  let timer = null, until = 0, node = null;
+  function ensure() {
+    if (node) return node;
+    node = document.createElement('div');
+    node.className = 'rl-notice';
+    node.setAttribute('role', 'alert');
+    node.innerHTML = '<span class="rl-icon" aria-hidden="true">!</span><div class="rl-text"><b class="rl-title">Too many requests</b><span class="rl-msg"></span></div><span class="rl-count"></span><button class="rl-close" aria-label="Dismiss">\\u00d7</button><i class="rl-bar"></i>';
+    node.querySelector('.rl-close').addEventListener('click', () => hide(true));
+    document.body.appendChild(node);
+    return node;
+  }
+  function hide(keepCooldown) {
+    if (node) node.classList.remove('show');
+    if (!keepCooldown) { document.body.classList.remove('rl-cooldown'); clearInterval(timer); timer = null; }
+  }
+  function show(data) {
+    const seconds = Math.max(1, Number(data && data.retryAfter) || 1);
+    const what = /submit/i.test((data && data.error) || '') ? 'submitting' : /quer/i.test((data && data.error) || '') ? 'running queries' : 'running code';
+    until = Date.now() + seconds * 1000;
+    const n = ensure();
+    n.querySelector('.rl-msg').textContent = `You're ${what} too fast. Please wait before trying again.`;
+    const bar = n.querySelector('.rl-bar');
+    bar.style.transition = 'none'; bar.style.transform = 'scaleX(1)';
+    requestAnimationFrame(() => { bar.style.transition = `transform ${seconds}s linear`; bar.style.transform = 'scaleX(0)'; });
+    n.classList.add('show');
+    document.body.classList.add('rl-cooldown');
+    clearInterval(timer);
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left <= 0) { hide(false); return; }
+      n.querySelector('.rl-count').textContent = `${left}s`;
+    };
+    tick();
+    timer = setInterval(tick, 250);
+  }
+  const check = (data) => { if (data && data.code === 'RATE_LIMITED') show(data); return data; };
+  return { show, hide, check };
+})();
+window.RateLimitNotice = RateLimitNotice;
+
 // Every program run, query and graded submission is a job in the server's
 // execution queue. When all slots are busy the server answers
 // {status:'queued', jobId, position}; this follows the job (each check also
@@ -10958,6 +11016,7 @@ async function fetchAPI(url, opts = {}) {
       : `The server returned a non-JSON error response (HTTP ${r.status}).`;
     throw new Error(`${detail}${requestId ? ` Request ID: ${requestId}.` : ''} Check the API deployment logs.`);
   }
+  RateLimitNotice.check(parsed);
   if (parsed && parsed.status === 'queued' && parsed.jobId) return followJob(parsed, { signal: opts.signal, onProgress: opts.onProgress });
   return parsed;
 }
@@ -11281,6 +11340,7 @@ const ExecProgress = (() => {
   // (older deployments) are handled transparently.
   async function stream(url, body, options = {}) {
     const first = await streamOnce(url, body, options);
+    if (window.RateLimitNotice && first) window.RateLimitNotice.check(first.data);
     if (first && first.data && first.data.status === 'queued' && first.data.jobId && window.followJob) {
       const data = await window.followJob(first.data, options);
       const httpStatus = (data && data.__httpStatus) || first.httpStatus;
@@ -19075,6 +19135,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const res = await fetch(url, opts);
       let data = await res.json();
       if (res.status === 401 && data && data.code === 'AUTH_REQUIRED') requireSignInThenReload();
+      if (window.RateLimitNotice) window.RateLimitNotice.check(data);
       if (data && data.status === 'queued' && data.jobId && window.followJob && !options.noFollow) {
         data = await window.followJob(data, { signal: options.signal });
         if (data) delete data.__httpStatus;

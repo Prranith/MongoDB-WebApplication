@@ -117,7 +117,10 @@ def api_query():
     # Track analytics
     analytics_tracker.record_query_executed()
 
-    from api.routes.job_routes import run_job
+    from api.routes.job_routes import rate_limited, run_job
+    limited = rate_limited("workspace.query")
+    if limited:
+        return limited
     return run_job("playground_mongodb", {
         "query": raw_query,
         "limit": limit,
@@ -190,9 +193,12 @@ def api_snippets():
 @progress_stream
 def api_sandbox_run():
     """Execute playground code in the CodeLeaf built-in runtime (no external services)."""
-    from api.routes.job_routes import run_job
+    from api.routes.job_routes import rate_limited, run_job
     body = request.get_json(force=True, silent=True) or {}
     language = str(body.get("language", "python")).strip().lower()
+    limited = rate_limited("workspace.run")
+    if limited:
+        return limited
     return run_job("playground_code", {
         "language": language,
         "code": body.get("code", ""),

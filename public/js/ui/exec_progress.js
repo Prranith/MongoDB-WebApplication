@@ -109,6 +109,7 @@ const ExecProgress = (() => {
   // (older deployments) are handled transparently.
   async function stream(url, body, options = {}) {
     const first = await streamOnce(url, body, options);
+    if (window.RateLimitNotice && first) window.RateLimitNotice.check(first.data);
     if (first && first.data && first.data.status === 'queued' && first.data.jobId && window.followJob) {
       const data = await window.followJob(first.data, options);
       const httpStatus = (data && data.__httpStatus) || first.httpStatus;

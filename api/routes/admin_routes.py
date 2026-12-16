@@ -779,6 +779,37 @@ def admin_queue_settings_update():
     return jsonify(_json({"settings": updated}))
 
 
+@admin_bp.get("/api/admin/rate-limits")
+@_require_admin()
+def admin_rate_limits():
+    from services.shared import token_bucket
+    db = get_exam_db()
+    blocked = []
+    if db is not None:
+        since = datetime.fromtimestamp(_now().timestamp() - 3600, tz=timezone.utc)
+        blocked = _safe_call(lambda: list(db["request_log"].aggregate([
+            {"$match": {"status": 429, "at": {"$gte": since}}},
+            {"$group": {"_id": {"user": "$userId", "route": "$route"}, "email": {"$last": "$email"},
+                        "count": {"$sum": 1}, "last": {"$max": "$at"}}},
+            {"$sort": {"count": -1}}, {"$limit": 50}])), [])
+    return jsonify(_json({**token_bucket.snapshot(), "limits": token_bucket.LIMITS,
+                          "blockedLastHour": [{"userId": (b["_id"] or {}).get("user") or "", "route": (b["_id"] or {}).get("route"),
+                                               "email": b.get("email") or "", "count": b["count"], "last": b.get("last")} for b in blocked]}))
+
+
+@admin_bp.post("/api/admin/rate-limits")
+@_require_admin("super_admin", "operations_admin")
+def admin_rate_limits_update():
+    from services.shared import token_bucket
+    body = request.get_json(silent=True) or {}
+    try:
+        result = token_bucket.update_settings(body, by=g.admin.get("email", ""))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    _audit("admin_rate_limits", metadata=body)
+    return jsonify(_json(result))
+
+
 @admin_bp.post("/api/admin/queue/drain")
 @_require_admin("super_admin", "operations_admin")
 def admin_queue_drain():

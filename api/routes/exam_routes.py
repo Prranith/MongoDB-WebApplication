@@ -712,7 +712,11 @@ def api_exam_run_query(room_id: str):
         return _json_response({"status": "error", "error": "datasetIds and query are required"}, status=400)
 
     is_sql = body.get("queryType") == "sql" or body.get("type") == "sql"
-    from api.routes.job_routes import owner_id, run_job
+    from api.routes.job_routes import owner_id, rate_limited, run_job
+    student_id = str(body.get("studentId") or "")
+    limited = rate_limited("exam.query", f"{room_id}|{student_id or owner_id()}")
+    if limited:
+        return limited
     return run_job("exam_query", {"roomId": room_id, "datasetIds": dataset_ids, "query": query, "limit": limit, "sql": is_sql},
                    serial=f"run:{room_id}|{owner_id()}", meta={"roomId": room_id, "language": "sql" if is_sql else "mongodb"})
 
@@ -776,6 +780,10 @@ def _submit_through_queue(room_id, student_id, question_id, q_type, marks, body,
     if kind not in ("coding", "query", "sql"):
         return None
     dry = _truthy(body.get("dryRun"))
+    from api.routes.job_routes import rate_limited
+    limited = rate_limited("exam.run" if dry else "exam.submit", f"{room_id}|{student_id}")
+    if limited:
+        return limited
     clean = {k: v for k, v in body.items() if k not in ("studentId", "questionId", "marks")}
     response, http = run_job(
         "exam_submit",
@@ -1238,7 +1246,10 @@ def api_exam_run_code(room_id: str):
         if isinstance(stdins, list) and len(stdins) > 20:
             return _json_response({"status": "error", "error": "Too many execution inputs"}, status=400)
 
-        from api.routes.job_routes import run_job
+        from api.routes.job_routes import rate_limited, run_job
+        limited = rate_limited("exam.run", f"{room_id}|{student_id}")
+        if limited:
+            return limited
         return run_job("exam_run", {
             "roomId": room_id, "questionId": question_id, "language": language, "code": code,
             "mode": body.get("mode"), "stdins": stdins, "stdin": body.get("stdin", ""),
@@ -1289,7 +1300,10 @@ def api_exam_custom_verify(room_id: str, question_id: str):
             return _json_response({"status": "error", "error": "Exam is not live"}, status=403)
         language = str(body.get("language") or "python")
         code = str(body.get("code") or "")
-        from api.routes.job_routes import run_job
+        from api.routes.job_routes import rate_limited, run_job
+        limited = rate_limited("exam.run", f"{room_id}|{student_id}")
+        if limited:
+            return limited
         return run_job("exam_verify", {"roomId": room_id, "questionId": question_id, "language": language, "code": code, "stdin": stdin},
                        serial=f"run:{room_id}|{student_id}",
                        meta={"roomId": room_id, "studentId": student_id, "questionId": question_id, "language": language})

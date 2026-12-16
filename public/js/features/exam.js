@@ -1041,6 +1041,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const res = await fetch(url, opts);
       let data = await res.json();
       if (res.status === 401 && data && data.code === 'AUTH_REQUIRED') requireSignInThenReload();
+      if (window.RateLimitNotice) window.RateLimitNotice.check(data);
       if (data && data.status === 'queued' && data.jobId && window.followJob && !options.noFollow) {
         data = await window.followJob(data, { signal: options.signal });
         if (data) delete data.__httpStatus;
