@@ -1055,6 +1055,11 @@ async function runPlaygroundCode(language, code, stdin) {
       if (d.engine && engineLabels[d.engine]) appendExecutionCli(`[codeleaf] Executed by: ${engineLabels[d.engine]}`);
 
       saveToHistory(`${language.toUpperCase()} Code Run`, isError ? 'error' : 'ok', 0, duration);
+    } else if (d && d.code === 'RATE_LIMITED') {
+      // Not an execution failure: the program never ran.
+      const wait = Math.max(1, Number(d.retryAfter) || 1);
+      if (statEl) statEl.innerHTML = '<span class="rl-status">⏳ Rate limited</span>';
+      if (outView) outView.innerHTML = `<div class="out-rl">Too many runs in a short time. Your code was not run — try again in <b>${wait}s</b>.</div>`;
     } else {
       if (statEl) statEl.innerHTML = `<span style="color:var(--red)">✗ ${origin === 'local' ? 'Local runtime error' : 'Remote execution error'}</span> ${executionOriginInline(origin)}`;
       if (outView) {

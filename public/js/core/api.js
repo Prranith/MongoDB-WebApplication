@@ -64,7 +64,7 @@ const RateLimitNotice = (() => {
     node = document.createElement('div');
     node.className = 'rl-notice';
     node.setAttribute('role', 'alert');
-    node.innerHTML = '<span class="rl-icon" aria-hidden="true">!</span><div class="rl-text"><b class="rl-title">Too many requests</b><span class="rl-msg"></span></div><span class="rl-count"></span><button class="rl-close" aria-label="Dismiss">\u00d7</button><i class="rl-bar"></i>';
+    node.innerHTML = '<span class="rl-icon" aria-hidden="true">!</span><div class="rl-text"><b class="rl-title">Slow down</b><span class="rl-msg"></span></div><span class="rl-count"></span><button class="rl-close" aria-label="Dismiss">\u00d7</button><i class="rl-bar"></i>';
     node.querySelector('.rl-close').addEventListener('click', () => hide(true));
     document.body.appendChild(node);
     return node;
@@ -78,7 +78,7 @@ const RateLimitNotice = (() => {
     const what = /submit/i.test((data && data.error) || '') ? 'submitting' : /quer/i.test((data && data.error) || '') ? 'running queries' : 'running code';
     until = Date.now() + seconds * 1000;
     const n = ensure();
-    n.querySelector('.rl-msg').textContent = `You're ${what} too fast. Please wait before trying again.`;
+    n.querySelector('.rl-msg').textContent = `You're ${what} too fast — try again in`;
     const bar = n.querySelector('.rl-bar');
     bar.style.transition = 'none'; bar.style.transform = 'scaleX(1)';
     requestAnimationFrame(() => { bar.style.transition = `transform ${seconds}s linear`; bar.style.transform = 'scaleX(0)'; });

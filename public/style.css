@@ -9908,15 +9908,17 @@ body.workspace-not-runnable .tbtn-run { display:none !important; }
 .cm-s-default span.cm-string.cm-mongo-op, .CodeMirror.cm-theme-default span.cm-string.cm-mongo-op { color:#ce9178 !important; }
 .CodeMirror-matchingbracket { color:inherit !important; outline:1px solid #888 !important; background:rgba(0,100,0,.1) !important; }
 
-/* Rate-limit notice: compact banner at the top centre, with a countdown. */
-.rl-notice{position:fixed;top:14px;left:50%;z-index:100000;display:flex;align-items:center;gap:12px;min-width:320px;max-width:min(560px,calc(100vw - 24px));
-  padding:11px 14px 13px;border-radius:10px;background:#2a1c10;border:1px solid #8a5a1c;color:#ffe2b8;box-shadow:0 10px 30px rgba(0,0,0,.45);
-  font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;transform:translate(-50%,-140%);opacity:0;transition:transform .22s ease,opacity .22s ease;overflow:hidden}
+/* Rate-limit notice: slim pill at the top centre with a countdown. */
+.rl-notice{position:fixed;top:10px;left:50%;z-index:100000;display:flex;align-items:center;gap:8px;height:30px;max-width:calc(100vw - 24px);
+  padding:0 6px 0 10px;border-radius:999px;background:#2b2417;border:1px solid #6b5426;color:#f1dcb4;box-shadow:0 4px 14px rgba(0,0,0,.35);
+  font:12.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;white-space:nowrap;transform:translate(-50%,-60px);opacity:0;transition:transform .18s ease,opacity .18s ease;overflow:hidden}
 .rl-notice.show{transform:translate(-50%,0);opacity:1}
-.rl-notice .rl-icon{flex:0 0 22px;height:22px;border-radius:50%;background:#f0a63a;color:#2a1c10;font-weight:800;display:grid;place-items:center}
-.rl-notice .rl-text{display:grid;gap:1px;flex:1}.rl-notice .rl-title{color:#ffc670;font-size:13px}
-.rl-notice .rl-count{font:600 15px/1 ui-monospace,Consolas,monospace;color:#ffc670;min-width:34px;text-align:right}
-.rl-notice .rl-close{background:none;border:0;color:#d9b88c;font-size:18px;cursor:pointer;padding:0 2px}
-.rl-notice .rl-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:#f0a63a;transform-origin:left;transform:scaleX(1)}
+.rl-notice .rl-icon{flex:0 0 auto;width:14px;height:14px;border-radius:50%;background:#e0a23c;color:#2b2417;font:800 10px/14px system-ui;text-align:center}
+.rl-notice .rl-text{display:flex;gap:6px;align-items:center;overflow:hidden;text-overflow:ellipsis}
+.rl-notice .rl-title{color:#ffcf7a;font-weight:600}.rl-notice .rl-msg{color:#d9c7a3}
+.rl-notice .rl-count{font:600 12px/1 ui-monospace,Consolas,monospace;color:#ffcf7a;background:rgba(224,162,60,.14);padding:4px 7px;border-radius:999px}
+.rl-notice .rl-close{background:none;border:0;color:#b8a27a;font-size:15px;line-height:1;cursor:pointer;padding:2px 4px}.rl-notice .rl-close:hover{color:#fff}
+.rl-notice .rl-bar{position:absolute;left:0;right:0;bottom:0;height:2px;background:#e0a23c;transform-origin:left;transform:scaleX(1);opacity:.8}
 body.rl-cooldown .tbtn-run,body.rl-cooldown #student-run-btn,body.rl-cooldown #student-submit-query-btn,body.rl-cooldown [data-rate-limited-action]{opacity:.45;pointer-events:none;cursor:not-allowed}
+.out-rl{color:#e8c98a;padding:2px 0}.out-rl b{color:#ffcf7a}.rl-status{color:#e0a23c}
 @media (prefers-reduced-motion:reduce){.rl-notice{transition:none}.rl-notice .rl-bar{transition:none!important}}
