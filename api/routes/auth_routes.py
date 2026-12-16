@@ -167,7 +167,16 @@ def auth_search():
         return jsonify({"error": "Authentication database is not configured."}), 503
     import re
     pattern = re.compile(re.escape(query), re.IGNORECASE)
-    docs = db.users.find({"status": "active", "$or": [{"name": pattern}, {"college": pattern}, {"bio": pattern}]}).limit(25)
+    try:
+        limit = max(1, min(int(request.args.get("limit", 25)), 50))
+        offset = max(0, min(int(request.args.get("offset", 0)), 1000))
+    except (TypeError, ValueError):
+        limit, offset = 25, 0
+    docs = list(db.users.find({"status": "active", "$or": [{"name": pattern}, {"college": pattern}, {"bio": pattern}]},
+                              {"name": 1, "email": 1, "avatar": 1, "college": 1, "bio": 1, "links": 1})
+                .sort("_id", 1).skip(offset).limit(limit + 1))
+    has_more = len(docs) > limit
+    docs = docs[:limit]
     # Search is a public-profile feature: never return account email, phone,
     # provider identities, or verification/session metadata to other users.
     def public_profile(doc):
@@ -181,7 +190,8 @@ def auth_search():
             "bio": doc.get("bio", ""),
             "links": doc.get("links", []),
         }
-    return jsonify({"users": [current for current in (public_profile(doc) for doc in docs) if current]})
+    return jsonify({"users": [current for current in (public_profile(doc) for doc in docs) if current],
+                    "hasMore": has_more, "nextOffset": offset + limit if has_more else None})
 
 
 @auth_bp.get("/api/auth/profile/<user_id>")

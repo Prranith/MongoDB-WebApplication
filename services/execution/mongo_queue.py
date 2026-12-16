@@ -204,6 +204,10 @@ def jobs():
                 coll.create_index([("status", 1), ("leaseUntil", 1)], name="active_leases")
                 coll.create_index([("supersedeScope", 1), ("status", 1)], name="supersede")
                 coll.create_index([("finishedAt", -1)], name="recent")
+                coll.create_index([("createdAt", -1)], name="newest")
+                coll.create_index([("status", 1), ("createdAt", -1)], name="status_newest")
+                coll.create_index([("owner", 1), ("createdAt", -1)], name="owner_newest")
+                coll.create_index([("meta.roomId", 1), ("createdAt", -1)], name="room_newest")
                 coll.create_index("key", unique=True, name="submission_key")
                 coll.create_index("expireAt", expireAfterSeconds=0, name="expire")
                 _indexed = True
@@ -539,8 +543,18 @@ def stats(window_minutes: int = 15) -> dict:
     }
 
 
-def recent_jobs(limit: int = 100, status: str | None = None) -> list[dict]:
-    query = {"status": status} if status else {}
+def recent_jobs(limit: int = 100, status: str | None = None, *, owner: str = "", room_id: str = "",
+                before=None) -> list[dict]:
+    """Newest jobs first, filtered by indexed fields; ``before`` (createdAt) pages back."""
+    query: dict = {}
+    if status:
+        query["status"] = status
+    if owner:
+        query["owner"] = owner
+    if room_id:
+        query["meta.roomId"] = room_id
+    if before is not None:
+        query["createdAt"] = {"$lt": before}
     rows = jobs().find(query, {"payload": 0, "resultJson": 0}).sort("createdAt", -1).limit(max(1, min(limit, 500)))
     out = []
     for row in rows:

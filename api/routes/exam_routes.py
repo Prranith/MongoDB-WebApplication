@@ -705,8 +705,10 @@ def api_exam_run_query(room_id: str):
     if not dataset_ids and body.get("datasetId"):
         dataset_ids = [body.get("datasetId")]
     query = body.get("query", "").strip()
-    limit = int(body.get("limit", 100))
-    limit = max(1, min(limit, 100000))
+    try:
+        limit = max(1, min(int(body.get("limit", 100)), 1000))   # rows shown to a student per run
+    except (TypeError, ValueError):
+        limit = 100
 
     if not dataset_ids or not query:
         return _json_response({"status": "error", "error": "datasetIds and query are required"}, status=400)

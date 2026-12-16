@@ -22,6 +22,8 @@ from api.routes.progress_stream import progress_stream
 log = bind_component(get_logger(__name__), "database_api")
 
 database_bp = Blueprint("database_bp", __name__)
+# Largest result page a workspace query may return (the UI asks for <= 500).
+MAX_QUERY_RESULTS = 1000
 
 def _bson_safe(obj):
     """Serialize any BSON types to JSON-safe primitives."""
@@ -108,7 +110,10 @@ def api_query():
     """Execute a MongoDB shell query and return results."""
     body = request.get_json(force=True, silent=True) or {}
     raw_query = body.get("query", "").strip()
-    limit = int(body.get("limit", 100))
+    try:
+        limit = max(1, min(int(body.get("limit", 100)), MAX_QUERY_RESULTS))
+    except (TypeError, ValueError):
+        limit = 100
     custom_collections = body.get("custom_collections", {})
 
     if not raw_query:

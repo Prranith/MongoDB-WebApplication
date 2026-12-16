@@ -113,6 +113,7 @@ def record(request, response, duration_ms: float, user: dict | None, error: str 
         user = user or {}
         doc = {
             "at": datetime.now(timezone.utc),
+            "m": int(time.time() // 60),          # minute bucket, for cheap grouping
             "method": request.method,
             "path": request.path[:300],
             "route": _route_template(request)[:200],
@@ -230,69 +231,81 @@ def _percentile(values: list, pct: float):
     return values[index]
 
 
+SAMPLE_FOR_PERCENTILES = 5000
+
+
 def summary(window_minutes: int = 15) -> dict:
-    """Load, latency and errors over the last ``window_minutes``."""
+    """Load, latency and errors over the last ``window_minutes``.
+
+    Counts are grouped inside MongoDB (no rows are shipped to the app);
+    percentiles come from the newest 5,000 durations only.
+    """
     requests_coll, _ = _collections()
     if requests_coll is None:
         return {"available": False}
     now = datetime.now(timezone.utc)
     since = now - timedelta(minutes=window_minutes)
-    rows = list(requests_coll.find({"at": {"$gte": since}}, {"_id": 0, "at": 1, "status": 1, "ms": 1, "route": 1,
-                                                             "method": 1, "userId": 1}).limit(50000))
-    total = len(rows)
-    durations = [float(r.get("ms") or 0) for r in rows]
-    errors = [r for r in rows if int(r.get("status") or 0) >= 400]
-    server_errors = [r for r in errors if int(r.get("status") or 0) >= 500]
-    buckets: dict[str, dict] = {}
-    for minute in range(window_minutes):
-        stamp = (since + timedelta(minutes=minute + 1)).replace(second=0, microsecond=0)
-        buckets[stamp.strftime("%H:%M")] = {"t": stamp.isoformat(), "requests": 0, "errors": 0, "ms": []}
-    routes: dict[str, dict] = {}
-    statuses: dict[str, int] = {}
-    users = set()
-    for r in rows:
-        at = r["at"] if r["at"].tzinfo else r["at"].replace(tzinfo=timezone.utc)
-        bucket = buckets.get(at.strftime("%H:%M"))
-        status = int(r.get("status") or 0)
-        if bucket is not None:
-            bucket["requests"] += 1
-            bucket["errors"] += 1 if status >= 400 else 0
-            bucket["ms"].append(float(r.get("ms") or 0))
-        key = f"{r.get('method', '')} {r.get('route', '')}"
-        route = routes.setdefault(key, {"route": key, "count": 0, "errors": 0, "ms": []})
-        route["count"] += 1
-        route["errors"] += 1 if status >= 400 else 0
-        route["ms"].append(float(r.get("ms") or 0))
-        statuses[str(status)] = statuses.get(str(status), 0) + 1
-        if r.get("userId"):
-            users.add(r["userId"])
-    timeline = [{"t": b["t"], "requests": b["requests"], "errors": b["errors"],
-                 "p95": _percentile(b["ms"], 95), "avg": round(sum(b["ms"]) / len(b["ms"]), 1) if b["ms"] else None}
-                for b in buckets.values()]
-    route_rows = sorted(({"route": v["route"], "count": v["count"], "errors": v["errors"],
-                          "avgMs": round(sum(v["ms"]) / len(v["ms"]), 1), "p95Ms": _percentile(v["ms"], 95),
-                          "maxMs": max(v["ms"])} for v in routes.values()), key=lambda v: -v["count"])
+    match = {"$match": {"at": {"$gte": since}}}
+    is_error = {"$cond": [{"$gte": ["$status", 400]}, 1, 0]}
+    is_server_error = {"$cond": [{"$gte": ["$status", 500]}, 1, 0]}
+    totals = next(iter(requests_coll.aggregate([match, {"$group": {
+        "_id": None, "n": {"$sum": 1}, "errors": {"$sum": is_error}, "serverErrors": {"$sum": is_server_error},
+        "msSum": {"$sum": "$ms"}}}])), None) or {}
+    per_minute = {row["_id"]: row for row in requests_coll.aggregate([match, {"$group": {
+        "_id": "$m", "requests": {"$sum": 1}, "errors": {"$sum": is_error}, "msSum": {"$sum": "$ms"}}}])}
+    per_route = list(requests_coll.aggregate([match, {"$group": {
+        "_id": {"method": "$method", "route": "$route"}, "count": {"$sum": 1}, "errors": {"$sum": is_error},
+        "msSum": {"$sum": "$ms"}, "maxMs": {"$max": "$ms"}}}, {"$sort": {"count": -1}}, {"$limit": 40}]))
+    statuses = {str(row["_id"]): row["n"] for row in requests_coll.aggregate([match, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
+    users = next(iter(requests_coll.aggregate([
+        {"$match": {"at": {"$gte": since}, "userId": {"$nin": ["", None]}}},
+        {"$group": {"_id": "$userId"}}, {"$count": "n"}])), {}) or {}
+    sample = list(requests_coll.find({"at": {"$gte": since}}, {"_id": 0, "ms": 1, "m": 1, "method": 1, "route": 1})
+                  .sort("at", -1).limit(SAMPLE_FOR_PERCENTILES))
+    durations = [float(r.get("ms") or 0) for r in sample]
+    minute_ms: dict = {}
+    route_ms: dict = {}
+    for r in sample:
+        minute_ms.setdefault(r.get("m"), []).append(float(r.get("ms") or 0))
+        route_ms.setdefault(f"{r.get('method', '')} {r.get('route', '')}", []).append(float(r.get("ms") or 0))
+    first_minute = int(since.timestamp() // 60) + 1
+    timeline = []
+    for minute in range(first_minute, first_minute + window_minutes):
+        row = per_minute.get(minute) or {}
+        count = row.get("requests", 0)
+        timeline.append({"t": datetime.fromtimestamp(minute * 60, tz=timezone.utc).isoformat(), "requests": count,
+                         "errors": row.get("errors", 0), "p95": _percentile(minute_ms.get(minute, []), 95),
+                         "avg": round(row.get("msSum", 0) / count, 1) if count else None})
+    route_rows = []
+    for row in per_route:
+        name = f"{(row['_id'] or {}).get('method', '')} {(row['_id'] or {}).get('route', '')}"
+        route_rows.append({"route": name, "count": row["count"], "errors": row["errors"],
+                           "avgMs": round(row["msSum"] / row["count"], 1) if row["count"] else None,
+                           "p95Ms": _percentile(route_ms.get(name, []), 95), "maxMs": row.get("maxMs")})
+    total = int(totals.get("n") or 0)
+    errors = int(totals.get("errors") or 0)
     return {
         "available": True,
         "windowMinutes": window_minutes,
         "requests": total,
         "requestsPerMinute": round(total / max(1, window_minutes), 2),
-        "errors": len(errors),
-        "serverErrors": len(server_errors),
-        "errorRate": round(len(errors) / total * 100, 2) if total else 0.0,
-        "avgMs": round(sum(durations) / total, 1) if total else None,
+        "errors": errors,
+        "serverErrors": int(totals.get("serverErrors") or 0),
+        "errorRate": round(errors / total * 100, 2) if total else 0.0,
+        "avgMs": round(float(totals.get("msSum") or 0) / total, 1) if total else None,
         "p50Ms": _percentile(durations, 50),
         "p95Ms": _percentile(durations, 95),
         "p99Ms": _percentile(durations, 99),
-        "activeUsers": len(users),
+        "percentileSample": len(durations),
+        "activeUsers": int(users.get("n") or 0),
         "statuses": statuses,
         "timeline": timeline,
-        "routes": route_rows[:40],
+        "routes": route_rows,
         "slowest": sorted(route_rows, key=lambda v: -(v["p95Ms"] or 0))[:10],
     }
 
 
-def failures(limit: int = 200, user_id: str = "", path: str = "", status: str = "", hours: int = 24) -> dict:
+def failures(limit: int = 100, user_id: str = "", path: str = "", status: str = "", hours: int = 24, before: str = "") -> dict:
     requests_coll, _ = _collections()
     if requests_coll is None:
         return {"available": False, "items": [], "byUser": [], "byRoute": []}
@@ -309,7 +322,19 @@ def failures(limit: int = 200, user_id: str = "", path: str = "", status: str = 
     if path:
         import re
         query["path"] = re.compile(re.escape(path[:100]))
-    items = list(requests_coll.find(query, {"_id": 0}).sort("at", -1).limit(max(1, min(limit, 1000))))
+    limit = max(1, min(limit, 500))
+    page_query = dict(query)
+    if before:
+        try:
+            page_query["at"] = {"$gte": since, "$lt": datetime.fromisoformat(before.replace("Z", "+00:00"))}
+        except ValueError:
+            pass
+    items = list(requests_coll.find(page_query, {"_id": 0}).sort("at", -1).limit(limit + 1))
+    next_before = None
+    if len(items) > limit:
+        items = items[:limit]
+        last = items[-1]["at"]
+        next_before = (last if last.tzinfo else last.replace(tzinfo=timezone.utc)).isoformat()
     by_user = list(requests_coll.aggregate([
         {"$match": {"at": {"$gte": since}, "status": {"$gte": 400}}},
         {"$group": {"_id": "$userId", "email": {"$last": "$email"}, "name": {"$last": "$name"}, "count": {"$sum": 1},
@@ -325,6 +350,7 @@ def failures(limit: int = 200, user_id: str = "", path: str = "", status: str = 
         "available": True,
         "hours": hours,
         "items": items,
+        "nextBefore": next_before,
         "byUser": [{"userId": r["_id"] or "", "email": r.get("email") or "", "name": r.get("name") or "",
                     "count": r["count"], "serverErrors": r["serverErrors"], "last": r.get("last")} for r in by_user],
         "byRoute": [{"route": (r["_id"] or {}).get("route"), "status": (r["_id"] or {}).get("status"),

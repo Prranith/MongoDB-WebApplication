@@ -133,6 +133,27 @@
     return `<div id="${id}"><div class="tabs">${names.map(([k, l]) => `<button data-tab="${k}">${esc(l)}</button>`).join('')}</div><div class="tab-body" style="padding-top:14px"></div></div>`;
   }
 
+  // Cursor-paged lists: live refresh reloads only the first page; once the
+  // admin has loaded older pages, the list is left alone until Refresh.
+  const pages = {};
+  async function pagedList(name, fetchPage, render, { reset = false } = {}) {
+    const st = pages[name] || (pages[name] = { items: [], next: null, extended: false });
+    if (reset) Object.assign(st, { items: [], next: null, extended: false });
+    else if (st.extended) { render(st); return st; }
+    const d = await fetchPage(null);
+    Object.assign(st, { items: d.items, next: d.next });
+    render(st);
+    return st;
+  }
+  async function loadMore(name, fetchPage, render) {
+    const st = pages[name];
+    if (!st || !st.next) return;
+    const d = await fetchPage(st.next);
+    st.items = st.items.concat(d.items); st.next = d.next; st.extended = true;
+    render(st);
+  }
+  const moreButton = (id, st) => (st.next ? `<div style="text-align:center;margin-top:10px"><button class="btn" id="${id}">Load older</button></div>` : '');
+
   // ── Drawer ───────────────────────────────────────────────────────────────
   function openDrawer(title, html) { $('drawer-title').textContent = title; $('drawer-body').innerHTML = html; $('drawer').classList.remove('hidden'); }
   function closeDrawer() { $('drawer').classList.add('hidden'); $('tip').classList.add('hidden'); }
@@ -250,7 +271,7 @@
         if (t === 'sessions') return table([{ h: 'Created', f: (s) => when(s.createdAt) }, { h: 'Last seen', f: (s) => ago(s.lastSeenAt) }, { h: 'Expires', f: (s) => when(s.expiresAt) }, { h: 'Details', wrap: 1, f: (s) => `<span class="small muted">${esc(s.userAgent || s.ip || '')}</span>` }], d.sessions || [], { empty: 'No sessions' });
         return table([{ h: 'When', f: (e) => when(e.createdAt) }, { h: 'Event', f: (e) => esc(e.type || e.event || e.action) }, { h: 'Outcome', f: (e) => esc(dash(e.outcome || e.status)) }, { h: 'Detail', wrap: 1, f: (e) => `<span class="small mono">${esc(JSON.stringify(e).slice(0, 300))}</span>` }], d.authEvents || [], { empty: 'No events' });
       })}`;
-    $('drawer-body').addEventListener('click', (e) => { const a2 = e.target.closest('[data-exam]'); if (a2) { e.preventDefault(); openExam(a2.dataset.exam); } const j = e.target.closest('[data-job]'); if (j) { e.preventDefault(); openJob(j.dataset.job); } });
+    $('drawer-body').onclick = (e) => { const a2 = e.target.closest('[data-exam]'); if (a2) { e.preventDefault(); openExam(a2.dataset.exam); } const j = e.target.closest('[data-job]'); if (j) { e.preventDefault(); openJob(j.dataset.job); } };
     $('ua-signout').onclick = () => act(() => api(`/api/admin/users/${id}/sign-out`, { method: 'POST' }), 'Signed out');
     $('ua-status').onclick = () => act(() => api(`/api/admin/users/${id}/status`, { method: 'POST', body: JSON.stringify({ status: u.status === 'suspended' ? 'active' : 'suspended' }) }), 'Status updated').then(() => openUser(id));
     $('ua-delete').onclick = () => { if (confirm(`Permanently delete ${u.email}?`)) act(() => api(`/api/admin/users/${id}`, { method: 'DELETE' }), 'User deleted').then(closeDrawer); };
@@ -274,11 +295,15 @@
     if (first || !$('e-list')) {
       $('view').innerHTML = `<div class="toolbar"><select id="e-status"><option value="active">Active (live + waiting)</option><option value="live">Live</option><option value="waiting">Waiting</option><option value="ended">Ended</option><option value="">All</option></select><span id="e-count" class="muted small"></span></div><div id="e-list"></div>`;
       $('e-status').value = S.filters.estatus ?? 'active';
-      $('e-status').addEventListener('change', () => { S.filters.estatus = $('e-status').value; exams(false); });
+      $('e-status').addEventListener('change', () => { S.filters.estatus = $('e-status').value; exams(true); });
     }
-    const d = await api(`/api/admin/exams?status=${encodeURIComponent(S.filters.estatus ?? 'active')}&limit=300`);
-    const rows = d.items || [];
-    $('e-count').textContent = `${rows.length} rooms`;
+    const fetchPage = async (before) => {
+      const d = await api(`/api/admin/exams?status=${encodeURIComponent(S.filters.estatus ?? 'active')}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ''}`);
+      return { items: d.items || [], next: d.meta && d.meta.hasMore ? d.meta.nextBefore : null };
+    };
+    const render = (st) => {
+    const rows = st.items;
+    $('e-count').textContent = `${rows.length} rooms${st.next ? ' (more available)' : ''}`;
     slot('e-list', table([
       { h: 'Room', f: (r) => `<span class="mono">${esc(r.id)}</span>` }, { h: 'Title', f: (r) => `<b>${esc(r.title)}</b>` },
       { h: 'Status', f: (r) => pill(r.status, tone(r.status)) }, { h: 'Mentor', f: (r) => esc(r.mentor.name || r.mentor.email || r.mentorId) },
@@ -286,12 +311,16 @@
       { h: 'Removed', num: 1, f: (r) => num(r.kicked) }, { h: 'Questions', f: (r) => `${num(r.questionCount)} <span class="small muted">${esc(r.questionTypes.join(', '))}</span>` },
       { h: 'Duration', num: 1, f: (r) => `${esc(dash(r.duration))} min` }, { h: 'Started', f: (r) => when(r.startedAt) }, { h: 'Created', f: (r) => when(r.createdAt) },
       { h: 'Proctoring', f: (r) => `${r.fullscreenMode ? pill('fullscreen', 'info') : ''} ${r.blockCopyPaste ? pill('no paste', 'info') : ''}` },
-    ], rows, { onClick: true, empty: 'No exam rooms in this state.' }));
+    ], rows, { onClick: true, empty: 'No exam rooms in this state.' }) + moreButton('e-more', st));
     bindRows('e-list', rows, (r) => openExam(r.id));
+    if ($('e-more')) $('e-more').onclick = () => loadMore('exams', fetchPage, render).catch((e) => toast(e.message, true));
+    };
+    await pagedList('exams', fetchPage, render, { reset: first });
   }
-  async function openExam(id) {
-    openDrawer(`Exam ${id}`, '<div class="empty">Loading…</div>');
-    const d = await api(`/api/admin/exams/${encodeURIComponent(id)}`);
+  async function openExam(id, page = 1, q = '') {
+    if (page === 1 && !q) openDrawer(`Exam ${id}`, '<div class="empty">Loading…</div>');
+    const d = await api(`/api/admin/exams/${encodeURIComponent(id)}?page=${page}&limit=25&q=${encodeURIComponent(q)}`);
+    const pg = d.participantPage || { page: 1, pages: 1, total: (d.participants || []).length };
     const r = d.room || {}, t = d.telemetry || {};
     $('drawer-title').textContent = `${r.title || 'Exam'} · ${id}`;
     const qmap = Object.fromEntries((d.questions || []).map((q) => [String(q.id), q]));
@@ -303,8 +332,16 @@
         <button class="btn small" id="ex-end">End exam</button><button class="btn small danger" id="ex-del">Delete exam</button></div>
       ${tabs('exam-tabs', [['students', 'Students & code'], ['questions', 'Questions'], ['media', 'Media'], ['datasets', 'Datasets'], ['jobs', 'Execution jobs'], ['audit', 'Paper audit'], ['room', 'Room settings']], (tab) => {
         if (tab === 'students') {
-          if (!(d.participants || []).length) return '<div class="empty">No students joined.</div>';
-          return d.participants.map((p) => `<details><summary><b>${esc(p.name)}</b> <span class="muted">${esc(p.rollNo || '')} ${esc(p.branch || '')} ${esc(p.section || '')}</span>
+          const pager = `<div class="toolbar" style="margin-bottom:8px"><input id="ex-q" placeholder="Search name or roll no" value="${esc(q)}">
+            <span class="muted small grow">${num(pg.total)} students · page ${pg.page} of ${pg.pages}</span>
+            <button class="btn small" id="ex-prev" ${pg.page <= 1 ? 'disabled' : ''}>‹ Prev</button><button class="btn small" id="ex-next" ${pg.page >= pg.pages ? 'disabled' : ''}>Next ›</button></div>`;
+          setTimeout(() => {
+            if ($('ex-prev')) $('ex-prev').onclick = () => openExam(id, pg.page - 1, q).catch((e) => toast(e.message, true));
+            if ($('ex-next')) $('ex-next').onclick = () => openExam(id, pg.page + 1, q).catch((e) => toast(e.message, true));
+            if ($('ex-q')) $('ex-q').onchange = () => openExam(id, 1, $('ex-q').value).catch((e) => toast(e.message, true));
+          }, 0);
+          if (!(d.participants || []).length) return pager + '<div class="empty">No students match.</div>';
+          return pager + d.participants.map((p) => `<details><summary><b>${esc(p.name)}</b> <span class="muted">${esc(p.rollNo || '')} ${esc(p.branch || '')} ${esc(p.section || '')}</span>
               ${pill(`score ${dash(p.score)}`, 'info')} ${pill(`${num(p.submissionCount)} answers`)} ${p.kicked ? pill('removed', 'bad') : p.finished ? pill('finished') : pill('writing', 'good')}
               ${(p.fullscreenExits || p.copyPasteAttempts) ? pill(`${num(p.fullscreenExits || 0)} exits · ${num(p.copyPasteAttempts || 0)} pastes`, 'warn') : ''}</summary><div class="inner">
               <dl class="kv">${Object.entries(p).filter(([k]) => !['submissions'].includes(k)).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${typeof v === 'object' && v !== null ? esc(JSON.stringify(v)) : esc(dash(v))}</dd>`).join('')}</dl>
@@ -324,7 +361,7 @@
         if (tab === 'audit') return (r.paperAudit || []).length ? json(r.paperAudit) : '<div class="empty">No paper changes recorded.</div>';
         return json({ ...r, paperAudit: undefined });
       })}`;
-    $('drawer-body').addEventListener('click', (e) => { const j = e.target.closest('[data-job]'); if (j) { e.preventDefault(); openJob(j.dataset.job); } });
+    $('drawer-body').onclick = (e) => { const j = e.target.closest('[data-job]'); if (j) { e.preventDefault(); openJob(j.dataset.job); } };
     $('ex-end').onclick = () => { if (confirm('End this exam for everyone now?')) act(() => api(`/api/admin/exams/${id}/complete`, { method: 'POST' }), 'Exam ended').then(() => openExam(id)); };
     $('ex-del').onclick = () => { if (confirm('Permanently delete this exam, its submissions and media?')) act(() => api(`/api/admin/exams/${id}`, { method: 'DELETE' }), 'Exam deleted').then(closeDrawer); };
   }
@@ -334,18 +371,25 @@
     if (first || !$('m-list')) {
       $('view').innerHTML = `<div class="toolbar"><select id="m-status"><option value="open">Open</option><option value="closed">Closed</option><option value="">All</option></select><span id="m-count" class="muted small"></span></div><div id="m-list"></div>`;
       $('m-status').value = S.filters.mstatus ?? 'open';
-      $('m-status').addEventListener('change', () => { S.filters.mstatus = $('m-status').value; meetings(false); });
+      $('m-status').addEventListener('change', () => { S.filters.mstatus = $('m-status').value; meetings(true); });
     }
-    const d = await api(`/api/admin/meetings?status=${encodeURIComponent(S.filters.mstatus ?? 'open')}`);
-    const rows = d.items || [];
-    $('m-count').textContent = `${rows.length} rooms`;
+    const fetchPage = async (before) => {
+      const d = await api(`/api/admin/meetings?status=${encodeURIComponent(S.filters.mstatus ?? 'open')}&limit=50${before ? `&before=${encodeURIComponent(before)}` : ''}`);
+      return { items: d.items || [], next: d.meta && d.meta.hasMore ? d.meta.nextBefore : null };
+    };
+    const render = (st) => {
+    const rows = st.items;
+    $('m-count').textContent = `${rows.length} rooms${st.next ? ' (more available)' : ''}`;
     slot('m-list', table([
       { h: 'Room', f: (m) => `<span class="mono">${esc(m.id)}</span>` }, { h: 'Title', f: (m) => `<b>${esc(m.title)}</b>` },
       { h: 'State', f: (m) => pill(m.isOpen ? 'open' : 'closed', m.isOpen ? 'good' : '') }, { h: 'Host', f: (m) => esc(m.hostName || m.owner.name || m.owner.email || m.ownerAccountId) },
       { h: 'Participants', num: 1, f: (m) => num(m.participantCount) }, { h: 'Who', wrap: 1, f: (m) => `<span class="small">${esc(m.participants.map((p) => p.name || p.displayName || p.peerId).join(', '))}</span>` },
       { h: 'Last active', f: (m) => ago(m.activeAt) }, { h: 'Created', f: (m) => when(m.createdAt) },
-    ], rows, { onClick: true, empty: 'No meeting rooms in this state.' }));
+    ], rows, { onClick: true, empty: 'No meeting rooms in this state.' }) + moreButton('m-more', st));
     bindRows('m-list', rows, (m) => openMeeting(m.id));
+    if ($('m-more')) $('m-more').onclick = () => loadMore('meetings', fetchPage, render).catch((e) => toast(e.message, true));
+    };
+    await pagedList('meetings', fetchPage, render, { reset: first });
   }
   async function openMeeting(id) {
     openDrawer(`Meeting ${id}`, '<div class="empty">Loading…</div>');
@@ -384,7 +428,7 @@
         <div class="toolbar"><select id="q-status"><option value="">All jobs</option><option value="queued">Waiting</option><option value="running">Running</option><option value="done">Done</option><option value="failed">Failed</option><option value="superseded">Superseded</option></select>
         <span class="grow"></span><button id="q-drain" class="btn small">Run waiting jobs now</button></div><div id="q-jobs"></div>`;
       $('q-status').value = S.filters.qstatus || '';
-      $('q-status').addEventListener('change', () => { S.filters.qstatus = $('q-status').value; queue(false); });
+      $('q-status').addEventListener('change', () => { S.filters.qstatus = $('q-status').value; queue(true); });
       const loadSettings = async () => {
         const qs = (await api('/api/admin/queue/settings')).settings;
         $('qs-slots').value = qs.slots; $('qs-lease').value = qs.leaseSeconds; $('qs-tries').value = qs.maxAttempts; $('qs-enabled').checked = qs.enabled;
@@ -427,14 +471,23 @@
       $('q-drain').onclick = () => act(() => api('/api/admin/queue/drain', { method: 'POST' }), 'Drain started');
       $('q-jobs').addEventListener('click', (e) => { const j = e.target.closest('[data-job]'); if (j) { e.preventDefault(); openJob(j.dataset.job); } });
     }
-    const d = await api(`/api/admin/queue?window=60&status=${encodeURIComponent(S.filters.qstatus || '')}`);
+    const d = await api(`/api/admin/queue?window=60&limit=50&status=${encodeURIComponent(S.filters.qstatus || '')}`);
     const s = d.stats || {}, bs = s.byStatus || {};
     slot('q-kpis', [kpi('Slots busy', `${num(s.runningNow)} / ${num(s.slots)}`, bar((s.runningNow || 0) / Math.max(1, s.slots || 1))), kpi('Waiting', num(s.queued), `oldest ${dur(s.oldestWaitingSeconds)}`, s.queued > 50 ? 'warn' : ''),
       kpi('Throughput', `${num(s.throughputPerMinute, 1)}/min`, `${num(s.finishedInWindow)} in ${s.windowMinutes} min`), kpi('Done (kept 3 days)', num(bs.done)), kpi('Failed', num(bs.failed), '', bs.failed ? 'bad' : ''), kpi('Superseded', num(bs.superseded)),
       kpi('Queue', d.enabled ? pill('enabled', 'good') : pill('disabled', 'warn'), `lease ${s.settings && s.settings.leaseSeconds}s · ${s.settings && s.settings.maxAttempts} tries`)].join(''));
     slot('q-kinds', table([{ h: 'Kind', f: (x) => esc(x[0]) }, { h: 'Running', num: 1, f: (x) => num(x[1].running || 0) }, { h: 'Waiting', num: 1, f: (x) => num(x[1].queued || 0) }], Object.entries(s.activeByKind || {}), { empty: 'Queue is idle.' }));
     slot('q-recent', table([{ h: 'Kind', f: (x) => esc(x.kind) }, { h: 'Status', f: (x) => pill(x.status, tone(x.status)) }, { h: 'Count', num: 1, f: (x) => num(x.count) }, { h: 'Avg wait', num: 1, f: (x) => ms(x.avgWaitMs) }, { h: 'Max wait', num: 1, f: (x) => ms(x.maxWaitMs) }, { h: 'Avg run', num: 1, f: (x) => ms(x.avgRunMs) }, { h: 'Max run', num: 1, f: (x) => ms(x.maxRunMs) }], s.recent || [], { empty: 'Nothing finished in this window.' }));
-    slot('q-jobs', jobsTable(d.jobs || []));
+    const fetchJobs = async (before) => {
+      if (!before) return { items: d.jobs || [], next: d.hasMore ? d.nextBefore : null };
+      const more = await api(`/api/admin/queue?window=60&limit=50&status=${encodeURIComponent(S.filters.qstatus || '')}&before=${encodeURIComponent(before)}`);
+      return { items: more.jobs || [], next: more.hasMore ? more.nextBefore : null };
+    };
+    const renderJobs = (st) => {
+      slot('q-jobs', jobsTable(st.items) + moreButton('q-more', st));
+      if ($('q-more')) $('q-more').onclick = () => loadMore('jobs', fetchJobs, renderJobs).catch((e) => toast(e.message, true));
+    };
+    await pagedList('jobs', fetchJobs, renderJobs, { reset: first });
   }
   async function openJob(id) {
     openDrawer(`Job ${id}`, '<div class="empty">Loading…</div>');
@@ -459,7 +512,7 @@
         <div class="card"><h3>Slowest endpoints (p95)</h3><div id="r-slow"></div></div>
         <div class="toolbar"><select id="r-status"><option value="">All failures</option><option value="5xx">Server errors (5xx)</option><option value="4xx">Client errors (4xx)</option></select>
           <input id="r-path" placeholder="Path contains…"><input id="r-user" placeholder="User id"><select id="r-hours"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="168">7 days</option></select></div><div id="r-log"></div>`;
-      ['r-status', 'r-path', 'r-user', 'r-hours'].forEach((k) => { const n = $(k); if (S.filters[k]) n.value = S.filters[k]; n.addEventListener('change', () => { S.filters[k] = n.value; requests(false); }); });
+      ['r-status', 'r-path', 'r-user', 'r-hours'].forEach((k) => { const n = $(k); if (S.filters[k]) n.value = S.filters[k]; n.addEventListener('change', () => { S.filters[k] = n.value; requests(true); }); });
       $('view').addEventListener('click', (e) => { const u = e.target.closest('[data-user]'); if (u && u.dataset.user) { e.preventDefault(); openUser(u.dataset.user); } });
     }
     const qs = new URLSearchParams({ window: 60, status: S.filters['r-status'] || '', path: S.filters['r-path'] || '', userId: S.filters['r-user'] || '', hours: S.filters['r-hours'] || 24 });
@@ -475,7 +528,16 @@
     slot('r-users', table([{ h: 'User', f: (u) => (u.userId ? `<a href="#" data-user="${esc(u.userId)}">${esc(u.name || u.email || u.userId)}</a><div class="small muted">${esc(u.email)}</div>` : '<span class="muted">anonymous</span>') }, { h: 'Failed', num: 1, f: (u) => num(u.count) }, { h: '5xx', num: 1, f: (u) => num(u.serverErrors) }, { h: 'Last', f: (u) => ago(u.last) }], f.byUser || [], { empty: 'No failed requests.' }));
     slot('r-routes', table([{ h: 'Endpoint', f: (x) => `<span class="mono">${esc(x.route)}</span>` }, { h: 'Status', f: (x) => pill(x.status, x.status >= 500 ? 'bad' : 'warn') }, { h: 'Count', num: 1, f: (x) => num(x.count) }, { h: 'Last', f: (x) => ago(x.last) }], f.byRoute || [], { empty: 'No failed requests.' }));
     slot('r-slow', routesTable(s.slowest || []));
-    slot('r-log', requestLog(f.items || []));
+    const fetchLog = async (before) => {
+      if (!before) return { items: f.items || [], next: f.nextBefore || null };
+      const more = await api(`/api/admin/requests?${qs}&before=${encodeURIComponent(before)}`);
+      return { items: (more.failures || {}).items || [], next: (more.failures || {}).nextBefore || null };
+    };
+    const renderLog = (st) => {
+      slot('r-log', requestLog(st.items) + moreButton('r-more', st));
+      if ($('r-more')) $('r-more').onclick = () => loadMore('failures', fetchLog, renderLog).catch((e) => toast(e.message, true));
+    };
+    await pagedList('failures', fetchLog, renderLog, { reset: first });
   }
 
   // ── Services ─────────────────────────────────────────────────────────────

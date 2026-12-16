@@ -8,7 +8,10 @@ sql_bp = Blueprint("sql_bp", __name__)
 def run_sql():
     body = request.get_json(silent=True) or {}
     query = body.get("query", "")
-    limit = body.get("limit", 500)
+    try:
+        limit = max(1, min(int(body.get("limit", 500)), 1000))   # result rows per run
+    except (TypeError, ValueError):
+        limit = 500
     tables = body.get("tables")
     from api.routes.job_routes import rate_limited, run_job
     limited = rate_limited("workspace.query")

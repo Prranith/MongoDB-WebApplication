@@ -261,6 +261,24 @@ def _queue():
 LIVE_EXAM = ("live", "started", "running")
 
 
+def _page_size(default=50, maximum=200):
+    try:
+        return max(1, min(int(request.args.get("limit", default)), maximum))
+    except (TypeError, ValueError):
+        return default
+
+
+def _before_datetime():
+    raw = str(request.args.get("before") or "").strip()
+    if not raw:
+        return None
+    try:
+        value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
 def _object_id(value):
     try:
         return ObjectId(str(value))
@@ -415,7 +433,7 @@ def admin_user_detail(user_id):
         meeting_rows = [{"id": m.get("roomId") or m["_id"], "title": m.get("roomTitle"), "isOpen": m.get("isOpen"),
                          "createdAt": m.get("createdAt"), "endedAt": m.get("endedAt")}
                         for m in meetings.find({"ownerAccountId": user_id}, {"roomTitle": 1, "roomId": 1, "isOpen": 1, "createdAt": 1, "endedAt": 1}).limit(100)]
-    jobs = _safe_call(lambda: [j for j in _queue().recent_jobs(500) if j["owner"] == f"user:{user_id}"][:100], [])
+    jobs = _safe_call(lambda: _queue().recent_jobs(100, owner=f"user:{user_id}"), [])
     activity = _safe_call(lambda: request_metrics.user_activity(user_id), {})
     return jsonify(_json({
         "user": doc, "sessions": sessions, "identities": identities, "authEvents": events,
@@ -495,13 +513,15 @@ def admin_exams():
         query = {"status": {"$in": list(LIVE_EXAM) + ["waiting"]}}
     elif status:
         query = {"status": status}
-    try:
-        limit = max(1, min(int(request.args.get("limit", 100)), 500))
-    except (TypeError, ValueError):
-        limit = 100
+    limit = _page_size(50, 200)
+    before = str(request.args.get("before") or "")
+    if before:
+        query = {"$and": [query, {"createdAt": {"$lt": before}}]} if query else {"createdAt": {"$lt": before}}
     docs = list(rooms.find(query, {"title": 1, "status": 1, "mentorId": 1, "createdAt": 1, "startedAt": 1, "endedAt": 1,
                                    "duration": 1, "questions": 1, "fullscreenMode": 1, "blockCopyPaste": 1, "scheduledStart": 1,
-                                   "capacity": 1, "maxStudents": 1}).sort("createdAt", -1).limit(limit))
+                                   "capacity": 1, "maxStudents": 1}).sort("createdAt", -1).limit(limit + 1))
+    has_more = len(docs) > limit
+    docs = docs[:limit]
     members = _members_collection()
     stats = {}
     if members is not None and docs:
@@ -530,7 +550,8 @@ def admin_exams():
             "submissions": row.get("answered", 0), "kicked": row.get("kicked", 0),
             "fullscreenMode": doc.get("fullscreenMode") in ("1", 1, True), "blockCopyPaste": doc.get("blockCopyPaste") in ("1", 1, True),
         })
-    return jsonify(_json({"items": items, "meta": {"count": len(items), "asOf": _now()}}))
+    next_before = str(docs[-1].get("createdAt") or "") if has_more and docs else None
+    return jsonify(_json({"items": items, "meta": {"count": len(items), "hasMore": has_more, "nextBefore": next_before, "asOf": _now()}}))
 
 
 @admin_bp.get("/api/admin/exams/<room_id>")
@@ -545,24 +566,40 @@ def admin_exam_detail(room_id):
         return jsonify({"error": "Exam room not found"}), 404
     questions = _loads(doc.get("questions"), [])
     question_titles = {str(q.get("id")): q.get("title") or q.get("name") or q.get("id") for q in questions if isinstance(q, dict)}
-    participants = []
-    for member in list_member_rows(room_key, include_submissions=True):
+    # All students in compact form (no answers) for counts and ordering; the
+    # answers and code are loaded only for the page being viewed.
+    everyone = []
+    for member in list_member_rows(room_key, include_submissions=False):
         parsed = _loads(member.get("participant"), {})
         if not parsed and member.get("participant") is None:
             continue
-        submissions = _loads(member.get("submissions"), {})
-        normalized = []
-        for question_id, submission in submissions.items():
-            entry = _loads(submission, {"raw": str(submission)}) if not isinstance(submission, dict) else submission
-            normalized.append({"questionId": question_id, "questionTitle": question_titles.get(str(question_id), question_id), **_json(entry)})
-        participants.append({
+        everyone.append({
             "studentId": member["sid"], **_json(parsed),
             "score": member.get("scoreRaw", member.get("score")), "answered": member.get("subAnswered"),
             "correct": member.get("subCorrect"), "lastSubmissionAt": member.get("subLast"),
             "kicked": _loads(member.get("kicked"), member.get("kicked")) or None,
-            "submissions": normalized, "submissionCount": len(normalized),
         })
-    participants.sort(key=lambda p: -(float(p.get("score") or 0)))
+    everyone.sort(key=lambda p: -(float(p.get("score") or 0)))
+    search = str(request.args.get("q") or "").strip().lower()
+    listed = [p for p in everyone if not search or search in str(p.get("name", "")).lower() or search in str(p.get("rollNo", "")).lower()]
+    page_size = _page_size(25, 100)
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+    except (TypeError, ValueError):
+        page = 1
+    participants = listed[(page - 1) * page_size: page * page_size]
+    members = _members_collection()
+    answers = {}
+    if members is not None and participants:
+        for row in members.find({"room": room_key, "sid": {"$in": [p["studentId"] for p in participants]}}, {"sid": 1, "submissions": 1}):
+            answers[row["sid"]] = _loads(row.get("submissions"), {})
+    for p in participants:
+        normalized = []
+        for question_id, submission in (answers.get(p["studentId"]) or {}).items():
+            entry = _loads(submission, {"raw": str(submission)}) if not isinstance(submission, dict) else submission
+            normalized.append({"questionId": question_id, "questionTitle": question_titles.get(str(question_id), question_id), **_json(entry)})
+        p["submissions"] = normalized
+        p["submissionCount"] = len(normalized)
     datasets = _loads(doc.get("datasets"), [])
     dataset_rows = []
     for ds in datasets if isinstance(datasets, list) else []:
@@ -580,7 +617,7 @@ def admin_exam_detail(room_id):
             media.append({"id": str(m["_id"]), "questionId": m.get("questionId"), "questionTitle": question_titles.get(str(m.get("questionId")), m.get("questionId")),
                           "filename": m.get("filename"), "contentType": m.get("contentType"), "size": m.get("size"),
                           "createdAt": m.get("createdAt"), "url": f"/api/admin/exams/{room_key}/media/{m['_id']}"})
-    jobs = _safe_call(lambda: [j for j in _queue().recent_jobs(500) if (j.get("meta") or {}).get("roomId") == room_key][:200], [])
+    jobs = _safe_call(lambda: _queue().recent_jobs(100, room_id=room_key), [])
     mentor = _user_names([doc.get("mentorId")]).get(str(doc.get("mentorId") or ""), {})
     hidden = {"questions", "datasets", "hostToken"}
     room = {k: v for k, v in doc.items() if k not in hidden and not str(k).startswith(
@@ -589,16 +626,18 @@ def admin_exam_detail(room_id):
     answers = {str(k)[len("q_answer:"):]: _loads(v, v) for k, v in doc.items() if str(k).startswith("q_answer:")}
     return jsonify(_json({
         "room": room, "mentor": mentor, "questions": questions, "frozenAnswers": answers,
-        "participants": participants, "datasets": dataset_rows, "media": media, "jobs": jobs,
+        "participants": participants,
+        "participantPage": {"page": page, "pageSize": page_size, "total": len(listed), "pages": max(1, -(-len(listed) // page_size))},
+        "datasets": dataset_rows, "media": media, "jobs": jobs,
         "telemetry": {
-            "participants": len(participants),
-            "submissionCount": sum(p["submissionCount"] for p in participants),
-            "finished": sum(1 for p in participants if p.get("finished")),
-            "kicked": sum(1 for p in participants if p.get("kicked")),
-            "flagged": sum(1 for p in participants if (p.get("fullscreenExits") or 0) + (p.get("copyPasteAttempts") or 0) > 0),
-            "fullscreenExits": sum(int(p.get("fullscreenExits") or 0) for p in participants),
-            "copyPasteAttempts": sum(int(p.get("copyPasteAttempts") or 0) for p in participants),
-            "averageScore": round(sum(float(p.get("score") or 0) for p in participants) / len(participants), 2) if participants else None,
+            "participants": len(everyone),
+            "submissionCount": sum(int(p.get("answered") or 0) for p in everyone),
+            "finished": sum(1 for p in everyone if p.get("finished")),
+            "kicked": sum(1 for p in everyone if p.get("kicked")),
+            "flagged": sum(1 for p in everyone if (p.get("fullscreenExits") or 0) + (p.get("copyPasteAttempts") or 0) > 0),
+            "fullscreenExits": sum(int(p.get("fullscreenExits") or 0) for p in everyone),
+            "copyPasteAttempts": sum(int(p.get("copyPasteAttempts") or 0) for p in everyone),
+            "averageScore": round(sum(float(p.get("score") or 0) for p in everyone) / len(everyone), 2) if everyone else None,
         },
     }))
 
@@ -660,7 +699,13 @@ def admin_meetings():
         return jsonify({"items": [], "meta": {"sourceStatus": "unavailable"}}), 503
     status = str(request.args.get("status") or "")
     query = {"isOpen": True} if status == "open" else ({"isOpen": False} if status == "closed" else {})
-    docs = list(collection.find(query, {"events": 0}).sort("activeAt", -1).limit(300))
+    limit = _page_size(50, 200)
+    before = str(request.args.get("before") or "")
+    if before:
+        query = {**query, "activeAt": {"$lt": before}}
+    docs = list(collection.find(query, {"events": 0}).sort("activeAt", -1).limit(limit + 1))
+    has_more = len(docs) > limit
+    docs = docs[:limit]
     owners = _user_names(d.get("ownerAccountId") for d in docs)
     items = []
     for doc in docs:
@@ -671,7 +716,8 @@ def admin_meetings():
                       "createdAt": doc.get("createdAt"), "activeAt": doc.get("activeAt"), "endedAt": doc.get("endedAt"),
                       "participantCount": len(participants),
                       "participants": [{"peerId": k, **_json(v)} for k, v in participants.items()] if isinstance(participants, dict) else []})
-    return jsonify(_json({"items": items, "meta": {"count": len(items), "asOf": _now()}}))
+    next_before = str(docs[-1].get("activeAt") or "") if has_more and docs else None
+    return jsonify(_json({"items": items, "meta": {"count": len(items), "hasMore": has_more, "nextBefore": next_before, "asOf": _now()}}))
 
 
 @admin_bp.get("/api/admin/meetings/<room_id>")
@@ -739,7 +785,12 @@ def admin_queue():
     except (TypeError, ValueError):
         window = 60
     try:
-        return jsonify(_json({"stats": q.stats(window), "jobs": q.recent_jobs(300, status), "enabled": q.enabled(),
+        limit = _page_size(50, 200)
+        page = q.recent_jobs(limit + 1, status, before=_before_datetime())
+        has_more = len(page) > limit
+        page = page[:limit]
+        next_before = _json(page[-1]["createdAt"]) if has_more and page else None
+        return jsonify(_json({"stats": q.stats(window), "jobs": page, "hasMore": has_more, "nextBefore": next_before, "enabled": q.enabled(),
                               "handlers": sorted(q.HANDLERS), "asOf": _now()}))
     except q.QueueUnavailable as exc:
         return jsonify({"error": str(exc)}), 503
@@ -845,8 +896,8 @@ def admin_requests():
     return jsonify(_json({
         "summary": request_metrics.summary(window),
         "failures": request_metrics.failures(
-            limit=300, user_id=str(request.args.get("userId") or ""), path=str(request.args.get("path") or ""),
-            status=str(request.args.get("status") or ""), hours=hours),
+            limit=_page_size(100, 500), user_id=str(request.args.get("userId") or ""), path=str(request.args.get("path") or ""),
+            status=str(request.args.get("status") or ""), hours=hours, before=str(request.args.get("before") or "")),
         "asOf": _now(),
     }))
 

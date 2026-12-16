@@ -10911,6 +10911,58 @@ let editor;
 // ═══════════════════════════════════════════════════════════════════
 // API CORE
 // ═══════════════════════════════════════════════════════════════════
+// Idempotency: every write to /api/ carries an Idempotency-Key. The same key
+// is reused when the browser retries after a network failure or while the
+// server says the first copy is still running (409), so the action happens
+// once. Double-clicks send the same body within a few seconds; those share a
+// key too (derived from method, URL, body and a 5-second window), except for
+// code runs, where every click is a fresh run.
+(() => {
+  if (window.__codeleafIdempotentFetch) return;
+  window.__codeleafIdempotentFetch = true;
+  const nativeFetch = window.fetch.bind(window);
+  const WRITE = /^(POST|PUT|PATCH|DELETE)$/i;
+  const FRESH_EACH_CLICK = /\\/(run|custom-verify|generate_test_cases)$|\\/api\\/(sandbox\\/run|query|sql\\/run)$|\\/media\\/chunk$|\\/api\\/admin\\//;
+  const uuid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  async function contentKey(method, url, body) {
+    try {
+      const bucket = Math.floor(Date.now() / 5000);
+      const data = new TextEncoder().encode(`${method}|${url}|${body}|${bucket}`);
+      const hash = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(hash)).slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch (_) { return uuid(); }
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.fetch = async function (input, init = {}) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const method = String(init.method || (input && input.method) || 'GET').toUpperCase();
+    const sameOrigin = url.startsWith('/') || url.startsWith(location.origin);
+    if (!WRITE.test(method) || !sameOrigin || !/\\/api\\//.test(url)) return nativeFetch(input, init);
+    const headers = new Headers(init.headers || (input && input.headers) || {});
+    if (!headers.has('Idempotency-Key') && !headers.has('X-Idempotency-Key')) {
+      const path = url.replace(location.origin, '').split('?')[0];
+      const key = FRESH_EACH_CLICK.test(path) || typeof init.body !== 'string' ? uuid() : await contentKey(method, url, init.body);
+      headers.set('Idempotency-Key', key);
+    }
+    const options = { ...init, headers };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await nativeFetch(input, options);
+        if (res.status === 409 && attempt < 5 && res.headers.get('Content-Type') && res.headers.get('Content-Type').includes('json')) {
+          const peek = await res.clone().json().catch(() => ({}));
+          if (peek && peek.code === 'IDEMPOTENCY_IN_PROGRESS') { await sleep(800 * (attempt + 1)); continue; }
+        }
+        return res;
+      } catch (err) {
+        // Network failure: the server may or may not have done it; retrying
+        // with the same key is safe either way.
+        if ((err && err.name === 'AbortError') || attempt >= 2 || typeof init.body !== 'string') throw err;
+        await sleep(600 * (attempt + 1));
+      }
+    }
+  };
+})();
+
 // Rate limits: the server answers 429 {code:'RATE_LIMITED', retryAfter}. A
 // small banner at the top of the page says why, counts down, and the Run /
 // Submit buttons stay dimmed until a token is back (like LeetCode's

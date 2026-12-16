@@ -142,9 +142,15 @@ def _before_request():
         if not public and not is_admin_api and not g.user:
             return jsonify({"error": "Authentication required", "code": "AUTH_REQUIRED"}), 401
 
+    # Retried writes with the same Idempotency-Key are answered once.
+    from services.shared import idempotency_middleware
+    return idempotency_middleware.before()
+
 
 @app.after_request
 def _after_request(response):
+    from services.shared import idempotency_middleware
+    response = idempotency_middleware.after(response)
     """Propagate correlation ids and log completed requests in structured form."""
     if g.get("correlation_id"):
         response.headers["X-Correlation-ID"] = g.correlation_id
