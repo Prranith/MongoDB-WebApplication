@@ -4,7 +4,7 @@
   "functions": {
     "api/index.py": {
       "includeFiles": "{codeleaf/**,web/**,runtimes/**}",
-      "excludeFiles": "{codeleaf/**/tests/**,**/__pycache__/**,**/*.pyc,runtimes/teavm/**,docs/**}",
+      "excludeFiles": "{codeleaf/**/tests/**,web/**/tests/**,web/js/**/README.md,runtimes/README.md,**/__pycache__/**,**/*.pyc,runtimes/teavm/**,docs/**}",
       "maxDuration": 60
     }
   },

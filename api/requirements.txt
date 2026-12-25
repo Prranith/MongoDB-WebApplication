@@ -1,6 +1,6 @@
 # CodeLeaf runtime dependencies (the Vercel function and local development).
 # Install: pip install -r requirements.txt
-# Keep api/requirements.txt identical to this file.
+# Keep api/requirements.txt identical to this file, and pyproject.toml dependencies in step.
 fastapi>=0.115
 uvicorn>=0.30
 pydantic>=2.7
