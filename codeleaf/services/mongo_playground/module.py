@@ -58,7 +58,7 @@ class Module(ServiceModule):
             snippets=JsonSnippetSource(config.snippets_file),
             custom_limits=CustomCollectionLimits(config.max_custom_collections, config.max_custom_documents),
             schema_sample_size=config.schema_sample_size)
-        ctx.rate_limiter.define(RATE_RULE, RateRule(burst=8, every=4, description="Mongo playground queries"))
+        ctx.rate_limiter.define(RATE_RULE, RateRule(burst=8, every=4, description="Playground queries (Mongo and SQL)"))
 
     def routers(self, ctx: ServiceContext):
         return [build_router(self._service, ctx.rate_limiter)]

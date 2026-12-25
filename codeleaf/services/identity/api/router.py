@@ -59,11 +59,12 @@ VERIFY_RULE = "auth.verify"
 RESET_RULE = "auth.password_reset"
 CHANGE_RULE = "auth.password_change"
 
+# Sign-in, sign-up, verify and reset match the classic app: 8 attempts a minute per IP and email.
 RATE_RULES: dict[str, RateRule] = {
     LOGIN_RULE: RateRule(burst=8, every=7.5, description="Sign-in attempts per IP and email"),
-    SIGNUP_RULE: RateRule(burst=5, every=60, description="Sign-up and code resend per IP and email"),
+    SIGNUP_RULE: RateRule(burst=8, every=7.5, description="Sign-up and code resend per IP and email"),
     VERIFY_RULE: RateRule(burst=8, every=7.5, description="Verification code attempts per IP and email"),
-    RESET_RULE: RateRule(burst=5, every=60, description="Password reset requests per IP and email"),
+    RESET_RULE: RateRule(burst=8, every=7.5, description="Password reset requests per IP and email"),
     CHANGE_RULE: RateRule(burst=5, every=30, description="Password changes per user"),
 }
 

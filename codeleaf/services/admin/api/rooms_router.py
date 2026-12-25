@@ -10,7 +10,8 @@ POST   /api/v1/admin/exams/{id}/end      force-end a running exam
 DELETE /api/v1/admin/exams/{id}          purge the exam and its data
 GET    /api/v1/admin/meetings            list (status: open|closed; before|cursor, limit)
 GET    /api/v1/admin/meetings/{id}       room, participants, event log
-POST   /api/v1/admin/meetings/{id}/close close the meeting
+POST   /api/v1/admin/meetings/{id}/close close the meeting (kept, closed, until it expires)
+DELETE /api/v1/admin/meetings/{id}       remove the meeting at once
 GET    /api/v1/admin/media/{id}          a stored file's bytes (images open inline)
 """
 
@@ -89,6 +90,11 @@ def build_meetings_router(meetings: MeetingAdministration, guard: AdminGuard) ->
     @router.post("/{room_id}/close", status_code=204)
     def close_meeting(room_id: str, actor: Operator) -> Response:
         meetings.close(actor, room_id)
+        return Response(status_code=204)
+
+    @router.delete("/{room_id}", status_code=204)
+    def delete_meeting(room_id: str, actor: Operator) -> Response:
+        meetings.delete(actor, room_id)
         return Response(status_code=204)
 
     return router

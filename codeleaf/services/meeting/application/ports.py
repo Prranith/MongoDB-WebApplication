@@ -43,6 +43,9 @@ class MeetingStore(MeetingReader, Protocol):
     def delete(self, room_id: str, *, expected_version: int | None = None) -> bool:
         """Remove the room (conditionally on its version when given)."""
 
+    def mark_ended(self, room_id: str, *, at: datetime) -> bool:
+        """Close a live room (kept until it expires). False if there is no such live room."""
+
 
 class MeetingActivityLog(Protocol):
     """Event appends are atomic and never touch the roster version."""
@@ -69,8 +72,9 @@ class AccountMeetings(Protocol):
 class MeetingCatalog(AccountMeetings, Protocol):
     """Read models for the operations console."""
 
-    def list_recent(self, *, before: datetime | None, limit: int, occupied: bool | None = None) -> list[Meeting]:
-        """Newest first; ``occupied`` True/False keeps only rooms with / without people in them."""
+    def list_recent(self, *, before: datetime | None, limit: int, is_open: bool | None = None) -> list[Meeting]:
+        """Newest first; ``is_open`` True/False keeps only open / operator-closed rooms."""
 
     def totals(self) -> dict[str, int]:
-        """``{"meetings": n, "participants": m, "open": rooms with people in them}``."""
+        """``{"meetings": n, "participants": m, "open": rooms not closed,
+        "openParticipants": people in open rooms}``."""

@@ -18,7 +18,12 @@ from codeleaf.services.mongo_playground.domain.model import (
     CustomCollectionLimits,
 )
 from codeleaf.services.mongo_playground.domain.snippets import Snippet
-from codeleaf.services.mongo_playground.domain.values import JsonSafeEncoder, SchemaInferrer, decode_extended_json
+from codeleaf.services.mongo_playground.domain.values import (
+    ExtendedJsonEncoder,
+    JsonSafeEncoder,
+    SchemaInferrer,
+    decode_extended_json,
+)
 
 
 class MongoPlaygroundService:
@@ -45,16 +50,18 @@ class MongoPlaygroundService:
         self._events.publish(CollectionSchemaViewed(collection=name))
         return CollectionSchema(collection=name, count=count, fields=self._schema.infer(sample))
 
-    def sample(self, name: str, limit: int) -> list[Any]:
+    def sample(self, name: str, limit: int, *, offset: int = 0, extended_json: bool = False) -> list[Any]:
         self._count_of(name)
-        return self._encoder.encode_many(self._catalog.documents(name)[:limit])
+        encoder = ExtendedJsonEncoder() if extended_json else self._encoder
+        return encoder.encode_many(self._catalog.documents(name)[offset:offset + limit])
 
     def snippets(self) -> list[Snippet]:
         return self._snippets.load()
 
     # Running queries --------------------------------------------------------
     def run_query(self, query: str, *, limit: int,
-                  custom_collections: Mapping[str, Sequence[Any]] | None = None) -> MongoQueryResult:
+                  custom_collections: Mapping[str, Sequence[Any]] | None = None,
+                  extended_json: bool = False) -> MongoQueryResult:
         try:
             parsed = self._engine.parse(query)
         except QueryFailed:
@@ -63,7 +70,7 @@ class MongoPlaygroundService:
         names = parsed.referenced_collections()
         collections = self._collections_for(parsed, self._decode_custom(custom_collections or {}))
         try:
-            result = self._engine.run_parsed(parsed, collections, limit=limit)
+            result = self._engine.run_parsed(parsed, collections, limit=limit, extended_json=extended_json)
         except QueryFailed:
             self._events.publish(MongoQueryExecuted(collections=names, ok=False))
             raise

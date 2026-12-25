@@ -49,6 +49,7 @@ def test_multiple_statements_share_one_sandbox(engine) -> None:
                          "SELECT * FROM notes;")
     assert result.columns == ["id", "body"] and result.rows == [[1, "keep; semicolon"]]
     assert (result.operation, result.statements, result.affected_rows) == ("script", 3, 1)
+    assert result.last_operation == "select"
     assert result.tables["notes"]["rows"] == [{"id": 1, "body": "keep; semicolon"}]
 
 

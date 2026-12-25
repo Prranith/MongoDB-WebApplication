@@ -3,7 +3,7 @@
 Provides:  ProctoringLedger.
 Requires:  ExamDirectory.
 Publishes: ViolationLimitReached.
-Listens:   ExamPurged (delete the room's ledgers), ParticipantReinstated (reset counts).
+Listens:   ExamPurged (delete the room's ledgers), ParticipantReinstated (re-arm limits; counts stay).
 """
 
 from __future__ import annotations

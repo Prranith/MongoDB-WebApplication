@@ -147,3 +147,28 @@ def test_admin_contract(world: ExamWorld) -> None:
     assert world.events.of_type(ExamEnded)[-1].reason == "admin"
     admin.purge(world.room, actor="admin-1")
     assert world.mentor.get(world.url()).status_code == 404
+
+
+def test_admin_detail_carries_answers_violations_and_room_totals(world: ExamWorld) -> None:
+    sids = _scored_room(world)
+    world.ledger.counted[(world.room, sids["C"])] = ViolationCounts(fullscreen_exits=4, copy_paste_attempts=1)
+    admin: ExamAdmin = world.harness.container.resolve(ExamAdmin)
+
+    listed = admin.list_exams()[0]
+    assert (listed["answered"], listed["removed"]) == (5, 0)
+    assert listed["fullscreenRequired"] in (True, False) and "blockCopyPaste" in listed
+
+    detail = admin.exam_detail(world.room, limit=3)
+    shown = detail["participants"]
+    assert [p["score"] for p in shown] == [11, 11, 2]  # highest score first
+    assert {shown[0]["studentId"], shown[1]["studentId"]} == {sids["A"], sids["B"]}
+    by_id = {p["studentId"]: p for p in shown}
+    assert {s["questionId"] for s in by_id[sids["A"]]["submissions"]} == {"q1", "q2"}
+    code = next(s for s in by_id[sids["A"]]["submissions"] if s["questionId"] == "q2")
+    assert code["answer"]["code"] == "pass" and code["graded"]["score"] is not None
+    assert by_id[sids["C"]]["violations"]["fullscreenExits"] == 4 and by_id[sids["C"]]["accountId"] == "user-C"
+    joined = admin.exams_of_user("user-A")["joined"][0]
+    assert (joined["name"], joined["answered"]) == ("Student A", 2)
+    assert detail["totals"] == {"participants": 4, "answered": 5, "finished": 0, "removed": 0, "flagged": 1,
+                                "fullscreenExits": 4, "copyPasteAttempts": 1, "averageScore": 6.0}
+    assert admin.exam_paper(world.room)["frozenAnswers"] == {}

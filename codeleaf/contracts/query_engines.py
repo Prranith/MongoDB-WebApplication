@@ -14,6 +14,11 @@ from typing import Any, Mapping, Protocol, Sequence
 from codeleaf.common.errors import AppError
 
 
+#: The rate-limit rule both playgrounds' query routes draw from: Mongo and SQL
+#: queries share one budget, as the original workspace did.
+PLAYGROUND_QUERY_RULE = "playground.query"
+
+
 class QueryFailed(AppError):
     """The query is invalid, forbidden, or failed while running."""
 
@@ -47,6 +52,7 @@ class SqlQueryResult:
     truncated: bool = False
     statements: int = 1
     tables: dict[str, Any] | None = field(default=None)  # resulting table snapshots, when requested
+    last_operation: str = ""      # the kind of the script's last statement ("" when unknown)
 
 
 class SqlQueryEngine(Protocol):

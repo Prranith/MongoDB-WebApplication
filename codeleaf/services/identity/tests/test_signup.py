@@ -131,8 +131,8 @@ def test_colleges_list_includes_master_list_and_user_additions() -> None:
 def test_signup_is_rate_limited_per_ip_and_email() -> None:
     h, _ = make_harness(settings={"rate_limits_enabled": True})
     statuses = [h.client.post("/api/v1/auth/signup", json={**SIGNUP, "password": "x"}).status_code
-                for _ in range(6)]
-    assert statuses[:5] == [422] * 5
-    assert statuses[5] == 429
+                for _ in range(9)]
+    assert statuses[:8] == [422] * 8  # the classic app's 8 a minute
+    assert statuses[8] == 429
     other = h.client.post("/api/v1/auth/signup", json={**SIGNUP, "email": "other@example.com", "password": "x"})
     assert other.status_code == 422  # a different email has its own bucket

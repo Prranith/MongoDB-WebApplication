@@ -185,6 +185,26 @@ def test_declared_size_must_match_what_was_sent(harness: Harness) -> None:
     assert owner.post(f"/api/v1/media/uploads/{upload_id}/complete", json={"totalChunks": 1}).status_code == 422
 
 
+def test_an_upload_may_leave_its_size_open_and_choose_its_id(harness: Harness) -> None:
+    owner = harness.login_as(OWNER)
+    upload_id = "ab" * 16
+    body = {"scopeKind": "test", "scopeId": "s1", "filename": "big.png", "contentType": "image/png",
+            "uploadId": upload_id}
+    first = owner.post("/api/v1/media/uploads", json=body)
+    assert first.status_code == 201 and first.json()["uploadId"] == upload_id
+    image = PNG + b"\x01" * (2 * MB)
+    owner.put(f"/api/v1/media/uploads/{upload_id}/chunks/0", content=image[:2 * MB])
+    # Starting again with the same id returns the same session (its chunks are kept).
+    assert owner.post("/api/v1/media/uploads", json=body).json()["uploadId"] == upload_id
+    owner.put(f"/api/v1/media/uploads/{upload_id}/chunks/1", content=image[2 * MB:])
+    # Someone else cannot take over the id.
+    assert harness.login_as(VIEWER).post("/api/v1/media/uploads", json=body).status_code in (403, 404)
+
+    done = owner.post(f"/api/v1/media/uploads/{upload_id}/complete", json={"totalChunks": 2})
+    assert done.status_code == 201 and done.json()["size"] == len(image)
+    assert owner.get(done.json()["url"]).content == image
+
+
 def test_abort_drops_the_session_and_is_idempotent(harness: Harness) -> None:
     upload_id = start(harness, len(PNG)).json()["uploadId"]
     owner = harness.login_as(OWNER)

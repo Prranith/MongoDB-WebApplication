@@ -79,7 +79,9 @@ class MongoLedgerStore:
         return result.modified_count == 1
 
     def reset(self, room_id: str, student_id: str) -> None:
-        self._ledgers.delete_one({"_id": _key(room_id, student_id)})
+        """Re-arm the limit announcements; the counts stay (a reinstated student
+        at the limit is removed again by the next violation)."""
+        self._ledgers.update_one({"_id": _key(room_id, student_id)}, {"$set": {"limitReported": {}}})
 
     def delete_room(self, room_id: str) -> int:
         return self._ledgers.delete_many({"room": room_id}).deleted_count
@@ -89,10 +91,15 @@ def _key(room_id: str, student_id: str) -> str:
     return f"{room_id}:{student_id}"
 
 
+def _aware(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
 def _ledger(doc: dict[str, Any]) -> Ledger:
-    flagged = doc.get("lastFlaggedAt")
-    if isinstance(flagged, datetime) and flagged.tzinfo is None:
-        flagged = flagged.replace(tzinfo=UTC)
+    stamps = doc.get("lastAt") if isinstance(doc.get("lastAt"), dict) else {}
+    last_at = {kind: when for kind in ViolationType if (when := _aware(stamps.get(kind.value))) is not None}
     return Ledger(student_id=str(doc.get("sid", "")),
                   counts={kind: int(doc.get(name) or 0) for kind, name in _COUNT_FIELDS.items()},
-                  last_flagged_at=flagged if isinstance(flagged, datetime) else None)
+                  last_flagged_at=_aware(doc.get("lastFlaggedAt")), last_at=last_at)

@@ -136,6 +136,7 @@ def summarize(rows: Sequence[Mapping[str, Any]], *, window_seconds: int, since: 
         "p99Ms": percentile(durations, 0.99) or 0.0,
         "activeCallers": len({r.get("subject") for r in rows if r.get("subject")}),
         "statusClasses": by_class,
+        "statuses": _by_status(statuses),
         "topRoutes": [{"route": r["route"], "count": r["count"]} for r in routes[:15]],
         "routes": routes,
         "slowest": sorted(routes, key=lambda r: -(r["p95Ms"] or 0))[:10],
@@ -143,6 +144,15 @@ def summarize(rows: Sequence[Mapping[str, Any]], *, window_seconds: int, since: 
         "timeline": timeline(rows, since=since, until=until, bucket_seconds=bucket),
         "truncated": truncated,
     }
+
+
+def _by_status(statuses: Iterable[int]) -> dict[str, int]:
+    """Request count per exact status code (``"200"``, ``"404"``...), as the console's status breakdown."""
+    counts: dict[str, int] = {}
+    for status in statuses:
+        key = str(status) if status else "unknown"
+        counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def failure_groups(rows: Iterable[Mapping[str, Any]], *, limit: int = 50) -> dict[str, list[dict[str, Any]]]:

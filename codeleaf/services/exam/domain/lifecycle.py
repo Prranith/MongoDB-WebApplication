@@ -33,6 +33,7 @@ class Operation(str, Enum):
     EDIT_SETTINGS = "edit_settings"
     EDIT_PAPER = "edit_paper"
     EDIT_DATASETS = "edit_datasets"
+    DELETE_DATASET = "delete_dataset"
     SCHEDULE = "schedule"
     DISCARD = "discard"
     LOCK = "lock"
@@ -57,6 +58,7 @@ _PERMITTED: dict[Operation, frozenset[ExamStatus]] = {
     Operation.EDIT_SETTINGS: frozenset({_W, _L}),
     Operation.EDIT_PAPER: frozenset({_W, _L}),
     Operation.EDIT_DATASETS: frozenset({_W, _L}),
+    Operation.DELETE_DATASET: frozenset({_W, _L, _E}),   # the mentor may tidy up after the exam too
     Operation.SCHEDULE: frozenset({_W}),
     Operation.DISCARD: frozenset({_W}),
     Operation.LOCK: frozenset({_W, _L}),

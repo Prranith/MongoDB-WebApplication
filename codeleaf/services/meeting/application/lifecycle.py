@@ -56,11 +56,20 @@ class MeetingLifecycle:
         self._mutator.apply(room_id, lambda m: self._roster.end(m, peer=peer_id, account_id=account_id))
 
     def close(self, room_id: str, *, actor: str) -> None:
-        """Operator closes a room regardless of who is in it."""
+        """Operator closes a room regardless of who is in it. The room is kept, closed, until it
+        expires (nobody can join it any more), as the operations console always showed it."""
+        room_id = canonical_room_id(room_id)
+        if not self._meetings.mark_ended(room_id, at=self._clock.now()):
+            raise MeetingNotFound()
+        log.info("meeting_closed_by_operator", room_id=room_id, actor=actor)
+        self._mutator.announce_closed(room_id, reason="admin")
+
+    def delete(self, room_id: str, *, actor: str) -> None:
+        """Operator removes a room (open or closed) at once."""
         room_id = canonical_room_id(room_id)
         if not self._meetings.delete(room_id):
             raise MeetingNotFound()
-        log.info("meeting_closed_by_operator", room_id=room_id, actor=actor)
+        log.info("meeting_deleted_by_operator", room_id=room_id, actor=actor)
         self._mutator.announce_closed(room_id, reason="admin")
 
     def _redeemed(self, room_id: str | None, token: str | None) -> str | None:

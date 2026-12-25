@@ -31,13 +31,11 @@ codeleaf/            Backend (FastAPI)
   contracts/         Interfaces, DTOs and domain events shared between services
   services/          identity, notification, room_registry, jobs, execution, datasets,
                      mongo_playground, sql_playground, grading, exam, proctoring, media,
-                     meeting, assistant, analytics, admin, web
-web/                 Browser app (native ES modules, no build step)
-  js/core/           EventBus, Store, HttpClient, Router, ViewHost, FeatureRegistry
-  js/api/            One client per backend service
-  js/features/       shell, auth, invites, workspace, mongo, sql, code-runner,
-                     assistant, exam, meeting, analytics
-  admin/             Operations console
+                     meeting, assistant, analytics, admin, classic_api, web
+web/                 Original browser app (classic scripts, no build step)
+  js/                Feature scripts (exam, meeting, auth, workspace, ...)
+  admin.html         Operations console
+  site-pages/        Content pages
 api/index.py         Vercel entry point: app = create_app()
 runtimes/            Sandbox runtime artifacts (CPython/Clang WASM, JDK)
 docs/                Architecture guide and API guidelines
@@ -75,7 +73,7 @@ prepares the runtimes during the Vercel build.
 
 ## Quick start
 
-Prerequisites: Python 3.12+. Node 18+ only to run the frontend unit tests.
+Prerequisites: Python 3.12+.
 
 ```bash
 pip install -r requirements.txt
@@ -92,7 +90,6 @@ the WebAssembly runtimes (`python scripts/precompile_runtimes.py`).
 ```bash
 pip install pytest
 python -m pytest                               # backend: every service and the platform
-node --test "web/js/**/*.test.js" "web/admin/js/tests/*.test.js"   # frontend logic
 ```
 
 ## Configuration

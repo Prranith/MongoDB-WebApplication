@@ -20,7 +20,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
-from pymongo import ASCENDING, ReturnDocument
+from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
@@ -104,7 +104,7 @@ class MongoUserSearch:
         self._users = collection
 
     def search(self, text: str, *, after: str | None, limit: int, status: UserStatus | None = UserStatus.ACTIVE,
-               match_email: bool = False) -> list[User]:
+               match_email: bool = False, newest_first: bool = False) -> list[User]:
         query: dict[str, Any] = {}
         if status is not None:
             query["status"] = status.value
@@ -114,8 +114,9 @@ class MongoUserSearch:
             query["$or"] = [{field: pattern} for field in fields]
         after_id = object_id(after) if after else None
         if after_id is not None:
-            query["_id"] = {"$gt": after_id}
-        cursor = self._users.find(query, _LIST_PROJECTION).sort("_id", ASCENDING).limit(limit)
+            query["_id"] = {"$lt" if newest_first else "$gt": after_id}
+        order = DESCENDING if newest_first else ASCENDING
+        cursor = self._users.find(query, _LIST_PROJECTION).sort("_id", order).limit(limit)
         return [_to_user(doc) for doc in cursor]
 
     def get_many(self, user_ids: list[str]) -> dict[str, User]:
@@ -128,6 +129,9 @@ class MongoUserSearch:
 
     def count(self, status: UserStatus | None = None) -> int:
         return self._users.count_documents({"status": status.value} if status else {})
+
+    def count_created_since(self, since: datetime) -> int:
+        return self._users.count_documents({"createdAt": {"$gt": since}})
 
 
 def _to_field(key: str, value: Any) -> Any:

@@ -1,6 +1,6 @@
 """Chunked upload sessions and their buffered chunks in MongoDB.
 
-``uploads``       {_id uploadId, scopeKind, scopeId, filename, declaredSize, declaredType,
+``uploads``       {_id uploadId, scopeKind, scopeId, filename, declaredSize, declaredType, openSize,
                    createdBy, chunks {"<seq>": size}, createdAt, expireAt (TTL, 1 h)}
 ``upload_chunks`` {uploadId, seq, size, data, expireAt (TTL)}  unique (uploadId, seq)
 """
@@ -30,6 +30,7 @@ class MongoUploadSessionRepository:
             "_id": session.id, "scopeKind": session.scope.kind, "scopeId": session.scope.id,
             "filename": session.filename, "declaredSize": session.declared_size,
             "declaredType": session.declared_type, "createdBy": session.created_by, "chunks": {},
+            "openSize": session.open_size,
             "expireAt": session.expire_at,
         })
 
@@ -78,4 +79,5 @@ def _session(doc: dict[str, Any]) -> UploadSession:
         declared_size=int(doc["declaredSize"]), declared_type=doc.get("declaredType", ""),
         created_by=doc.get("createdBy", ""),
         expire_at=as_utc(expire_at),
-        chunks={int(seq): int(size) for seq, size in (doc.get("chunks") or {}).items()})
+        chunks={int(seq): int(size) for seq, size in (doc.get("chunks") or {}).items()},
+        open_size=bool(doc.get("openSize", False)))

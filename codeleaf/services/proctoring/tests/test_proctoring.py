@@ -76,6 +76,13 @@ def test_a_report_is_counted_and_returns_counts_and_limits(harness: Harness) -> 
     assert body["lastFlaggedAt"].endswith("Z")
 
 
+def test_counts_carry_the_time_of_the_newest_violation_of_each_kind(harness: Harness) -> None:
+    report(harness, "copy_paste")
+    [counts] = harness.container.resolve(ProctoringLedger).counts(ROOM, ["s1"]).values()
+    assert counts.last_copy_paste_at is not None and counts.last_copy_paste_at == counts.last_flagged_at
+    assert counts.last_fullscreen_exit_at is None  # never happened
+
+
 def test_repeated_reports_within_the_window_count_once(harness: Harness) -> None:
     report(harness, "copy_paste")
     for step in (0.2, 0.3, 0.5, 0.4):  # key repeat / double events, all < 1.5 s after the counted one
@@ -121,13 +128,19 @@ def test_reaching_the_limit_blocks_and_publishes_exactly_once(harness: Harness) 
     assert (events[0].room_id, events[0].student_id, events[0].violation_type) == (ROOM, "s1", "copy_paste")
 
 
-def test_kinds_the_policy_does_not_enforce_are_not_counted(harness: Harness, exams: FakeExamDirectory) -> None:
+def test_reports_are_counted_whatever_the_room_settings(harness: Harness, exams: FakeExamDirectory) -> None:
+    # The original product counted (and limited) every report; the browser only reports enforced kinds.
     exams.policy = replace(exams.policy, fullscreen_required=False, block_copy_paste=False,
                            max_copy_paste_attempts=1)
-    for kind in ("fullscreen_exit", "copy_paste"):
-        body = report(harness, kind).json()
-        assert body["counted"] is False and body["blocked"] is False
-    assert not harness.events.of_type(ViolationLimitReached)
+    body = report(harness, "copy_paste").json()
+    assert body["counted"] is True and body["copyPasteAttempts"] == 1 and body["blocked"] is True
+
+
+def test_only_the_reported_kind_can_block(harness: Harness, exams: FakeExamDirectory) -> None:
+    exams.policy = replace(exams.policy, max_copy_paste_attempts=1)
+    assert report(harness, "copy_paste").json()["blocked"] is True
+    body = report(harness, "fullscreen_exit").json()
+    assert body["fullscreenExits"] == 1 and body["blocked"] is False
 
 
 @pytest.mark.parametrize("change, status, code", [
@@ -198,17 +211,14 @@ def test_ledger_contract_is_read_only_counts(harness: Harness) -> None:
     assert not hasattr(ledger, "reset")   # counts are cleared only by observing ParticipantReinstated
 
 
-def test_reinstated_participants_start_from_zero_and_can_be_reported_again(harness: Harness) -> None:
+def test_reinstated_participants_keep_their_counts_and_the_next_violation_blocks_again(harness: Harness) -> None:
     for _ in range(3):
         report(harness, "copy_paste")
         harness.clock.advance(5)
     harness.events.publish(ParticipantReinstated(room_id=ROOM, student_id="s1"))
 
     body = report(harness, "copy_paste").json()
-    assert body["copyPasteAttempts"] == 1 and not body["blocked"]
-    for _ in range(2):
-        harness.clock.advance(5)
-        report(harness, "copy_paste")
+    assert body["copyPasteAttempts"] == 4 and body["blocked"]
     assert len(harness.events.of_type(ViolationLimitReached)) == 2
 
 

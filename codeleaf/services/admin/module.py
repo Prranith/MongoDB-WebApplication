@@ -51,7 +51,7 @@ from codeleaf.services.admin.infrastructure.mongo_store import (
     prepare_audit_log,
 )
 from codeleaf.services.admin.infrastructure.password_hash import WerkzeugHashVerifier
-from codeleaf.services.admin.infrastructure.probes import MongoDatabaseProbe, VercelDeploymentInfo
+from codeleaf.services.admin.infrastructure.probes import MongoDatabaseProbe, RuntimeInfo, VercelDeploymentInfo
 
 
 @dataclass(frozen=True)
@@ -109,7 +109,7 @@ class Module(ServiceModule):
             requests=RequestExplorer(request_log, collaborators),
             status=SystemStatus(MongoDatabaseProbe(ctx.mongo, ctx.clock),
                                 VercelDeploymentInfo(config.deployment, ctx.clock),
-                                config.integrations, collaborators, ctx.clock),
+                                config.integrations, collaborators, ctx.clock, RuntimeInfo()),
             audit=AuditTrail(auditor, collaborators),
             instances=InstanceReport(process, ctx.clock),
         )

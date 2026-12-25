@@ -32,9 +32,26 @@ def make(handler: Callable[[httpx.Request], httpx.Response], env: dict[str, str]
     return harness, harness.login_as("u-dev", name="Dev")
 
 
-def test_reviews_require_sign_in() -> None:
-    harness, _ = make(lambda r: groq_reply("{}"), {"GROQ_API_KEY": "k"})
-    assert harness.anonymous().post(URL, json={"code": "x"}).status_code == 401
+def test_signed_out_callers_get_a_review_like_the_classic_assistant() -> None:
+    harness, _ = make(lambda r: groq_reply(json.dumps(REVIEW)), {"GROQ_API_KEY": "k"})
+    response = harness.anonymous().post(URL, json={"code": "x"})
+    assert response.status_code == 200
+    assert response.json()["summary"] == "s"
+
+
+def test_signed_out_callers_without_a_provider_get_503() -> None:
+    harness, _ = make(lambda r: groq_reply("{}"))
+    response = harness.anonymous().post(URL, json={"code": "x"})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "AI_NOT_CONFIGURED"
+
+
+def test_signed_out_callers_are_still_rate_limited() -> None:
+    harness, _ = make(lambda r: groq_reply(json.dumps(REVIEW)), {"GROQ_API_KEY": "k"},
+                      settings={"rate_limits_enabled": True})
+    client = harness.anonymous()
+    codes = [client.post(URL, json={"code": "x"}).status_code for _ in range(5)]
+    assert codes[:3] == [200, 200, 200] and 429 in codes
 
 
 def test_missing_provider_configuration_is_503() -> None:

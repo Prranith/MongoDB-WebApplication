@@ -36,6 +36,7 @@ def test_summary_totals_and_failure_groups() -> None:
     s = summarize(rows, window_seconds=900, since=T0, until=T0 + timedelta(seconds=3))
     assert (s["requests"], s["failures"], s["serverErrors"], s["rateLimited"]) == (3, 2, 1, 1)
     assert s["statusClasses"] == {"2xx": 1, "5xx": 1, "4xx": 1} and s["activeCallers"] == 2
+    assert s["statuses"] == {"200": 1, "500": 1, "429": 1}
 
     groups = failure_groups(rows)
     assert [g["subject"] for g in groups["byCaller"]] == ["ip:1.1.1.1", "user:a"]

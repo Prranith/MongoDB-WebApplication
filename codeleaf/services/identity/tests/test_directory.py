@@ -31,6 +31,8 @@ def test_admin_lists_filters_and_inspects_users() -> None:
 
     page = admin.list_users(limit=1)
     assert len(page.items) == 1 and page.next_cursor and page.total == 2
+    assert page.items[0].email == "bob@example.com"  # newest first
+    assert [u.email for u in admin.list_users(limit=1, cursor=page.next_cursor).items] == ["ada@example.com"]
     assert [u.email for u in admin.list_users(query="bob@").items] == ["bob@example.com"]
     detail = admin.user_detail(ada_id)
     assert detail.user.email == "ada@example.com"
@@ -80,3 +82,21 @@ def test_admin_account_activity_summarises_sessions_without_secrets() -> None:
     assert not hasattr(ada_activity, "password_hash")
     stats = admin.stats()
     assert stats["activeSessions"] == 2 and stats["onlineUsers"] == 2
+
+
+def test_admin_stats_count_accounts_created_in_the_last_day() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from codeleaf.common.clock import Clock
+
+    h, mailer = make_harness()
+    _ids(h, mailer)
+    admin = h.container.resolve(IdentityAdmin)
+    assert admin.stats()["newUsers24h"] == 2
+
+    class _Later(Clock):
+        def now(self) -> datetime:
+            return datetime.now(UTC) + timedelta(hours=25)
+
+    admin._clock = _Later()  # noqa: SLF001 - a day later nobody is new
+    assert admin.stats()["newUsers24h"] == 0

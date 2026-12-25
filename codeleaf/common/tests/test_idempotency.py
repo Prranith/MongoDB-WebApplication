@@ -75,3 +75,41 @@ def test_key_scope_prefers_session_then_trusted_ip() -> None:
     assert socket_only == "ip:10.0.0.1"
     first, second = (middleware._key_for(_scope(client_ip=ip), "k") for ip in ("1.1.1.1", "2.2.2.2"))
     assert first != second
+
+
+def _concurrent_duplicates(path: str) -> list[tuple[int, str]]:
+    """Two identical writes with one Idempotency-Key, sent at the same time."""
+    import asyncio
+
+    import httpx
+    from fastapi import FastAPI
+
+    from codeleaf.common.http.idempotency import IdempotencyMiddleware, MemoryIdempotencyStore
+
+    app = FastAPI()
+    calls = {"n": 0}
+
+    @app.post(path)
+    async def slow() -> dict:
+        calls["n"] += 1
+        await asyncio.sleep(0.3)
+        return {"run": calls["n"]}
+
+    app.add_middleware(IdempotencyMiddleware, store=MemoryIdempotencyStore())
+
+    async def both() -> list[httpx.Response]:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            send = lambda: client.post(path, headers={"Idempotency-Key": "k1"}, json={})  # noqa: E731
+            return list(await asyncio.gather(send(), send()))
+
+    return [(r.status_code, r.text) for r in asyncio.run(both())]
+
+
+def test_classic_duplicate_waits_for_the_first_copy_and_gets_its_answer() -> None:
+    first, second = _concurrent_duplicates("/api/exam/new-room-id")
+    assert first == second == (200, '{"run":1}')
+
+
+def test_v1_duplicate_still_answers_409_in_progress() -> None:
+    statuses = sorted(status for status, _ in _concurrent_duplicates("/api/v1/room-ids"))
+    assert statuses == [200, 409]

@@ -30,7 +30,7 @@ class FakeMailer:
         return re.search(r"\b(\d{6})\b", self.sent[-1].text).group(1)
 
     def last_reset_token(self) -> str:
-        return re.search(r"reset-password\?token=([A-Za-z0-9_\-%]+)", self.sent[-1].text).group(1)
+        return re.search(r"\?reset=([A-Za-z0-9_\-%]+)", self.sent[-1].text).group(1)
 
 
 def make_harness(**kwargs) -> tuple[Harness, FakeMailer]:

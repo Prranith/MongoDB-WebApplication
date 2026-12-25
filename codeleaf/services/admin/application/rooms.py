@@ -144,6 +144,11 @@ class MeetingAdministration:
         room_id = _room(raw_room_id)
         self._auditor.perform(actor, "meeting.close", room_id, lambda: meetings.close(room_id, actor=actor.email))
 
+    def delete(self, actor: AdminActor, raw_room_id: str) -> None:
+        meetings = self._c.meetings.require()
+        room_id = _room(raw_room_id)
+        self._auditor.perform(actor, "meeting.delete", room_id, lambda: meetings.delete(room_id, actor=actor.email))
+
 
 def _with_media_urls(question: dict[str, Any]) -> dict[str, Any]:
     media = [{**item, "url": media_url(str(item.get("id")))} for item in question.get("media", []) if item.get("id")]

@@ -83,9 +83,18 @@ class RateLimitControl(Protocol):
 
 class DatabaseProbe(Protocol):
     def check(self) -> dict[str, Any]:
-        """``{"status": "healthy"|"down"|"memory", "pingMs": float|None}``."""
+        """``{"status": "healthy"|"down"|"memory", "pingMs": float|None}``, plus when reachable
+        ``server``, ``serverStatus`` (if permitted), ``databases`` (with ``collectionStats``) and ``pool``."""
 
 
 class DeploymentInfo(Protocol):
     def describe(self) -> dict[str, Any]:
         """Non-secret facts about the running deployment (and recent deployments when available)."""
+
+
+class RuntimeProbe(Protocol):
+    def runtimes(self) -> dict[str, Any]:
+        """``{"wasmRuntimes": [...], "jdk", "javaOnPath", "quickjs"}``."""
+
+    def cache(self) -> dict[str, Any]:
+        """``{"backend", "scope", "caches", "entries"}`` for this process."""

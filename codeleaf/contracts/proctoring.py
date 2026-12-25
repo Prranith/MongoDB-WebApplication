@@ -21,6 +21,8 @@ class ViolationCounts:
     fullscreen_exits: int = 0
     copy_paste_attempts: int = 0
     last_flagged_at: datetime | None = None
+    last_fullscreen_exit_at: datetime | None = None
+    last_copy_paste_at: datetime | None = None
 
 
 class ProctoringLedger(Protocol):

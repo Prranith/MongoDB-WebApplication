@@ -77,6 +77,10 @@ class MeetingMutator:
                 if self._meetings.save(meeting, expected_version=expected,
                                        expire_at=self._retention.empty_expire_at()):
                     return MutationResult(meeting, changed=True, closed=False)
+            elif meeting.is_empty and not meeting.is_open:
+                # An operator-closed room stays visible (closed) until it expires, like before.
+                if self._meetings.save(meeting, expected_version=expected, expire_at=self._retention.expire_at()):
+                    return MutationResult(meeting, changed=True, closed=False)
             elif meeting.is_empty:
                 if self._meetings.delete(room_id, expected_version=expected):
                     self.announce_closed(room_id, reason="empty")

@@ -47,6 +47,18 @@ def answer_key_view(key: AnswerKey) -> dict[str, Any]:
     return view
 
 
+#: Rows of the expected result a student may see (the original product showed the first five).
+EXPECTED_PREVIEW_ROWS = 5
+
+
+def expected_preview_view(key: AnswerKey) -> dict[str, Any]:
+    """What a student may see of an answer key: its size and first rows, never the query."""
+    view = {"questionId": key.question_id, "count": key.count, "preview": list(key.preview)[:EXPECTED_PREVIEW_ROWS]}
+    if key.is_sql:
+        view["columns"] = list(key.columns)
+    return view
+
+
 def _media(question: Question, media: Mapping[str, MediaRef]) -> list[dict[str, Any]]:
     refs = []
     for media_id in question.media_ids:
@@ -72,6 +84,7 @@ class QuestionProjector:
                                            "editorialCode": t.editorial_code} for lang, t in c.templates.items()},
                 "testCases": [{"input": t.input, "expectedOutput": t.expected_output, "isSample": t.is_sample}
                               for t in c.test_cases]}
+            view["coding"]["defaultLanguage"] = c.opening_language.value if c.opening_language else None
         if question.query:
             key = (answer_keys or {}).get(question.id)
             view["query"] = {"datasetIds": list(question.query.dataset_ids),
@@ -93,6 +106,7 @@ class QuestionProjector:
                 "templates": {lang.value: {"starterCode": t.starter_code, "driverCode": t.driver_code}
                               for lang, t in c.templates.items()},
                 "sampleCases": [{"input": t.input, "expectedOutput": t.expected_output} for t in c.samples]}
+            view["coding"]["defaultLanguage"] = c.opening_language.value if c.opening_language else None
         if question.query:
             view["query"] = {"datasetIds": list(question.query.dataset_ids),
                              "orderSensitive": question.query.order_sensitive}
@@ -129,7 +143,9 @@ class ParticipantProjector:
 
 def violation_view(counts: ViolationCounts) -> dict[str, Any]:
     return {"fullscreenExits": counts.fullscreen_exits, "copyPasteAttempts": counts.copy_paste_attempts,
-            "lastFlaggedAt": iso(counts.last_flagged_at)}
+            "lastFlaggedAt": iso(counts.last_flagged_at),
+            "lastFullscreenExitAt": iso(counts.last_fullscreen_exit_at),
+            "lastCopyPasteAt": iso(counts.last_copy_paste_at)}
 
 
 def leaderboard_row(row: RankedParticipant, violations: ViolationCounts | None = None) -> dict[str, Any]:

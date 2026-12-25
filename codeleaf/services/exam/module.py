@@ -106,7 +106,8 @@ class Module(ServiceModule):
         ctx.container.provide(ExamDirectory, self._directory)
         ctx.container.provide(ExamAdmin, ExamAdminAdapter(
             stores.exams, stores.catalog, stores.roster, stores.accounts, core.lifecycle, core.removal,
-            AdminPaperInspector(stores.exams, stores.datasets, stores.answer_keys)))
+            AdminPaperInspector(stores.exams, stores.datasets, stores.answer_keys),
+            violations=core.violations, submissions=stores.submissions))
         _define_rate_rules(ctx.rate_limiter)
 
     def routers(self, ctx: ServiceContext):

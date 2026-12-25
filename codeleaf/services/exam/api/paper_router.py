@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request, Response
 
 from codeleaf.services.exam.api.common import PREFIX, RoomId, User, work_response
 from codeleaf.services.exam.api.schemas import DatasetIn, PaperIn, TestCaseOutputsIn
-from codeleaf.services.exam.application.projections import answer_key_view, dataset_view
+from codeleaf.services.exam.application.projections import answer_key_view, dataset_view, expected_preview_view
 from codeleaf.services.exam.application.services import ExamServices
 
 
@@ -43,6 +43,11 @@ def build_paper_router(services: ExamServices) -> APIRouter:
     @router.get("/{exam_id}/questions/{question_id}/answer-key")
     def preview_answer_key(room_id: RoomId, question_id: str, user: User) -> dict[str, Any]:
         return answer_key_view(services.answer_keys.get(room_id, user, question_id))
+
+    @router.get("/{exam_id}/questions/{question_id}/expected-preview")
+    def expected_preview(room_id: RoomId, question_id: str, user: User) -> dict[str, Any]:
+        """The first rows of a query question's expected result, for the mentor and the exam's students."""
+        return expected_preview_view(services.answer_keys.expected_preview(room_id, user, question_id))
 
     @router.post("/{exam_id}/test-case-outputs")
     async def test_case_outputs(room_id: RoomId, body: TestCaseOutputsIn, user: User, request: Request):

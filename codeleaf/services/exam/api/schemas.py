@@ -100,6 +100,7 @@ class CodingIn(ApiModel):
     template_type: str = TemplateType.SCRATCH.value
     templates: dict[str, TemplateIn] = Field(default_factory=dict)
     test_cases: list[TestCaseIn] = Field(default_factory=list, max_length=100)
+    default_language: str | None = Field(None, max_length=20)
 
 
 class QueryIn(RawTextModel):
@@ -134,7 +135,8 @@ class QuestionIn(ApiModel):
                 test_cases=tuple(TestCaseSpec(c.input, c.expected_output, c.is_sample) for c in self.coding.test_cases),
                 template_type=_template(self.coding.template_type),
                 templates={_language(k): TemplateSpec(t.starter_code, t.driver_code, t.editorial_code)
-                           for k, t in self.coding.templates.items()})
+                           for k, t in self.coding.templates.items()},
+                default_language=_language(self.coding.default_language) if self.coding.default_language else None)
         if kind in (QuestionType.MONGO_QUERY, QuestionType.SQL_QUERY) and self.query:
             query = QueryPart(tuple(dict.fromkeys(self.query.dataset_ids)), self.query.expected_query,
                               self.query.order_sensitive)

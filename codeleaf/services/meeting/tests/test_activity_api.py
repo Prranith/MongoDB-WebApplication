@@ -130,10 +130,15 @@ def test_admin_lists_open_and_closed_rooms_separately(harness, alice) -> None:
     busy = alice.create(title="Busy").json()["roomId"]
     harness.clock.advance(1)
     idle = alice.create(title="Idle").json()["roomId"]
+    harness.clock.advance(1)
+    ended = alice.create(title="Ended").json()["roomId"]
     alice.join(busy, "peer-alice")
+    admin.close(ended, actor="admin:ops")
 
-    assert [m["roomId"] for m in admin.list_meetings(status="open")] == [busy]
-    assert [m["roomId"] for m in admin.list_meetings(status="closed")] == [idle]
-    assert [m["roomId"] for m in admin.list_meetings()] == [idle, busy]
+    # A fresh, still empty room is open; only an operator-closed room is closed (as before).
+    assert [m["roomId"] for m in admin.list_meetings(status="open")] == [idle, busy]
+    assert [m["roomId"] for m in admin.list_meetings(status="closed")] == [ended]
+    assert [m["roomId"] for m in admin.list_meetings()] == [ended, idle, busy]
+    assert admin.stats() == {"meetings": 3, "participants": 1, "open": 2, "openParticipants": 1}
     with pytest.raises(ValidationFailed):
         admin.list_meetings(status="paused")

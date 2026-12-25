@@ -80,11 +80,17 @@ class Meeting:
     participants: dict[str, Participant] = field(default_factory=dict)
     join_seq: int = 0
     version: int = 0
+    #: Set when an operator closed the room. A closed room stays visible (read-only) until it expires.
+    ended_at: datetime | None = None
 
     # Queries --------------------------------------------------------------
     @property
     def is_empty(self) -> bool:
         return not self.participants
+
+    @property
+    def is_open(self) -> bool:
+        return self.ended_at is None
 
     @property
     def participant_count(self) -> int:

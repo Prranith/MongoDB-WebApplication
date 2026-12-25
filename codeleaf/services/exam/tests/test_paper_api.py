@@ -64,6 +64,9 @@ def test_saving_the_paper_freezes_answer_keys_and_only_the_mentor_sees_them(worl
     world.paper(_query_question(did))
     key = world.mentor.get(world.url("/questions/q4/answer-key")).json()
     assert key["count"] == 2 and key["query"] == "db.users.find()" and key["preview"][0]["name"] == "ann"
+    from codeleaf.contracts.exam import ExamAdmin
+    frozen = world.harness.container.resolve(ExamAdmin).exam_paper(world.room)["frozenAnswers"]
+    assert [doc["name"] for doc in frozen["q4"]][:1] == ["ann"]  # the operators' console shows the frozen answer
     world.start()
     student, _ = world.join()
     assert student.get(world.url("/questions/q4/answer-key")).status_code == 403
@@ -196,3 +199,45 @@ def test_warmup_prewarms_the_paper_languages(world: ExamWorld) -> None:
     assert student.post(world.url("/warmup")).json() == {"languages": ["python"], "ready": ["python"]}
     assert world.executor.prewarmed[-1][0].value == "python"
     assert world.client("guest").post(world.url("/warmup")).status_code == 403
+
+
+def test_students_see_only_the_first_five_expected_rows(world: ExamWorld) -> None:
+    world.create()
+    did = _dataset(world, documents=[{"name": f"u{i}", "age": i} for i in range(8)])
+    world.paper(_query_question(did))
+    world.start()
+    student, _ = world.join()
+    preview = student.get(world.url("/questions/q4/expected-preview"))
+    assert preview.status_code == 200
+    body = preview.json()
+    assert body["count"] == 8 and len(body["preview"]) == 5 and set(body) == {"questionId", "count", "preview"}
+    assert "db.users.find()" not in preview.text
+    assert world.client("outsider").get(world.url("/questions/q4/expected-preview")).status_code == 403
+    assert student.get(world.url("/questions/nope/expected-preview")).status_code == 404
+
+
+def test_datasets_can_be_deleted_after_the_exam_ended(world: ExamWorld) -> None:
+    world.create()
+    did = _dataset(world)
+    world.paper(_query_question(did))                                  # still used by a question
+    world.start()
+    assert world.mentor.post(world.url("/end")).status_code == 200
+    assert world.mentor.delete(world.url(f"/datasets/{did}")).status_code == 204
+    assert _dataset_upload_status(world) == 409
+
+
+def _dataset_upload_status(world: ExamWorld) -> int:
+    return world.mentor.post(world.url("/datasets"), json={"name": "Late", "documents": USERS}).status_code
+
+
+def test_a_coding_question_opens_in_the_mentors_chosen_language(world: ExamWorld) -> None:
+    world.create()
+    question = {"id": "q7", "type": "coding", "text": "Echo", "marks": 1,
+                "coding": {"allowedLanguages": ["python", "java"], "defaultLanguage": "java",
+                           "testCases": [{"input": "1", "expectedOutput": "1", "isSample": True}]}}
+    assert world.mentor.put(world.url("/questions"), json={"questions": [question]}).status_code == 200
+    coding = world.mentor.get(world.url()).json()["questions"][0]["coding"]
+    assert coding["allowedLanguages"] == ["python", "java"] and coding["defaultLanguage"] == "java"
+    world.start()
+    student, _ = world.join()
+    assert student.get(world.url()).json()["questions"][0]["coding"]["defaultLanguage"] == "java"

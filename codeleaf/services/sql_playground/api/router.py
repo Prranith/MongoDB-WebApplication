@@ -11,10 +11,11 @@ from fastapi import APIRouter, Depends
 from codeleaf.common.http.deps import rate_limited
 from codeleaf.common.http.schema import PageOut
 from codeleaf.common.ratelimit import RateLimitGate
+from codeleaf.contracts.query_engines import PLAYGROUND_QUERY_RULE
 from codeleaf.services.sql_playground.api.schemas import SqlQueryIn, SqlQueryOut, TableOut
 from codeleaf.services.sql_playground.application.service import SqlPlaygroundService
 
-RATE_RULE = "sql.query"
+RATE_RULE = PLAYGROUND_QUERY_RULE  # shared with the other playground (one budget for all queries)
 
 
 def build_router(service: SqlPlaygroundService, limiter: RateLimitGate) -> APIRouter:

@@ -31,10 +31,11 @@ def test_queries_default_to_practice_tables_and_return_state(harness: Harness) -
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"columns", "rows", "rowCount", "affectedRows", "operation", "statements", "durationMs",
-                         "truncated", "tables"}
+                         "truncated", "tables", "lastOperation"}
     assert body["columns"] == ["orderid", "orderdate"]
     assert body["rows"][0] == ["ord_5001", "2024-10-15T11:24:00.000Z"]
     assert body["rowCount"] == 2 and body["operation"] == "select"
+    assert body["lastOperation"] == "select"
     assert set(body["tables"]) == {"elite", "inventory", "orders", "shipments", "users"}
 
 

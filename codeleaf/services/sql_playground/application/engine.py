@@ -67,6 +67,7 @@ class SqlPlaygroundEngine:
             truncated=len(last.rows) > bounded,
             statements=len(statements),
             tables=tables_out,
+            last_operation=statements[-1].kind,
         )
 
     # steps --------------------------------------------------------------

@@ -32,12 +32,14 @@ class SqlQueryOut(ApiModel):
     duration_ms: float
     truncated: bool
     tables: dict[str, Any] | None
+    last_operation: str = ""
 
     @classmethod
     def of(cls, result: SqlQueryResult) -> "SqlQueryOut":
         return cls(columns=result.columns, rows=result.rows, row_count=len(result.rows),
                    affected_rows=result.affected_rows, operation=result.operation, statements=result.statements,
-                   duration_ms=result.duration_ms, truncated=result.truncated, tables=result.tables)
+                   duration_ms=result.duration_ms, truncated=result.truncated, tables=result.tables,
+                   last_operation=result.last_operation)
 
 
 class ColumnOut(ApiModel):

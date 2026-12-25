@@ -24,7 +24,7 @@ from typing import Protocol
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from codeleaf.common.http.envelope import INTERNAL_CODE, error_body, send_json
+from codeleaf.common.http.envelope import INTERNAL_CODE, error_body_for, send_json
 from codeleaf.common.ids import new_id
 from codeleaf.common.logging import bind_request_context, clear_request_context, get_logger
 from codeleaf.common.security import known_subject_of
@@ -112,7 +112,7 @@ class OriginGuardMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (scope["type"] == "http" and scope["method"] in _UNSAFE and scope["path"].startswith("/api/")
                 and not self.policy.allows(Headers(scope=scope))):
-            await send_json(send, 403, error_body("ORIGIN_REJECTED", "Cross-site request refused"))
+            await send_json(send, 403, error_body_for(scope["path"], "ORIGIN_REJECTED", "Cross-site request refused"))
             return
         await self.app(scope, receive, send)
 
@@ -145,14 +145,17 @@ class _ResponseObserver:
 class RequestTelemetryMiddleware:
     """Records one telemetry row and one access-log line per tracked API request.
 
-    ``untracked_prefixes`` are paths whose traffic is not user load (e.g. the
-    admin console's own polling).
+    Only paths under ``tracked_prefix`` are recorded; ``untracked_prefixes``
+    are paths under it whose traffic is not user load (e.g. the admin
+    console's own polling).
     """
 
-    def __init__(self, app: ASGIApp, *, recorder: RequestRecorder, untracked_prefixes: Iterable[str] = ()) -> None:
+    def __init__(self, app: ASGIApp, *, recorder: RequestRecorder, untracked_prefixes: Iterable[str] = (),
+                 tracked_prefix: str = "/api/") -> None:
         self.app = app
         self.recorder = recorder
         self.untracked_prefixes = tuple(untracked_prefixes)
+        self.tracked_prefix = tracked_prefix
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -164,7 +167,7 @@ class RequestTelemetryMiddleware:
         try:
             await self.app(scope, receive, observer)
         finally:
-            if path.startswith("/api/") and not path.startswith(self.untracked_prefixes):
+            if path.startswith(self.tracked_prefix) and not path.startswith(self.untracked_prefixes):
                 self._record(scope, observer, (time.perf_counter() - started) * 1000)
 
     def _record(self, scope: Scope, observer: _ResponseObserver, elapsed_ms: float) -> None:

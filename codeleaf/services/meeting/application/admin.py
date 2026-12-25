@@ -23,8 +23,9 @@ def meeting_summary(meeting: Meeting) -> dict[str, Any]:
         "ownerAccountId": meeting.owner_account_id,
         "hostPeerId": meeting.host_peer_id,
         "participantCount": meeting.participant_count,
-        "isOpen": meeting.participant_count > 0,
+        "isOpen": meeting.is_open,
         "createdAt": iso(meeting.created_at),
+        "endedAt": iso(meeting.ended_at) if meeting.ended_at else "",
         "activeAt": iso(meeting.active_at),
     }
 
@@ -46,8 +47,8 @@ class MeetingAdminService:
                       status: str = "") -> list[dict[str, Any]]:
         if status and status not in MEETING_STATUSES:
             raise ValidationFailed(f"status must be one of {', '.join(MEETING_STATUSES)}")
-        occupied = None if not status else status == "open"
-        meetings = self._catalog.list_recent(before=before, limit=clamp_limit(limit, maximum=200), occupied=occupied)
+        is_open = None if not status else status == "open"
+        meetings = self._catalog.list_recent(before=before, limit=clamp_limit(limit, maximum=200), is_open=is_open)
         return [meeting_summary(m) for m in meetings]
 
     def meeting_detail(self, room_id: str) -> dict[str, Any] | None:
@@ -71,6 +72,9 @@ class MeetingAdminService:
 
     def close(self, room_id: str, *, actor: str) -> None:
         self._lifecycle.close(room_id, actor=actor)
+
+    def delete(self, room_id: str, *, actor: str) -> None:
+        self._lifecycle.delete(room_id, actor=actor)
 
     def meetings_of_user(self, user_id: str) -> list[dict[str, Any]]:
         return [meeting_summary(m) for m in self._catalog.involving_account(user_id)]

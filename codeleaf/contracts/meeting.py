@@ -6,8 +6,8 @@ from datetime import datetime
 from typing import Any, Protocol
 
 
-#: ``status`` filter values for :meth:`MeetingAdmin.list_meetings`: rooms with people in them, or emptied rooms
-#: still kept until they expire. "" lists both.
+#: ``status`` filter values for :meth:`MeetingAdmin.list_meetings`: rooms that are open (including fresh, still
+#: empty ones), or rooms an operator closed (kept until they expire). "" lists both.
 MEETING_STATUSES = ("open", "closed")
 
 
@@ -18,7 +18,11 @@ class MeetingAdmin(Protocol):
     def meeting_detail(self, room_id: str) -> dict[str, Any] | None:
         """Room, participants, ``eventCounts`` and ``events`` (the newest stored events, newest first)."""
 
-    def close(self, room_id: str, *, actor: str) -> None: ...
+    def close(self, room_id: str, *, actor: str) -> None:
+        """Close the room: it stays listed (closed) until it expires; nobody can join it."""
+
+    def delete(self, room_id: str, *, actor: str) -> None:
+        """Remove the room at once."""
 
     def meetings_of_user(self, user_id: str) -> list[dict[str, Any]]: ...
 

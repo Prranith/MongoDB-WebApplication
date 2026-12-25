@@ -38,6 +38,10 @@ from codeleaf.common.telemetry import FanOutRecorder, RequestLog
 log = get_logger(__name__)
 
 PLATFORM_DB = "codeleaf_platform"
+#: Request telemetry records the v1 API only. A classic ``/api/...`` request is
+#: recorded through the v1 call(s) it makes, with the signed-in user and the
+#: real route, so it is never counted twice.
+TRACKED_PREFIX = "/api/v1/"
 #: Request paths kept out of request telemetry: the admin console's own polling is not user load.
 UNTRACKED_PREFIXES = ("/api/v1/admin/",)
 
@@ -59,6 +63,7 @@ DEFAULT_SERVICES: tuple[str, ...] = (
     "assistant",
     "analytics",
     "admin",
+    "classic_api",
     "web",
 )
 
@@ -149,7 +154,7 @@ def create_app(settings: AppSettings | None = None, *, services: Sequence[str] |
                        store=MongoIdempotencyStore(ctx.mongo.database(PLATFORM_DB)["idempotency_keys"], ctx.clock),
                        session_cookie=settings.session_cookie_name)
     app.add_middleware(RequestTelemetryMiddleware, recorder=FanOutRecorder(platform.request_log, platform.instances),
-                       untracked_prefixes=UNTRACKED_PREFIXES)
+                       untracked_prefixes=UNTRACKED_PREFIXES, tracked_prefix=TRACKED_PREFIX)
     app.add_middleware(OriginGuardMiddleware, policy=SameOriginOrAllowList(
         settings.cors_origins, trust_forwarded=settings.is_production))
     app.add_middleware(CorrelationMiddleware, trust_forwarded=settings.is_production)

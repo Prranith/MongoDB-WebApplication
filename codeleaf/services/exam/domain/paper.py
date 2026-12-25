@@ -51,6 +51,14 @@ class CodingPart:
     test_cases: tuple[TestCaseSpec, ...] = ()
     template_type: TemplateType = TemplateType.SCRATCH
     templates: Mapping[Language, TemplateSpec] = field(default_factory=dict)
+    #: The language the paper opens in (one of ``allowed_languages``); None means the first allowed.
+    default_language: Language | None = None
+
+    @property
+    def opening_language(self) -> Language | None:
+        if self.default_language in self.allowed_languages:
+            return self.default_language
+        return self.allowed_languages[0] if self.allowed_languages else None
 
     @property
     def samples(self) -> tuple[TestCaseSpec, ...]:

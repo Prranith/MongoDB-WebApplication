@@ -73,6 +73,8 @@ def question_to_doc(q: Question) -> dict[str, Any]:
             "testCases": [{"input": c.input, "expectedOutput": c.expected_output, "isSample": c.is_sample}
                           for c in q.coding.test_cases],
         }
+        if q.coding.default_language is not None:
+            doc["coding"]["defaultLanguage"] = q.coding.default_language.value
     if q.query:
         doc["query"] = {"datasetIds": list(q.query.dataset_ids), "expectedQuery": q.query.expected_query,
                         "orderSensitive": q.query.order_sensitive}
@@ -95,6 +97,7 @@ def question_from_doc(doc: dict[str, Any]) -> Question:
             templates={Language(k): TemplateSpec(v.get("starterCode", ""), v.get("driverCode", ""),
                                                  v.get("editorialCode", ""))
                        for k, v in (c.get("templates") or {}).items()},
+            default_language=Language(c["defaultLanguage"]) if c.get("defaultLanguage") else None,
         )
     if doc.get("query"):
         qd = doc["query"]

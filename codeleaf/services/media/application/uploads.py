@@ -53,17 +53,28 @@ class ChunkedUploads:
         self._ttl = session_ttl
 
     def start(self, principal: Principal, scope: Scope, filename: str | None, content_type: str,
-              size: int) -> UploadSession:
+              size: int | None, *, upload_id: str | None = None) -> UploadSession:
+        """Open a session. ``size`` may be left out (any total up to the limit then completes);
+        a client-chosen ``upload_id`` makes the start idempotent: the caller's live session with
+        that id is returned as it is."""
         self._policies.ensure_can_upload(principal, scope)
+        if upload_id:
+            existing = self._sessions.get(upload_id)
+            if existing is not None:
+                if (existing.created_by != principal.user_id or existing.scope != scope
+                        or not existing.is_live(self._clock.now())):
+                    raise NotFound("Upload not found")
+                return existing
         if (content_type or "").strip().lower() not in ALLOWED_MIME_TYPES:
             raise ValidationFailed(UNSUPPORTED_TYPE)  # early hint only; the bytes decide
-        if size <= 0:
+        if size is not None and size <= 0:
             raise ValidationFailed("The file is empty")
-        if size > self._limits.max_item_bytes:
+        if size is not None and size > self._limits.max_item_bytes:
             raise PayloadTooLarge(f"Images must be {self._limits.max_item_bytes // MB} MB or smaller")
-        session = UploadSession(id=new_id(), scope=scope, filename=safe_filename(filename), declared_size=size,
+        session = UploadSession(id=upload_id or new_id(), scope=scope, filename=safe_filename(filename),
+                                declared_size=self._limits.max_item_bytes if size is None else size,
                                 declared_type=content_type.strip().lower(), created_by=principal.user_id,
-                                expire_at=self._clock.now() + self._ttl)
+                                expire_at=self._clock.now() + self._ttl, open_size=size is None)
         self._sessions.create(session)
         return session
 
@@ -88,7 +99,7 @@ class ChunkedUploads:
         self._policies.ensure_can_upload(principal, session.scope)
         if session.missing_for(total_chunks):
             raise ValidationFailed(f"Upload incomplete: received {len(session.chunks)} of {total_chunks} chunks")
-        if session.bytes_received() != session.declared_size:
+        if not session.size_matches():
             raise ValidationFailed("The upload does not match its declared size")
         item = self._writer.write(session.scope, session.filename, principal.user_id,
                                   self._chunks.read(upload_id))

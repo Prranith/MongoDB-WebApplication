@@ -1,6 +1,13 @@
 User-agent: *
 Allow: /
-Disallow: /api/
-Disallow: /admin
+Disallow: /api/exam/private/
 
+# Sitemaps
 Sitemap: https://codeleaf-org.vercel.app/sitemap.xml
+
+# Search Crawlers Rules
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /

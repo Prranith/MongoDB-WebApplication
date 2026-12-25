@@ -52,14 +52,17 @@ class UserSearch(Protocol):
     """Read model over accounts: the people search and the operators' user list."""
 
     def search(self, text: str, *, after: str | None, limit: int, status: UserStatus | None = UserStatus.ACTIVE,
-               match_email: bool = False) -> list[User]:
-        """Users matching ``text`` (name, college, bio; email too if asked), ordered by id,
-        after the ``after`` id (cursor). ``status=None`` means any status."""
+               match_email: bool = False, newest_first: bool = False) -> list[User]:
+        """Users matching ``text`` (name, college, bio; email too if asked), ordered by id
+        (newest first if asked), after the ``after`` id (cursor). ``status=None`` means any status."""
 
     def get_many(self, user_ids: list[str]) -> dict[str, User]:
         """Users by id, as a list projection: ``password_hash`` and ``cover`` are empty, like ``search()``."""
 
     def count(self, status: UserStatus | None = None) -> int: ...
+
+    def count_created_since(self, since: datetime) -> int:
+        """Accounts created after ``since`` (any status)."""
 
 
 class SessionIssuer(Protocol):

@@ -60,6 +60,20 @@ class JsonSafeEncoder:
         return [self.encode(value) for value in values]
 
 
+class ExtendedJsonEncoder:
+    """Converts query results to relaxed MongoDB Extended JSON.
+
+    ObjectId -> ``{"$oid": hex}``, datetime -> ``{"$date": ISO-8601}``, as the
+    mongo shell and drivers print them. Non-finite floats use ``$numberDouble``.
+    """
+
+    def encode(self, value: Any) -> Any:
+        return json.loads(json_util.dumps(value))
+
+    def encode_many(self, values: Iterable[Any]) -> list[Any]:
+        return [self.encode(value) for value in values]
+
+
 def _finite(value: float) -> Any:
     if math.isnan(value):
         return "NaN"

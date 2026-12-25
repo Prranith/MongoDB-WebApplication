@@ -58,4 +58,6 @@ class ProctoringLedgerService:
 def _counts(ledger: Ledger) -> ViolationCounts:
     return ViolationCounts(fullscreen_exits=ledger.count(ViolationType.FULLSCREEN_EXIT),
                            copy_paste_attempts=ledger.count(ViolationType.COPY_PASTE),
-                           last_flagged_at=ledger.last_flagged_at)
+                           last_flagged_at=ledger.last_flagged_at,
+                           last_fullscreen_exit_at=ledger.last(ViolationType.FULLSCREEN_EXIT),
+                           last_copy_paste_at=ledger.last(ViolationType.COPY_PASTE))

@@ -35,12 +35,12 @@ class ViolationReporter:
 
     def report(self, principal: Principal, room_id: str, student_id: str, violation: ViolationType) -> ReportOutcome:
         policy = self._authorize(principal, room_id, student_id)
-        counted = False
-        if self._rules[violation].enforced(policy):
-            counted = self._store.count_once(room_id, student_id, violation, now=self._clock.now(),
-                                             window_seconds=self._window)
+        # Every report is counted (the browser reports only the kinds the room
+        # enforces), and only the reported kind's count can block.
+        counted = self._store.count_once(room_id, student_id, violation, now=self._clock.now(),
+                                         window_seconds=self._window)
         ledger = self._store.get(room_id, student_id) or Ledger.empty(student_id)
-        assessment = assess(ledger, policy, self._rules)
+        assessment = assess(ledger, policy, self._rules, reported=violation)
         self._announce_breaches(room_id, student_id, assessment)
         return ReportOutcome(counted=counted, ledger=ledger, assessment=assessment, reported=violation)
 

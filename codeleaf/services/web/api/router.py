@@ -1,10 +1,12 @@
 """Browser routes: every GET/HEAD the API did not claim.
 
-/assets/**, /js/**, /robots.txt ...   existing files under WEB_ROOT
-/about, /faq, /privacy, /terms, /contact, /guides/*   content pages
-/admin, /admin/**                      the operations console shell
-anything else (not /api)               the SPA shell (index.html)
-/api/**                                JSON 404, never the SPA
+/, /workspace, /examportal, /meeting ...   the app shell, opened on that screen
+/workspaceide/<page>, /<id>/submission, /meeting/<id>/<user>, /j/<room>   shell aliases
+/about, /faq, /privacy, /terms, /contact, /guides/*   content pages (site-pages/)
+/admin                                   the admin console page (admin.html)
+/style.css, /js/**, /assets/**, /robots.txt ...   existing files under WEB_ROOT
+anything else (not /api)                 the plain app shell (index.html)
+/api/**                                  JSON 404, never the shell
 """
 
 from __future__ import annotations
@@ -31,6 +33,10 @@ def build_router(service: WebService) -> APIRouter:
         delivery = service.deliver(full_path)
         if delivery.outcome is Outcome.FILE:
             return _file_response(request, delivery)
+        if delivery.outcome is Outcome.SHELL:
+            return HTMLResponse(delivery.body, headers=delivery.headers)
+        if delivery.outcome is Outcome.EMPTY:
+            return Response(status_code=204, headers=delivery.headers)
         if delivery.outcome is Outcome.NOT_BUILT:
             return HTMLResponse(NOT_BUILT_PAGE, status_code=503, headers={**delivery.headers, "Retry-After": "60"})
         return HTMLResponse(NOT_FOUND_PAGE, status_code=404, headers=delivery.headers)

@@ -61,7 +61,7 @@ def _add_chunked_upload_routes(router: APIRouter, chunked: ChunkedUploads, limit
     @router.post("/uploads", status_code=201, response_model=UploadSessionOut, dependencies=[throttle])
     def start_upload(body: StartUploadIn, principal: Principal = Depends(require_user)) -> UploadSessionOut:
         session = chunked.start(principal, Scope.parse(body.scope_kind, body.scope_id), body.filename,
-                                body.content_type, body.size)
+                                body.content_type, body.size, upload_id=body.upload_id)
         return UploadSessionOut.of(session, limits)
 
     @router.put("/uploads/{upload_id}/chunks/{seq}", response_model=ChunkOut)

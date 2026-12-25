@@ -17,7 +17,7 @@ codeleaf/
   common/         Platform kernel (no business logic)
   contracts/      Interfaces, DTOs and domain events shared between services
   services/       One package per feature
-web/              Browser application (ES modules, no build step)
+web/              Original browser application (classic scripts), served as-is
 docs/             This guide, the design document (design.md), API guidelines
 runtimes/         Sandbox runtime artifacts (CPython/Clang WASM, TeaVM)
 scripts/          Build-time scripts (runtime precompilation)
@@ -184,57 +184,36 @@ CORS
 
 ## Browser application (`web/`)
 
-The frontend mirrors the backend: one feature module per service area,
-composed at start-up, each one optional.
+The browser app is the original CodeLeaf frontend, kept exactly as it was:
+classic scripts (no modules, no build step) that call the original `/api/...`
+endpoints.
 
 ```
 web/
-  index.html        App shell: SEO head, CodeMirror (deferred), #app-header, #app-main, #app-dock
-  css/              base.css (tokens + shared primitives), code-editor.css
-  js/
-    main.js         Composition root: builds ctx, reads GET /api/v1/health, boots features
-    core/           Framework-free kernel: EventBus, Store, HttpClient, Router, ViewHost,
-                    Extensions, FeatureRegistry, dom helpers, LocalStore; context.js documents ctx
-    api/            One client class per backend service; createApi(http) wires them all
-    contracts/      Extension-point names and the SPI features plug into (types only)
-    ui/             Shared widgets: toast, dialogs, progress bar, rate-limit notice, code editor
-    features/       <name>/index.js + model/ (or domain/) + presenters/ (or app/, controller/)
-                    + services/ + views/ + <name>.css + tests/
-      index.js      The manifest: the only file to edit to add or remove a feature
-  admin/            Separate operations console (own session, CSRF), reuses core/ and base.css
-  pages/            Server-rendered content pages (/about, /faq, /guides/...)
-  assets/           Images and icons
+  index.html          App shell (workspace, playgrounds, exams, meetings)
+  style.css           App styles
+  js/                 Classic scripts: core/, features/ (exam.js, meeting, auth, ...)
+  admin.html, admin.js, admin.css   Operations console at /admin
+  site-pages/         Content pages (/about, /faq, /guides/...)
+  assets/, image*.png, robots.txt, sitemap.xml
 ```
 
-* **Pluggable features.** A feature declares the backend services it needs
-  (`requires`). `FeatureRegistry` enables it only when `/api/v1/health` lists
-  them, so switching a service off with `CODELEAF_SERVICES` removes its UI too.
-* **Dependency injection.** Features receive `ctx` in `setup(ctx)` and never
-  import each other or read globals. They talk through events (`auth:changed`,
-  `auth:required`, …) and extension points (`shell.nav`, `workspace.runners`,
-  `workspace.session`) whose names and contracts live in `js/contracts/`, the
-  frontend twin of `codeleaf/contracts`. A plug-in depends on the contract,
-  never on the feature that provides it. A missing provider yields `null`, and
-  the consumer hides the dependent UI (Null-object behaviour, as on the backend).
-* **One HTTP path.** `HttpClient` handles the error envelope (`ApiError`),
-  `Idempotency-Key` on every write, safe retries, NDJSON progress and following
-  `202 {job}` responses, so features call `ctx.api.<service>.<method>()` only
-  (never `fetch`), and only from their composition root and services.
-* **MVP.** A DOM-free presenter (or controller) owns a feature screen's state
-  in a `Store`, its rules and its orchestration, and receives API clients and
-  the `UiPort` (`js/contracts/ui.js`: toast, confirm, prompt) by injection.
-  Views render and wire events only; they never call `ctx.api` directly.
-  Examples: `features/exam/presenters/`, `features/auth/presenters/`,
-  `features/assistant/app/presenter.js`, `admin/js/presenters/`.
-* **Views.** `ctx.view.mount(setup, {layout})` keeps exactly one page mounted
-  and runs its cleanup on navigation; long-lived UI (the meeting dock, tours)
-  renders into `ctx.dock` instead.
-* **Styles.** Feature stylesheets load only when the feature is enabled, use
-  the tokens in `base.css`, and prefix their classes with the feature name.
-* **Strategies at the edges.** Where a capability has several backends the
-  feature depends on one interface: the workspace reads and writes files
-  through a `FileSource` (browser storage, a local folder via the File System
-  Access API, or a read-only folder snapshot), and file previews pick a
-  renderer by file kind.
-* **Tests.** Pure logic and presenters live in DOM-free modules tested with
-  `node --test "web/js/**/*.test.js" "web/admin/js/tests/*.test.js"`.
+* **classic_api service (anti-corruption layer).** The frontend is not aware
+  of `/api/v1`. `codeleaf/services/classic_api` keeps every original
+  `/api/...` route and answers it by calling the matching `/api/v1` endpoint
+  in-process (`gateway.py`: `V1Gateway` over `httpx.ASGITransport`). It then
+  turns the reply back into the original response shape: flat
+  `{"error", "code"}` errors, sorted keys and the original field names
+  (`routes/exam_shapes.py`, for example). There is one route module per
+  area (`routes/playground.py`, `auth_misc.py`, `workspace.py`,
+  `exam_rooms.py`, `exam_participants.py`, `meeting.py`, `admin.py`). The
+  services hold all business rules, and the adapter only translates.
+* **Serving.** The `web` service serves the files and resolves the original
+  page routes (`/j/<id>`, `/meeting/<id>/<user>`, `/<student>/submission`,
+  site pages, `/admin`) through a chain of resolvers in
+  `codeleaf/services/web/application/resolvers.py`.
+* **Telemetry and idempotency.** Request telemetry counts only `/api/v1/`
+  calls, so a call that goes through the adapter is counted once. A duplicate
+  write to a classic route waits for the first copy's answer and returns it,
+  instead of answering 409.
+

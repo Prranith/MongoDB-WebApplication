@@ -19,6 +19,8 @@ middleware dispatches on its :class:`ClaimState` through a handler table.
 
 from __future__ import annotations
 
+import asyncio
+
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -33,7 +35,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from codeleaf.common.clock import Clock, SystemClock, as_utc
 from codeleaf.common.config import DEFAULT_SESSION_COOKIE
-from codeleaf.common.http.envelope import error_body, send_json
+from codeleaf.common.http.envelope import error_body_for, is_classic_api, send_json
 from codeleaf.common.ids import sha256_hex
 from codeleaf.common.persistence.mongo import ensure_ttl_index
 from codeleaf.common.security import client_ip_of, session_token_of
@@ -135,14 +137,19 @@ class MongoIdempotencyStore:
         self._collection.delete_one({"_id": key, "state": ClaimState.PENDING.value})
 
 
-async def _in_progress(send: Send, _: StoredResponse | None) -> None:
-    await send_json(send, 409, error_body("IDEMPOTENCY_IN_PROGRESS", "This request is still being processed"),
+async def _in_progress(send: Send, _: StoredResponse | None, path: str) -> None:
+    await send_json(send, 409, error_body_for(path, "IDEMPOTENCY_IN_PROGRESS", "This request is still being processed"),
                     extra_headers=[(b"retry-after", b"1")])
 
 
-async def _key_reused(send: Send, _: StoredResponse | None) -> None:
-    await send_json(send, 422, error_body("IDEMPOTENCY_KEY_REUSED",
-                                          "This Idempotency-Key was already used with a different request"))
+async def _key_reused(send: Send, _: StoredResponse | None, path: str) -> None:
+    await send_json(send, 422, error_body_for(path, "IDEMPOTENCY_KEY_REUSED",
+                                              "This Idempotency-Key was already used with a different request"))
+
+
+#: How long a concurrent classic duplicate waits for the first copy, and how often it looks.
+CLASSIC_WAIT_SECONDS = 15.0
+CLASSIC_POLL_SECONDS = 0.1
 
 
 class IdempotencyMiddleware:
@@ -154,7 +161,7 @@ class IdempotencyMiddleware:
         self.store = store
         self.session_cookie = session_cookie
         #: What to answer instead of running the request, per claim outcome (CLAIMED runs it).
-        self._answers: dict[ClaimState, Callable[[Send, StoredResponse | None], Awaitable[None]]] = {
+        self._answers: dict[ClaimState, Callable[[Send, StoredResponse | None, str], Awaitable[None]]] = {
             ClaimState.DONE: _replay, ClaimState.PENDING: _in_progress, ClaimState.MISMATCH: _key_reused}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -170,9 +177,11 @@ class IdempotencyMiddleware:
         body, receive = await _buffer_body(receive)
         key = self._key_for(scope, client_key)
         claim = self.store.claim(key, sha256_hex(body))
+        if claim.state is ClaimState.PENDING and is_classic_api(scope["path"]):
+            claim = await self._wait_for_first_copy(key, sha256_hex(body))
         answer = self._answers.get(claim.state)
         if answer is not None and (claim.state is not ClaimState.DONE or claim.stored is not None):
-            await answer(send, claim.stored)
+            await answer(send, claim.stored, scope["path"])
             return
 
         recorder = _ResponseRecorder(send)
@@ -186,6 +195,20 @@ class IdempotencyMiddleware:
             self.store.complete(key, stored)
         else:
             self.store.release(key)
+
+    async def _wait_for_first_copy(self, key: str, fingerprint: str) -> Claim:
+        """The classic API answered a concurrent duplicate like the first copy instead of 409.
+
+        Waits (briefly) until the first copy is stored (replayed) or released
+        (this copy then runs); still pending after the wait -> 409 as usual.
+        """
+        claim = Claim(ClaimState.PENDING)
+        for _ in range(int(CLASSIC_WAIT_SECONDS / CLASSIC_POLL_SECONDS)):
+            await asyncio.sleep(CLASSIC_POLL_SECONDS)
+            claim = self.store.claim(key, fingerprint)
+            if claim.state is not ClaimState.PENDING:
+                break
+        return claim
 
     def _key_for(self, scope: Scope, client_key: str) -> str:
         return sha256_hex("|".join([self._scope_of(scope), scope["method"], scope["path"], client_key]))
@@ -255,7 +278,7 @@ async def _buffer_body(receive: Receive) -> tuple[bytes, Receive]:
     return body, replay
 
 
-async def _replay(send: Send, stored: StoredResponse | None) -> None:
+async def _replay(send: Send, stored: StoredResponse | None, _path: str = "") -> None:
     assert stored is not None  # DONE claims always carry the stored response
     headers = [(k.encode(), v.encode()) for k, v in stored.headers]
     headers += [(b"idempotent-replayed", b"true"), (b"content-length", str(len(stored.body)).encode())]

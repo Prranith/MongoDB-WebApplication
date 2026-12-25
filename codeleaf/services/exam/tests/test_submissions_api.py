@@ -188,3 +188,18 @@ def test_ndjson_streams_carry_the_same_status_and_body(world: ExamWorld) -> None
     world.mentor.post(world.url("/end"))
     refused = last_line()
     assert refused["status"] == 409 and refused["body"]["error"]["code"] == "EXAM_ENDED"
+
+
+def test_a_removed_student_is_told_before_being_throttled() -> None:
+    world = ExamWorld(settings={"rate_limits_enabled": True})
+    world.live_exam(MCQ, CODING)
+    student, sid = world.join()
+    for _ in range(3):
+        _submit(student, world, "q1", {"selectedOptions": [1]})
+    world.mentor.delete(world.url(f"/participants/{sid}"))
+    for _ in range(3):
+        response = _submit(student, world, "q1", {"selectedOptions": [1]})
+        assert response.status_code == 403 and response.json()["error"]["code"] == "PARTICIPANT_REMOVED"
+        run = student.post(world.url("/runs"), json={"questionId": "q2", "language": "python", "code": "print(1)",
+                                                     "mode": "samples"})
+        assert run.status_code == 403 and run.json()["error"]["code"] == "PARTICIPANT_REMOVED"

@@ -25,8 +25,7 @@ def test_forgot_password_emails_relative_link_without_revealing_accounts() -> No
 
     assert known.status_code == unknown.status_code == 204
     assert len(mailer.sent) == sent_before + 1
-    assert "/reset-password?token=" in mailer.sent[-1].text
-    assert "http" not in mailer.sent[-1].text.split("/reset-password")[0].splitlines()[-1]
+    assert "\n/?reset=" in mailer.sent[-1].text  # site-relative without a public URL
     [record] = list(h.mongo.database(AUTH_DB)["password_resets"].find())
     assert mailer.last_reset_token() not in str(record)
 
@@ -35,7 +34,7 @@ def test_reset_link_uses_public_base_url_when_configured() -> None:
     h, mailer = make_harness(settings={"public_base_url": "https://codeleaf.example"})
     sign_up(h, mailer)
     h.client.post("/api/v1/auth/password/forgot", json={"email": "ada@example.com"})
-    assert "https://codeleaf.example/reset-password?token=" in mailer.sent[-1].text
+    assert "https://codeleaf.example/?reset=" in mailer.sent[-1].text
 
 
 def test_reset_changes_password_revokes_sessions_and_is_single_use() -> None:

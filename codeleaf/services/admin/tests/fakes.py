@@ -143,6 +143,7 @@ class FakeMeetingAdmin:
                          {"roomId": "44444444444", "title": "Empty", "activeAt": T0, "isOpen": False,
                           "createdAt": T0 - timedelta(hours=1)}]
         self.closed: list[tuple[str, str]] = []
+        self.deleted: list[tuple[str, str]] = []
         self.calls: list[tuple[Any, ...]] = []
 
     def list_meetings(self, *, before: datetime | None = None, limit: int = 50,
@@ -162,6 +163,9 @@ class FakeMeetingAdmin:
 
     def close(self, room_id: str, *, actor: str) -> None:
         self.closed.append((room_id, actor))
+
+    def delete(self, room_id: str, *, actor: str) -> None:
+        self.deleted.append((room_id, actor))
 
     def meetings_of_user(self, user_id: str) -> list[dict[str, Any]]:
         return [{"roomId": "22222222222"}]

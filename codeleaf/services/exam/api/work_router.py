@@ -25,10 +25,17 @@ def _autosave_view(result: AutosaveResult) -> dict[str, Any]:
 def build_work_router(services: ExamServices, limiter: RateLimitGate) -> APIRouter:
     router = APIRouter(prefix=PREFIX, tags=["exam work"])
 
+    def throttle(room_id: str, user, rule: str) -> None:
+        """A removed student is told so (403) before any throttling (429), as the original product did."""
+        viewer = services.access.viewer(room_id, user)
+        if viewer.participant is not None and viewer.participant.removed is not None:
+            viewer.participant.require_active()
+        limiter.check(rule, user.subject)
+
     @router.post("/{exam_id}/submissions")
     async def submit(room_id: RoomId, body: SubmissionIn, user: User, request: Request):
         if not body.autosave:   # autosaves are cheap writes; graded work is throttled
-            limiter.check(RULE_RUN if body.dry_run else RULE_SUBMIT, user.subject)
+            throttle(room_id, user, RULE_RUN if body.dry_run else RULE_SUBMIT)
         command = SubmitCommand(body.question_id, body.answer.to_domain(), body.autosave, body.dry_run,
                                 body.submission_key)
 
@@ -38,8 +45,9 @@ def build_work_router(services: ExamServices, limiter: RateLimitGate) -> APIRout
 
         return await work_response(request, work)
 
-    @router.post("/{exam_id}/runs", dependencies=[Depends(rate_limited(limiter, RULE_RUN))])
+    @router.post("/{exam_id}/runs")
     async def run(room_id: RoomId, body: RunIn, user: User, request: Request):
+        throttle(room_id, user, RULE_RUN)
         return await work_response(request, lambda: services.runs.run(
             room_id, user, question_id=body.question_id, language=body.language, code=body.code, mode=body.mode,
             stdins=body.inputs()))

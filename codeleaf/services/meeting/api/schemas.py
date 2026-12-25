@@ -98,6 +98,9 @@ class StatusOut(ApiModel):
     created_at: str
     active_at: str
     participants: list[ParticipantOut]
+    #: False once an operator closed the room (it is kept, read-only, until it expires).
+    is_open: bool = True
+    ended_at: str = ""
 
     @classmethod
     def of(cls, view: MeetingView) -> StatusOut:
@@ -108,7 +111,8 @@ class StatusOut(ApiModel):
                    is_host=view.is_host, is_member=view.viewer is not None,
                    created_at=iso(m.created_at) or "", active_at=iso(m.active_at) or "",
                    participants=[ParticipantOut(peer_id=p.peer_id, name=p.name, is_creator=p.is_creator,
-                                                is_host=m.is_host(p.peer_id)) for p in members])
+                                                is_host=m.is_host(p.peer_id)) for p in members],
+                   is_open=m.is_open, ended_at=iso(m.ended_at) or "" if m.ended_at else "")
 
 
 class EventOut(ApiModel):

@@ -8,11 +8,22 @@ parallel.
 from __future__ import annotations
 
 import threading
+import weakref
 from typing import Callable, Generic, Hashable, TypeVar
 
 from codeleaf.common.clock import Clock, SystemClock
 
 V = TypeVar("V")
+
+
+#: Every live cache of this process, for :func:`cache_stats` (weak: caches are never kept alive by it).
+_LIVE: weakref.WeakSet[TTLCache] = weakref.WeakSet()
+
+
+def cache_stats() -> dict[str, int]:
+    """How many in-process caches exist and how many entries they hold (no keys or values)."""
+    caches = list(_LIVE)
+    return {"caches": len(caches), "entries": sum(c.size() for c in caches)}
 
 
 class TTLCache(Generic[V]):
@@ -23,6 +34,11 @@ class TTLCache(Generic[V]):
         self._entries: dict[Hashable, tuple[float, V]] = {}
         self._key_locks: dict[Hashable, threading.Lock] = {}
         self._lock = threading.Lock()
+        _LIVE.add(self)
+
+    def size(self) -> int:
+        """Stored entries (expired ones included until they are evicted)."""
+        return len(self._entries)
 
     def get(self, key: Hashable) -> V | None:
         with self._lock:

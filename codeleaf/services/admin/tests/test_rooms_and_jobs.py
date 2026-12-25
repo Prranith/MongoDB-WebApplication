@@ -69,6 +69,8 @@ def test_meetings_list_detail_and_close() -> None:
     assert admin.get("/api/v1/admin/meetings/33333333333").status_code == 404
     assert admin.write("POST", "/api/v1/admin/meetings/22222222222/close").status_code == 204
     assert fakes[MeetingAdmin].closed == [("22222222222", "ops@example.com")]
+    assert admin.write("DELETE", "/api/v1/admin/meetings/22222222222").status_code == 204
+    assert fakes[MeetingAdmin].deleted == [("22222222222", "ops@example.com")]
 
 
 def test_jobs_listing_stats_detail_and_retry() -> None:

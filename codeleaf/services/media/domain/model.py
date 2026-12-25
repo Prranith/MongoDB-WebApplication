@@ -88,12 +88,17 @@ class UploadSession:
     created_by: str
     expire_at: datetime
     chunks: Mapping[int, int] = field(default_factory=dict)  # seq -> size received
+    open_size: bool = False   # size not declared up front: any total up to the limit completes
 
     def is_live(self, now: datetime) -> bool:
         return self.expire_at > now
 
     def bytes_received(self, *, excluding: int | None = None) -> int:
         return sum(size for seq, size in self.chunks.items() if seq != excluding)
+
+    def size_matches(self) -> bool:
+        received = self.bytes_received()
+        return 0 < received <= self.declared_size if self.open_size else received == self.declared_size
 
     def missing_for(self, total_chunks: int) -> bool:
         return set(self.chunks) != set(range(total_chunks))

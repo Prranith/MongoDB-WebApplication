@@ -68,6 +68,13 @@ class CannotRemoveHost(Conflict):
         super().__init__("The host cannot remove themselves; leave or end the meeting instead")
 
 
+class MeetingEnded(Conflict):
+    code = "MEETING_ENDED"
+
+    def __init__(self) -> None:
+        super().__init__("Meeting ended by the host")
+
+
 class MeetingBusy(Conflict):
     code = "MEETING_BUSY"
 

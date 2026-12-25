@@ -16,7 +16,7 @@ from codeleaf.services.exam.application.access import ExamAccess
 from codeleaf.services.exam.application.ports import DatasetLinks, DatasetRepository
 from codeleaf.services.exam.application.retention import RetentionKeeper
 from codeleaf.services.exam.domain.datasets import MAX_DATASETS, PREVIEW_ROWS, Dataset, DatasetMeta, DatasetPolicy
-from codeleaf.services.exam.domain.lifecycle import Operation
+from codeleaf.services.exam.domain.lifecycle import ExamStatus, Operation
 
 
 class DatasetService:
@@ -49,10 +49,11 @@ class DatasetService:
 
     def delete(self, room_id: str, principal: Principal, dataset_id: str) -> None:
         exam = self._access.as_mentor(room_id, principal)
-        exam.require(Operation.EDIT_DATASETS)
+        exam.require(Operation.DELETE_DATASET)
         exam.dataset(dataset_id)
         users = [q.id for q in exam.paper.questions if q.query and dataset_id in q.query.dataset_ids]
-        if users:
+        # After the exam the paper is final: the mentor may tidy datasets up (as the original product allowed).
+        if users and exam.status is not ExamStatus.ENDED:
             raise Conflict("Questions still use this dataset", code="DATASET_IN_USE", details={"questionIds": users})
         self._links.remove_dataset(exam.room_id, dataset_id)
         self._datasets.delete(exam.room_id, dataset_id)

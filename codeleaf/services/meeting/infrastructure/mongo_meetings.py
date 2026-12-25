@@ -3,7 +3,7 @@
 Document shape::
 
     {_id: roomId, title, ownerAccountId, hostPeerId, creatorPeerId, creatorActive,
-     createdAt, activeAt, joinSeq, version, expireAt,
+     createdAt, activeAt, joinSeq, version, expireAt, endedAt (set when an operator closed it),
      participants: {peerId: {name, accountId, nameKey, isCreator, joinedAt, joinOrder, lastSeen}},
      accountIds: [...], participantCount,          # denormalised for queries
      events: {chat: [...], reaction: [...], participant: [...]}}
@@ -71,7 +71,7 @@ class MongoMeetingStore(MeetingsCollection):
 
     def insert(self, meeting: Meeting, *, expire_at: datetime) -> bool:
         document = {"_id": meeting.room_id, "createdAt": meeting.created_at,
-                    "ownerAccountId": meeting.owner_account_id, "events": {},
+                    "ownerAccountId": meeting.owner_account_id, "events": {}, "endedAt": meeting.ended_at,
                     **_roster_fields(meeting), "expireAt": expire_at}
         try:
             self._meetings.insert_one(document)
@@ -98,6 +98,11 @@ class MongoMeetingStore(MeetingsCollection):
         if expected_version is not None:
             query["version"] = expected_version
         return self._meetings.delete_one(query).deleted_count == 1
+
+    def mark_ended(self, room_id: str, *, at: datetime) -> bool:
+        live = self._live(room_id)
+        self._meetings.update_one({**live, "endedAt": None}, {"$set": {"endedAt": at}, "$inc": {"version": 1}})
+        return self.exists(room_id)
 
 
 class MongoMeetingActivityLog(MeetingsCollection):
@@ -128,10 +133,10 @@ class MongoMeetingActivityLog(MeetingsCollection):
 class MongoMeetingCatalog(MeetingsCollection):
     """``MeetingCatalog``: operator queries (events are never loaded)."""
 
-    def list_recent(self, *, before: datetime | None, limit: int, occupied: bool | None = None) -> list[Meeting]:
+    def list_recent(self, *, before: datetime | None, limit: int, is_open: bool | None = None) -> list[Meeting]:
         query: dict[str, Any] = {"createdAt": {"$lt": before}} if before else {}
-        if occupied is not None:
-            query["participantCount"] = {"$gt": 0} if occupied else {"$in": [0, None]}
+        if is_open is not None:
+            query["endedAt"] = None if is_open else {"$ne": None}
         return _meetings(self._meetings.find(query, _NO_EVENTS).sort("createdAt", DESCENDING).limit(limit))
 
     def involving_account(self, account_id: str) -> list[Meeting]:
@@ -143,10 +148,15 @@ class MongoMeetingCatalog(MeetingsCollection):
     def totals(self) -> dict[str, int]:
         rows = list(self._meetings.aggregate([
             {"$group": {"_id": None, "meetings": {"$sum": 1}, "participants": {"$sum": "$participantCount"},
-                        "open": {"$sum": {"$cond": [{"$gt": ["$participantCount", 0]}, 1, 0]}}}}]))
+                        "open": {"$sum": {"$cond": [_OPEN, 1, 0]}},
+                        "openParticipants": {"$sum": {"$cond": [_OPEN, "$participantCount", 0]}}}}]))
         row = rows[0] if rows else {}
         return {"meetings": int(row.get("meetings", 0)), "participants": int(row.get("participants", 0)),
-                "open": int(row.get("open", 0))}
+                "open": int(row.get("open", 0)), "openParticipants": int(row.get("openParticipants", 0) or 0)}
+
+
+#: Aggregation test for "not closed by an operator" (``endedAt`` missing or null).
+_OPEN = {"$eq": [{"$ifNull": ["$endedAt", None]}, None]}
 
 
 def _meetings(documents) -> list[Meeting]:
@@ -188,4 +198,5 @@ def _to_meeting(doc: dict[str, Any] | None) -> Meeting | None:
         host_peer_id=doc.get("hostPeerId", ""), creator_peer_id=doc.get("creatorPeerId", ""),
         creator_active=bool(doc.get("creatorActive")), participants=participants,
         join_seq=int(doc.get("joinSeq", 0)), version=int(doc.get("version", 0)),
+        ended_at=doc.get("endedAt") or None,
     )

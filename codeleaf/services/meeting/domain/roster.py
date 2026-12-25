@@ -26,6 +26,7 @@ from codeleaf.services.meeting.domain.errors import (
     CannotRemoveHost,
     CreatorAlreadyPresent,
     DisplayNameTaken,
+    MeetingEnded,
     NotHost,
     ParticipantNotFound,
 )
@@ -98,6 +99,8 @@ class Roster:
 
     def join(self, meeting: Meeting, request: JoinRequest) -> bool:
         """Add or refresh ``request.peer_id``. Re-joining with the same peer is a heartbeat."""
+        if not meeting.is_open:
+            raise MeetingEnded()
         self._evict_stale_sessions(meeting, request)
         for rule in self._rules:
             rule.check(meeting, request)

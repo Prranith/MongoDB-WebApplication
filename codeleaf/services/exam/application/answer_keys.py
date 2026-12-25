@@ -76,3 +76,12 @@ class AnswerKeys:
         if key is None:
             raise AnswerKeyMissing()
         return key
+
+    def expected_preview(self, room_id: str, principal: Principal, question_id: str) -> AnswerKey:
+        """The stored key for the mentor or a participant; callers expose only its first rows."""
+        viewer = self._access.as_mentor_or_participant(room_id, principal)
+        question = viewer.exam.paper.question(question_id)
+        key = self._keys.get(viewer.exam.room_id, question.id) if question.is_query else None
+        if key is None:
+            raise AnswerKeyMissing()
+        return key

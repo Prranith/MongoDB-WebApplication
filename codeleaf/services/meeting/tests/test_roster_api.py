@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from codeleaf.app.testing import Harness
 from codeleaf.contracts.events import MeetingClosed, UserDeleted
 from codeleaf.contracts.meeting import MeetingAdmin
 from codeleaf.contracts.room_ids import RoomIdRegistry, RoomKind
+from codeleaf.services.meeting.domain.errors import MeetingNotFound
 from codeleaf.services.meeting.tests.conftest import MeetingClient
 
 
@@ -249,10 +252,28 @@ def test_admin_contract(harness, room, alice, bob) -> None:
     bob.join(room, "peer-bob")
 
     assert [m["roomId"] for m in admin.list_meetings()] == [room]
-    assert admin.stats() == {"meetings": 1, "participants": 2, "open": 1}
+    assert admin.stats() == {"meetings": 1, "participants": 2, "open": 1, "openParticipants": 2}
     assert [m["roomId"] for m in admin.meetings_of_user("u-bob")] == [room]
     assert admin.meeting_detail("00000000000") is None
 
     admin.close(room, actor="admin:ops")
-    assert admin.list_meetings() == []
     assert harness.events.of_type(MeetingClosed)[-1].room_id == room
+    # Closed rooms stay listed (closed) until they expire, and nobody can join them any more.
+    closed = admin.meeting_detail(room)
+    assert closed["isOpen"] is False and closed["endedAt"]
+    assert [m["roomId"] for m in admin.list_meetings(status="closed")] == [room]
+    assert admin.list_meetings(status="open") == []
+    assert admin.stats()["open"] == 0
+    status = alice.status(room, "peer-alice").json()
+    assert status["isOpen"] is False and status["endedAt"]
+    rejoin = harness.login_as("u-carol", name="Carol").post(f"/api/v1/meetings/{room}/participants",
+                                                           json={"peerId": "peer-carol"})
+    assert rejoin.status_code == 409 and rejoin.json()["error"]["code"] == "MEETING_ENDED"
+    # Everybody leaving does not delete a closed room either.
+    alice.leave(room, "peer-alice")
+    bob.leave(room, "peer-bob")
+    assert admin.meeting_detail(room)["participantCount"] == 0
+    admin.delete(room, actor="admin:ops")
+    assert admin.meeting_detail(room) is None
+    with pytest.raises(MeetingNotFound):
+        admin.delete(room, actor="admin:ops")

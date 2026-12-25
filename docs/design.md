@@ -24,7 +24,7 @@ Contents
 10. [State machines](#10-state-machines)
 11. [Design-pattern catalogue](#11-design-pattern-catalogue)
 12. [SOLID in practice](#12-solid-in-practice)
-13. [Checklists: new service, new frontend feature](#13-checklists)
+13. [Checklists: new service, original frontend calls](#13-checklists)
 
 ---
 
@@ -34,9 +34,9 @@ Contents
 
 CodeLeaf is a single deployable application: one FastAPI ASGI app
 (`api/index.py` calls `create_app()` from `codeleaf/app/factory.py`) that
-serves the REST API under `/api/v1`, the browser app (`web/index.html`), the
-operations console (`web/admin/index.html`) and the content pages
-(`web/pages/`). On Vercel it runs as one Python function (`vercel.json` routes
+serves the REST API under `/api/v1`, the original `/api/...` routes through the `classic_api` adapter, the
+browser app (`web/index.html`), the operations console (`web/admin.html`)
+and the content pages (`web/site-pages/`). On Vercel it runs as one Python function (`vercel.json` routes
 every path to `api/index.py`).
 
 | Actor | Uses |
@@ -54,8 +54,8 @@ flowchart LR
     operator(["Operator"])
 
     subgraph browser["Browser"]
-        spa["Browser app<br/>web/index.html + web/js"]
-        console["Operations console<br/>web/admin"]
+        spa["Original browser app<br/>web/index.html + web/js"]
+        console["Operations console<br/>web/admin.html"]
     end
 
     subgraph vercel["Vercel: one Python function"]
@@ -126,6 +126,7 @@ contract types. The table is read from those declarations.
 | `assistant` | | | `httpx.BaseTransport` (egress proxy or test double) | none |
 | `analytics` | | | | `codeleaf_analytics` or Upstash |
 | `admin` | | | `IdentityAdmin`, `ExamAdmin`, `MeetingAdmin`, `JobsAdmin`, `MediaLibrary` | `codeleaf_admin` |
+| `classic_api` | | | | none (adapter: original `/api/...` routes onto `/api/v1`) |
 | `web` | | | | none (serves files under `web/`) |
 
 The platform itself (not a service) owns `codeleaf_platform`
@@ -328,9 +329,8 @@ blocking work in a thread. With `Accept: application/x-ndjson` it streams
 `heartbeat` lines every 5 s and a final
 `{"type":"result","status":...,"body":...}` with the same status and body the
 JSON path would return. Job-backed endpoints wrap `http_outcome`, so a queued
-job arrives as a result line with status 202, and the browser's
-`JobPoller` (`web/js/core/http/job-poller.js`) follows it through
-`GET /api/v1/jobs/{id}`.
+job arrives as a result line with status 202, and the client follows it through
+`GET /api/v1/jobs/{id}` (the original frontend uses `/api/jobs/{id}` on the adapter).
 
 ### 4.3 Sequence: a playground code run
 
@@ -417,87 +417,39 @@ Autosaves (`autosave: true`) skip the queue and are stored inline as drafts.
 
 ## 5. Frontend architecture
 
-The browser app is native ES modules with no build step (`web/js`). It
-mirrors the backend: one feature per service area, each optional.
+The browser app is the original CodeLeaf frontend, kept exactly as it was:
+classic scripts (no modules, no build step) that call the original `/api/...`
+endpoints.
 
-```mermaid
-flowchart TB
-    main["main.js<br/>composition root"] --> health["GET /api/v1/health<br/>running services"]
-    main --> ctx["ctx: events, api, ui, router, view, dock,<br/>session, extensions, services, features"]
-    main --> registry["FeatureRegistry<br/>core/features.js"]
-    registry -->|"requires met"| features
-    subgraph features["features/ (manifest: features/index.js)"]
-        f_shell["shell"]
-        f_auth["auth"]
-        f_analytics["analytics"]
-        f_workspace["workspace"]
-        f_mongo["mongo"]
-        f_sql["sql"]
-        f_runner["code-runner"]
-        f_assistant["assistant"]
-        f_invites["invites"]
-        f_exam["exam"]
-        f_meeting["meeting"]
-    end
-    features --> core["core/: EventBus, Store, HttpClient, Router,<br/>ViewHost, Extensions, dom, LocalStore"]
-    features --> uiw["ui/: toast, dialogs, progress, code editor"]
-    features --> apis["api/: one client per backend service"]
-    features --> contracts["contracts/: EXTENSION_POINTS, APP_EVENTS, UiPort"]
+```
+web/
+  index.html          App shell (workspace, playgrounds, exams, meetings)
+  style.css           App styles
+  js/                 Classic scripts: core/, features/ (exam.js, meeting, auth, ...)
+  admin.html, admin.js, admin.css   Operations console at /admin
+  site-pages/         Content pages (/about, /faq, /guides/...)
+  assets/, image*.png, robots.txt, sitemap.xml
 ```
 
-* **Composition root.** `web/js/main.js` builds the shared `ctx`
-  (documented in `web/js/core/context.js`), asks
-  `GET /api/v1/health` for the running services, registers `FEATURES` and
-  boots them. Features get read-only views (`ctx.services`, `ctx.features`);
-  the registry and raw `HttpClient` stay private.
-* **FeatureRegistry gating.** Each `defineFeature({name, requires, styles,
-  setup})` declares backend services. `FeatureRegistry.boot` skips a feature
-  whose services are missing and loads its stylesheet only when enabled; a
-  failing `setup` is logged and does not stop others. Current `requires`:
-  shell and workspace none; auth `identity`; analytics `analytics`;
-  mongo `mongo_playground`; sql `sql_playground`; code-runner `execution`;
-  assistant `assistant`; invites `room_registry`; exam `exam`; meeting `meeting`.
-* **Extension points.** `web/js/contracts/extensions.js` names them and
-  documents each contract: `shell.nav` (provided by shell),
-  `workspace.runners` (provided by workspace; mongo, sql, code-runner and
-  assistant register) and `workspace.session` (provided by workspace; meeting
-  reads it for editor-follow). `ctx.extensions.get(name)` returns `null` when
-  absent and the consumer hides that UI.
-* **Events.** `APP_EVENTS` in `web/js/contracts/events.js` (`auth:changed`,
-  `auth:required`, `http:unauthorized`, `http:rate-limited`, ...).
-* **One HTTP path.** `HttpClient` (`web/js/core/http.js`) is a facade over
-  `RetryPolicy`, `JobPoller`, the NDJSON reader and `ApiError.fromEnvelope`;
-  it adds an `Idempotency-Key` to every write and reuses it on retries.
-* **MVP layering inside a feature.**
+* **classic_api service (anti-corruption layer).** The frontend is not aware
+  of `/api/v1`. `codeleaf/services/classic_api` keeps every original
+  `/api/...` route and answers it by calling the matching `/api/v1` endpoint
+  in-process (`gateway.py`: `V1Gateway` over `httpx.ASGITransport`). It then
+  turns the reply back into the original response shape: flat
+  `{"error", "code"}` errors, sorted keys and the original field names
+  (`routes/exam_shapes.py`, for example). There is one route module per
+  area (`routes/playground.py`, `auth_misc.py`, `workspace.py`,
+  `exam_rooms.py`, `exam_participants.py`, `meeting.py`, `admin.py`). The
+  services hold all business rules, and the adapter only translates.
+* **Serving.** The `web` service serves the files and resolves the original
+  page routes (`/j/<id>`, `/meeting/<id>/<user>`, `/<student>/submission`,
+  site pages, `/admin`) through a chain of resolvers in
+  `codeleaf/services/web/application/resolvers.py`.
+* **Telemetry and idempotency.** Request telemetry counts only `/api/v1/`
+  calls, so a call that goes through the adapter is counted once. A duplicate
+  write to a classic route waits for the first copy's answer and returns it,
+  instead of answering 409.
 
-```mermaid
-flowchart LR
-    view["View<br/>views/*.js<br/>renders, wires DOM events"] -->|"calls intents"| presenter
-    presenter["Presenter / controller<br/>presenters/, app/, controller/<br/>DOM-free, owns a Store"] -->|"state changes"| store["Store<br/>core/store.js"]
-    store -->|"subscribe / watch"| view
-    presenter --> services["Feature services and gateways<br/>services/"]
-    services --> api["API clients<br/>web/js/api"]
-    presenter --> uiport["UiPort<br/>toast, confirm, prompt"]
-    uiport -.->|"implemented by"| browserui["ui/browser-ui.js"]
-    model["model/ or domain/<br/>pure rules"] --- presenter
-```
-
-  Presenters receive their collaborators by injection (API clients, the
-  `UiPort` from `web/js/contracts/ui.js`), so they run in node tests with
-  fakes. Views never call an API client (`ctx.api`, or a client a
-  composition root hands on, such as `ExamApp.exams`); only feature
-  composition roots (`index.js`, `web/js/features/exam/app.js`,
-  `web/js/features/workspace/composition.js`), presenters and feature
-  services do. The exam screens, for example, open and join rooms through
-  `ExamAccess`, save rules and start times through `ExamConfiguration`, and
-  freeze answer keys or generate expected outputs through `PaperPreparation`.
-  `Store.set` notifies only when a value changed, so presenters bump a
-  revision counter when a repaint is needed without a data change.
-* **Admin console.** `web/admin` is a separate app with its own boot
-  (`web/admin/js/main.js`), API client (`web/admin/js/api.js`, built on the
-  shared `HttpClient`, adding `X-CSRF-Token` and a sign-out callback on 401),
-  shell, routes, views, widgets and DOM-free presenters
-  (`web/admin/js/presenters/`). It reuses `web/js/core` and `web/css/base.css`.
 
 ## 6. Deployment and scaling
 
@@ -875,36 +827,32 @@ stateDiagram-v2
 
 | Pattern | Where (real paths) | Why |
 |---|---|---|
-| Strategy / Registry | `codeleaf/services/execution/application/registry.py` (`RunnerRegistry` of `LanguageRunner`), `codeleaf/services/execution/application/prechecks.py`, `codeleaf/services/grading/application/registry.py` with `codeleaf/services/grading/application/strategies/`, `codeleaf/services/mongo_playground/application/operations/registry.py`, `codeleaf/services/assistant/application/providers.py`, `codeleaf/services/identity/infrastructure/password_hashing.py`; frontend `web/js/features/workspace/services/sources/file-source.js`, `web/js/features/workspace/views/preview-renderers.js`, `web/js/features/mongo/views/result-renderers.js`, `web/js/features/workspace/domain/runner-registry.js` | A new language, question type, query method, AI provider, hash scheme, file source or renderer is one registration; callers never branch. |
+| Strategy / Registry | `codeleaf/services/execution/application/registry.py` (`RunnerRegistry` of `LanguageRunner`), `codeleaf/services/execution/application/prechecks.py`, `codeleaf/services/grading/application/registry.py` with `codeleaf/services/grading/application/strategies/`, `codeleaf/services/mongo_playground/application/operations/registry.py`, `codeleaf/services/assistant/application/providers.py`, `codeleaf/services/identity/infrastructure/password_hashing.py` | A new language, question type, query method, AI provider, hash scheme, file source or renderer is one registration; callers never branch. |
 | Chain of Responsibility | `codeleaf/services/assistant/application/fallback.py` (`FallbackChain`), `codeleaf/services/mongo_playground/domain/policies.py` (`PolicyChain`), `codeleaf/services/sql_playground/domain/validation.py` (`StatementRule`), `codeleaf/services/execution/infrastructure/sandbox/java/runner.py` (OpenJDK then TeaVM), `codeleaf/services/web/application/resolvers.py` | Ordered handlers that may answer, pass or veto; new rules are new links. |
-| State | `codeleaf/services/exam/domain/lifecycle.py`; `web/js/features/auth/presenters/auth-flow.js`; phases in `web/js/features/meeting/controller/meeting-call.js` | Status rules live in one table instead of scattered checks. |
-| Observer | `codeleaf/common/events.py`, `codeleaf/contracts/events.py`; `web/js/core/events.js`, `web/js/core/store.js`, `web/js/contracts/events.js` | Publishers do not know subscribers; services and features stay decoupled. |
+| State | `codeleaf/services/exam/domain/lifecycle.py` | Status rules live in one table instead of scattered checks. |
+| Observer | `codeleaf/common/events.py`, `codeleaf/contracts/events.py` | Publishers do not know subscribers; services and features stay decoupled. |
 | Repository | `codeleaf/services/exam/infrastructure/mongo_room_data.py`, `codeleaf/services/jobs/infrastructure/mongo_repository.py`, `codeleaf/services/media/infrastructure/mongo_items.py` | Use cases depend on collection-shaped ports, not on pymongo. Ports stay role-sized (`JobStore` / `JobStatsReader` / `JobAdminStore`; `SandboxCollection` composed of `CollectionReader`, `CollectionWriter`, `CollectionAtomics`, `CollectionAdmin`). |
-| Command table | `codeleaf/services/execution/infrastructure/sandbox/java/protocol.py` (`BatchSession._HANDLERS`), `codeleaf/services/execution/infrastructure/sandbox/java/teavm_worker.py` (`COMPILE_FAILURES`); `web/js/features/exam/presenters/mentor-commands.js`, action tables in `web/js/features/shell/views/header.js`, `web/js/features/sql/views/notebook.js`, `web/js/features/workspace/views/{console-panel,history-panel,walkthrough,page-input}.js`, `web/js/features/workspace/domain/languages.js` (`STARTERS`) | A message kind, button action or file type maps to its handler through one table; a new one is one entry, never another `else if`. |
-| Adapter | `codeleaf/services/exam/application/directory.py`, `codeleaf/services/exam/application/query_runtime.py`, `codeleaf/services/exam/application/violations.py`, `codeleaf/services/analytics/infrastructure/background.py`; `web/js/ui/browser-ui.js`, `web/js/features/meeting/services/signalling-channel.js` | Translate between a contract or library and the shape a client needs. |
-| Facade | `codeleaf/common/ratelimit.py` (`RateLimiter`), `codeleaf/services/grading/application/grader.py` (`GradingService`); `web/js/core/http.js` (`HttpClient`) | One simple entry point over several collaborators. |
-| Factory | `codeleaf/services/exam/infrastructure/mongo_stores.py`, `codeleaf/services/notification/infrastructure/transports/factory.py`, `_store` in `codeleaf/services/analytics/module.py`; `web/js/core/http/api-error.js` (`ApiError.fromEnvelope`), `web/js/features/meeting/controller/call-context.js` | Choose and build implementations from configuration in one place. |
-| Null Object | `NullTimerScheduler` in `codeleaf/services/exam/infrastructure/qstash.py`, `codeleaf/services/exam/application/violations.py`, `MediaResolver` in `codeleaf/services/exam/application/queries.py`; `web/js/core/extensions.js` (missing provider -> `null`, UI hidden) | Optional collaborators degrade quietly; callers never null-check. |
-| Command | `SubmitCommand` in `codeleaf/services/exam/application/submissions.py`, `RunCommand` in `codeleaf/services/execution/application/runs.py`, `JobSpec` in `codeleaf/contracts/jobs.py`; `PARTICIPANT_ACTIONS` in `web/js/features/exam/presenters/participant-monitor.js`, `web/js/features/workspace/domain/command-registry.js`, `web/admin/js/presenters/record-actions.js` | Requests as values: queued, stored, retried, listed in menus. |
-| Mediator | `web/js/features/meeting/controller/meeting-call.js`, `web/js/features/meeting/services/peer-mesh.js`, `web/js/features/meeting/controller/presentation-arbiter.js` | Colleagues (media, activity, editor, peer sync) talk through one coordinator with narrow ports. |
-| MVP / Presenter | `web/js/features/exam/presenters/`, `web/js/features/auth/presenters/`, `web/js/features/assistant/app/presenter.js`, `web/js/features/meeting/controller/room-presenter.js`, `web/admin/js/presenters/` | DOM-free rules and orchestration, tested in node; views only render and wire events. |
-| Composition Root / DI | `codeleaf/app/factory.py`, every `codeleaf/services/*/module.py`, `codeleaf/common/kernel/container.py`; `web/js/main.js`, `web/js/features/exam/app.js`, `web/js/features/workspace/composition.js` | Implementations are chosen in exactly one place per scope; everything else receives dependencies. |
-| Template Method | `start` hook in `codeleaf/common/kernel/module.py`, `codeleaf/services/admin/application/audit.py`, `codeleaf/services/grading/application/strategies/queries.py`; `web/js/core/view.js` | Shared skeleton, varying steps. |
-| Plug-in / Microkernel | `codeleaf/common/kernel/loader.py`; `web/js/core/features.js` | Services and features are switched on or off without code changes. |
+| Command table | `codeleaf/services/execution/infrastructure/sandbox/java/protocol.py` (`BatchSession._HANDLERS`), `codeleaf/services/execution/infrastructure/sandbox/java/teavm_worker.py` (`COMPILE_FAILURES`) | A message kind, button action or file type maps to its handler through one table; a new one is one entry, never another `else if`. |
+| Adapter | `codeleaf/services/exam/application/directory.py`, `codeleaf/services/exam/application/query_runtime.py`, `codeleaf/services/exam/application/violations.py`, `codeleaf/services/analytics/infrastructure/background.py` | Translate between a contract or library and the shape a client needs. |
+| Facade | `codeleaf/common/ratelimit.py` (`RateLimiter`), `codeleaf/services/grading/application/grader.py` (`GradingService`) | One simple entry point over several collaborators. |
+| Factory | `codeleaf/services/exam/infrastructure/mongo_stores.py`, `codeleaf/services/notification/infrastructure/transports/factory.py`, `_store` in `codeleaf/services/analytics/module.py` | Choose and build implementations from configuration in one place. |
+| Null Object | `NullTimerScheduler` in `codeleaf/services/exam/infrastructure/qstash.py`, `codeleaf/services/exam/application/violations.py`, `MediaResolver` in `codeleaf/services/exam/application/queries.py` | Optional collaborators degrade quietly; callers never null-check. |
+| Command | `SubmitCommand` in `codeleaf/services/exam/application/submissions.py`, `RunCommand` in `codeleaf/services/execution/application/runs.py`, `JobSpec` in `codeleaf/contracts/jobs.py` | Requests as values: queued, stored, retried, listed in menus. |
+| Composition Root / DI | `codeleaf/app/factory.py`, every `codeleaf/services/*/module.py`, `codeleaf/common/kernel/container.py` | Implementations are chosen in exactly one place per scope; everything else receives dependencies. |
+| Template Method | `start` hook in `codeleaf/common/kernel/module.py`, `codeleaf/services/admin/application/audit.py`, `codeleaf/services/grading/application/strategies/queries.py` | Shared skeleton, varying steps. |
+| Plug-in / Microkernel | `codeleaf/common/kernel/loader.py` | Services and features are switched on or off without code changes. |
 
 ## 12. SOLID in practice
 
 **Single responsibility.** One use case per file in each service's
 `application/` (exam has `lifecycle.py`, `submissions.py`, `grading.py`,
 `moderation.py`, ...). Routers only translate HTTP. Each platform concern is
-its own middleware. In the browser, a presenter owns rules and a view owns
-DOM.
+its own middleware.
 
 **Open/closed.** Extension is by registration: a new language is a
 `LanguageRunner` in `RunnerRegistry`, a new question type a `QuestionGrader`
 in `QuestionGraderRegistry`, a new job kind a `JobHandlerRegistry.register`
-call, a new Mongo method an operation in the operations registry, a new
-feature an entry in `web/js/features/index.js`. Message kinds dispatch
+call, and a new Mongo method an operation in the operations registry. Message kinds dispatch
 through tables (`ClaimState` handlers in the idempotency middleware).
 
 **Liskov substitution.** Every adapter honours its port: the memory and
@@ -956,26 +904,12 @@ stylesheet loader.
 11. Never import another service; never read another service's database.
 12. Update the service table in `docs/architecture.md` and section 2 here.
 
-### Adding a frontend feature
+### Keeping an original frontend call working
 
-1. Create `web/js/features/<name>/index.js` exporting
-   `defineFeature({name, requires: [<backend services>], styles: [...], setup(ctx)})`.
-2. If it calls a new backend area, add a client class in `web/js/api/` and
-   wire it in `createApi` (`web/js/api/index.js`).
-3. Put pure rules in `model/` (or `domain/`), DOM-free presenters in
-   `presenters/` (or `app/`), API wrappers and gateways in `services/`, and
-   rendering in `views/` (use `html` from `web/js/core/dom.js`).
-4. Presenters own state in a `Store` and receive API clients and a `UiPort`
-   by injection; views never call an API client (`ctx.api` or one handed on
-   by the composition root), only presenters and feature services.
-5. Register routes with `ctx.router.add`, mount pages with `ctx.view.mount`;
-   add a header link through `ctx.extensions.get(EXTENSION_POINTS.SHELL_NAV)?.add(...)`.
-6. Talk to other features only through `APP_EVENTS` and `EXTENSION_POINTS`
-   from `web/js/contracts/`; never import another feature. Handle a missing
-   provider (`null`).
-7. Prefix CSS classes with the feature name and use tokens from
-   `web/css/base.css`.
-8. Add the feature to `FEATURES` in `web/js/features/index.js` (providers of
-   extension points first).
-9. Write `tests/*.test.js` for model and presenters; run
-   `node --test "web/js/**/*.test.js" "web/admin/js/tests/*.test.js"`.
+1. The original page calls an `/api/...` route. Add or extend the route in the
+   matching `codeleaf/services/classic_api/routes/<area>.py`.
+2. Call the `/api/v1` endpoint with `V1Gateway(request).call(...)` (or
+   `.stream(...)`), and rebuild the original response shape with
+   `classic_json` / `classic_error`. Do not put business rules here.
+3. If `/api/v1` lacks what the page needs, add it to the owning service first.
+4. Add a test under `codeleaf/services/classic_api/tests/`. Never edit `web/`.

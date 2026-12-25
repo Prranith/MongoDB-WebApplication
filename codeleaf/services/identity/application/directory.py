@@ -49,6 +49,7 @@ class IdentityAdminService:
     #: Avatars larger than this are left out of user lists (the detail page still has them).
     LIST_AVATAR_MAX = 120_000
     ONLINE_WINDOW = timedelta(minutes=10)
+    NEW_USER_WINDOW = timedelta(hours=24)
 
     def __init__(self, *, users: UserRepository, search: UserSearch, sessions: SessionRevoker,
                  activity: SessionActivity, pending: PendingSignupRepository, auth_events: AuthEventLog,
@@ -67,8 +68,9 @@ class IdentityAdminService:
         wanted = _status(status) if status else None
         size = clamp_limit(limit, default=50, maximum=200)
         after = (decode_cursor(cursor) or {}).get("after")
+        # Newest accounts first, as the operations console always listed them.
         found = self._search.search(query.strip()[:120], after=str(after) if after else None, limit=size + 1,
-                                    status=wanted, match_email=True)
+                                    status=wanted, match_email=True, newest_first=True)
         items, next_cursor = trim_overfetch(found, size, lambda user: {"after": user.id})
         return UserListPage(items=[summary_of(u) for u in items], next_cursor=next_cursor,
                             total=self._search.count(wanted))
@@ -115,7 +117,8 @@ class IdentityAdminService:
                 "suspendedUsers": self._search.count(UserStatus.SUSPENDED),
                 "pendingSignups": self._pending.count(),
                 "activeSessions": self._activity.count_active(now),
-                "onlineUsers": self._activity.count_seen_since(now - self.ONLINE_WINDOW)}
+                "onlineUsers": self._activity.count_seen_since(now - self.ONLINE_WINDOW),
+                "newUsers24h": self._search.count_created_since(now - self.NEW_USER_WINDOW)}
 
     def account_activity(self, user_ids: list[str]) -> dict[str, AccountActivity]:
         wanted = [u for u in dict.fromkeys(user_ids) if u][:500]

@@ -66,9 +66,13 @@ class Ledger:
     student_id: str
     counts: Mapping[ViolationType, int] = field(default_factory=dict)
     last_flagged_at: datetime | None = None
+    last_at: Mapping[ViolationType, datetime] = field(default_factory=dict)  # newest violation of each kind
 
     def count(self, violation: ViolationType) -> int:
         return int(self.counts.get(violation, 0))
+
+    def last(self, violation: ViolationType) -> datetime | None:
+        return self.last_at.get(violation)
 
     @classmethod
     def empty(cls, student_id: str) -> "Ledger":
@@ -99,11 +103,19 @@ class Assessment:
 
 
 def assess(ledger: Ledger, policy: ProctoringPolicy,
-           rules: Mapping[ViolationType, ViolationRule] = RULES) -> Assessment:
-    """Blocked when an enforced kind's count has reached its limit."""
+           rules: Mapping[ViolationType, ViolationRule] = RULES, *,
+           reported: ViolationType | None = None) -> Assessment:
+    """Blocked when a kind's count has reached its limit.
+
+    With ``reported`` only that kind can block (a report of one kind never blocks
+    for another kind's count), and every kind is assessed whatever the room's
+    settings say: the browser only reports what the room enforces, as the
+    original product did.
+    """
     limits = {kind: rule.limit(policy) for kind, rule in rules.items()}
-    breaches = tuple(Breach(kind, rule.reason(limits[kind])) for kind, rule in rules.items()
-                     if rule.enforced(policy) and ledger.count(kind) >= limits[kind])
+    kinds = [reported] if reported is not None else [k for k, rule in rules.items() if rule.enforced(policy)]
+    breaches = tuple(Breach(kind, rules[kind].reason(limits[kind])) for kind in kinds
+                     if ledger.count(kind) >= limits[kind])
     return Assessment(limits=limits, breaches=breaches)
 
 

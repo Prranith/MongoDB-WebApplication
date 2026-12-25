@@ -52,7 +52,7 @@ class Module(ServiceModule):
         ctx.container.provide(SqlQueryEngine, engine)
         self._service = SqlPlaygroundService(catalog=ctx.container.resolve(DatasetCatalog), engine=engine,
                                              tables=TableInputParser(limits))
-        ctx.rate_limiter.define(RATE_RULE, RateRule(burst=8, every=4, description="SQL playground queries"))
+        ctx.rate_limiter.define(RATE_RULE, RateRule(burst=8, every=4, description="Playground queries (Mongo and SQL)"))
 
     def routers(self, ctx: ServiceContext):
         return [build_router(self._service, ctx.rate_limiter)]

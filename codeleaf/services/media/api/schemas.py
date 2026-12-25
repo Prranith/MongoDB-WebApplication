@@ -28,7 +28,9 @@ class StartUploadIn(ApiModel):
     scope_id: str = Field(max_length=128)
     filename: str = Field(default="", max_length=500)
     content_type: str = Field(max_length=100)
-    size: int = Field(ge=1)
+    size: int | None = Field(None, ge=1, description="Total bytes; leave out when not known yet")
+    upload_id: str | None = Field(None, pattern="^[0-9a-f]{32}$",
+                                  description="Client-chosen id: starting again returns the same session")
 
 
 class UploadSessionOut(ApiModel):

@@ -52,6 +52,9 @@ def test_the_roles_share_one_collection() -> None:
 
     assert log.event_counts(ROOM) == {"chat": 1}
     assert [m.room_id for m in catalog.involving_account("a")] == [ROOM]
-    assert [m.room_id for m in catalog.list_recent(before=None, limit=10, occupied=True)] == [ROOM]
-    assert catalog.totals() == {"meetings": 1, "participants": 1, "open": 1}
+    assert [m.room_id for m in catalog.list_recent(before=None, limit=10, is_open=True)] == [ROOM]
+    assert catalog.totals() == {"meetings": 1, "participants": 1, "open": 1, "openParticipants": 1}
+    assert store.mark_ended(ROOM, at=now) and store.get(ROOM).ended_at is not None
+    assert [m.room_id for m in catalog.list_recent(before=None, limit=10, is_open=False)] == [ROOM]
+    assert catalog.totals()["open"] == 0
     assert store.exists(ROOM)

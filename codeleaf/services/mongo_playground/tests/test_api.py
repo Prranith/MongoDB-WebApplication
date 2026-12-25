@@ -132,3 +132,24 @@ def test_queries_are_rate_limited() -> None:
     harness = Harness(services=["datasets", "mongo_playground"], settings={"rate_limits_enabled": True})
     statuses = [harness.client.post(QUERIES, json={"query": "db.orders.findOne()"}).status_code for _ in range(9)]
     assert statuses.count(200) == 8 and statuses[-1] == 429
+
+
+def test_sample_and_queries_can_answer_in_extended_json(harness: Harness) -> None:
+    sample = harness.client.get("/api/v1/mongo/collections/orders/sample",
+                                params={"limit": 1, "format": "extended"}).json()["documents"][0]
+    assert sample["_id"] == {"$oid": "603f7e2b9b1d8c2b4c8b0001"}
+    assert set(sample["orderDate"]) == {"$date"}
+    body = harness.client.post(QUERIES, params={"format": "extended"},
+                               json={"query": "db.orders.find({}, { orderDate: 1 })", "limit": 1}).json()
+    assert body["documents"][0]["_id"] == {"$oid": "603f7e2b9b1d8c2b4c8b0001"}
+    assert set(body["documents"][0]["orderDate"]) == {"$date"}
+    plain = harness.client.post(QUERIES, json={"query": "db.orders.find({})", "limit": 1}).json()
+    assert plain["documents"][0]["_id"] == "603f7e2b9b1d8c2b4c8b0001"
+    assert harness.client.get("/api/v1/mongo/collections/orders/sample", params={"format": "bson"}).status_code == 422
+
+
+def test_sample_pages_with_offset(harness: Harness) -> None:
+    first = harness.client.get("/api/v1/mongo/collections/orders/sample", params={"limit": 3}).json()["documents"]
+    page = harness.client.get("/api/v1/mongo/collections/orders/sample",
+                              params={"limit": 2, "offset": 1}).json()["documents"]
+    assert page == first[1:3]

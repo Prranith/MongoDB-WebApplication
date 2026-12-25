@@ -141,6 +141,19 @@ def test_services_report_flags_integrations_without_revealing_secrets() -> None:
     assert secret not in response.text and "pw-123456" not in response.text
 
 
+def test_services_report_lists_collections_runtimes_and_caches() -> None:
+    body = Console(console()).get("/api/v1/admin/services").json()
+
+    database = body["database"]
+    assert database["pingMs"] is not None and database["server"].get("version")
+    admin_db = next(db for db in database["databases"] if any(c["name"] == "audit_events"
+                                                             for c in db["collectionStats"]))
+    assert all(isinstance(c.get("count"), int) for c in admin_db["collectionStats"])
+    assert database["pool"]["maxPoolSize"] is None  # in memory: no real pool
+    assert set(body["runtimes"]) == {"wasmRuntimes", "jdk", "javaOnPath", "quickjs"}
+    assert body["cache"]["backend"] == "MemoryCacheBackend" and body["cache"]["entries"] >= 0
+
+
 def test_audit_lists_admin_entries_and_identity_auth_events() -> None:
     harness = console(fakes=all_fakes())
     body = Console(harness).get("/api/v1/admin/audit?limit=10").json()

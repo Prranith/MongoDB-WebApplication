@@ -96,4 +96,4 @@ def test_job_polls_are_rate_limited() -> None:
     client = jobs.h.login_as("u1")
 
     statuses = [client.get(f"/api/v1/jobs/{view.id}").status_code for _ in range(61)]
-    assert statuses.count(200) == 60 and statuses[-1] == 429
+    assert statuses.count(200) == 60 and statuses[-1] == 429, statuses
