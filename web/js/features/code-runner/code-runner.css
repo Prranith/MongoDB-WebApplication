@@ -1,0 +1,13 @@
+/* Program output in the workspace console (em sizes follow the console zoom). */
+.code-runner-out { display: flex; flex-direction: column; gap: .45em; font-family: var(--mono); }
+.code-runner-cmd { color: var(--accent); }
+.code-runner-stdout { margin: 0; color: var(--text); white-space: pre-wrap; word-break: break-word; font: inherit; }
+.code-runner-quiet { color: var(--text3); font-style: italic; }
+.code-runner-stderr { color: var(--danger); }
+.code-runner-stderr strong { display: block; font-weight: 600; }
+.code-runner-stderr pre { margin: .2em 0 0; white-space: pre-wrap; word-break: break-word; font: inherit; }
+.code-runner-out[data-kind="warning"] .code-runner-stderr { color: var(--warning); }
+.code-runner-note { color: var(--warning); font-family: var(--font); }
+.code-runner-hint { padding: .4em .6em; border-left: 3px solid var(--blue); background: var(--hl2); color: var(--text2); font-family: var(--font); }
+.code-runner-exit { color: var(--text3); }
+.code-runner-exit.is-bad { color: var(--danger); }

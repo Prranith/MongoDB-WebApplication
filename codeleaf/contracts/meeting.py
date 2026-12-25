@@ -1,0 +1,25 @@
+"""Meeting operations for the admin console. Provided by ``services.meeting``."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Protocol
+
+
+#: ``status`` filter values for :meth:`MeetingAdmin.list_meetings`: rooms with people in them, or emptied rooms
+#: still kept until they expire. "" lists both.
+MEETING_STATUSES = ("open", "closed")
+
+
+class MeetingAdmin(Protocol):
+    def list_meetings(self, *, before: datetime | None = None, limit: int = 50,
+                      status: str = "") -> list[dict[str, Any]]: ...
+
+    def meeting_detail(self, room_id: str) -> dict[str, Any] | None:
+        """Room, participants, ``eventCounts`` and ``events`` (the newest stored events, newest first)."""
+
+    def close(self, room_id: str, *, actor: str) -> None: ...
+
+    def meetings_of_user(self, user_id: str) -> list[dict[str, Any]]: ...
+
+    def stats(self) -> dict[str, int]: ...

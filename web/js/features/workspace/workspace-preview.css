@@ -1,0 +1,64 @@
+/* Workspace: binary previews, PPTX slides, local-folder banner, drop targets, floating tool launcher. */
+
+/* ── Preview pane ─────────────────────────────────────────────────────── */
+.ws-preview-host { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+.ws-preview-host[hidden] { display: none; }
+.ws-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ws-preview-toolbar { min-height: 32px; display: flex; align-items: center; gap: var(--space-3); padding: 2px var(--space-3); border-bottom: 1px solid var(--border); background: var(--bg2); flex-shrink: 0; }
+.ws-preview-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text2); font-size: var(--fs-xs); }
+.ws-preview-controls { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.ws-preview-controls button { width: 28px; height: 26px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text2); cursor: pointer; }
+.ws-preview-controls button svg { width: 16px; height: 16px; }
+.ws-preview-controls button:hover { background: var(--bg4); color: var(--text); border-color: var(--border2); }
+.ws-preview-zoom { min-width: 44px; color: var(--text2); font-size: var(--fs-xs); text-align: center; font-variant-numeric: tabular-nums; }
+.ws-preview-stage { flex: 1; min-height: 0; overflow: auto; padding: var(--space-5); background: #0b0b0a; }
+.ws-preview-content { width: max-content; min-width: 100%; min-height: 100%; height: max-content; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; transition: transform .15s ease; transform-origin: center center; }
+.ws-preview[data-kind="pdf"] .ws-preview-content { width: 100%; height: 100%; }
+.ws-preview-loading { color: var(--text3); font-size: var(--fs-sm); }
+.ws-preview-image { display: block; max-width: none; image-rendering: auto; background: repeating-conic-gradient(#2a2a2a 0 25%, #1f1f1f 0 50%) 0 0 / 16px 16px; }
+.ws-preview-video { min-width: min(720px, 90%); max-width: 100%; background: #000; }
+.ws-preview-audio { width: min(560px, 100%); }
+.ws-preview-pdf { width: 100%; height: 100%; min-height: 70vh; border: 0; background: #fff; }
+.ws-preview-card { max-width: 440px; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-5); border: 1px solid var(--border2); border-radius: var(--radius-lg); color: var(--text2); text-align: center; background: var(--bg2); }
+.ws-preview-card strong { color: var(--text); font-size: var(--fs-md); }
+.ws-print-frame { position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0; visibility: hidden; }
+
+/* ── PPTX slides ──────────────────────────────────────────────────────── */
+.ws-pptx-content { width: 960px; min-width: 960px; justify-content: flex-start; padding-bottom: var(--space-5); }
+.ws-pptx-slide { width: 960px; flex: 0 0 auto; position: relative; overflow: hidden; color: #1f2937; background: #fff; border-radius: 3px; box-shadow: 0 6px 24px rgba(0, 0, 0, .45); }
+.ws-pptx-slide-number { position: absolute; top: 12px; right: 16px; color: #6b7280; font: 11px var(--font); }
+.ws-pptx-text { position: absolute; font: 18px var(--font); line-height: 1.25; white-space: pre-wrap; overflow: hidden; overflow-wrap: anywhere; }
+.ws-pptx-image { position: absolute; display: block; object-fit: contain; }
+.ws-pptx-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 40px; color: #6b7280; font: 14px var(--font); text-align: center; }
+
+/* ── Where files live (explorer banner) ───────────────────────────────── */
+.ws-source { display: flex; align-items: center; gap: var(--space-1); padding: 4px var(--space-2) 4px var(--space-3); border-bottom: 1px solid var(--border); font-size: var(--fs-xs); color: var(--text2); }
+.ws-source.is-local { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.ws-source.is-snapshot { background: color-mix(in srgb, var(--warning) 8%, transparent); }
+.ws-source-icon svg { width: 14px; height: 14px; display: block; color: var(--accent); }
+.ws-source.is-snapshot .ws-source-icon svg { color: var(--warning); }
+.ws-source-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-source-label strong { color: var(--text); font-weight: 600; }
+.ws-source .ws-icon-button svg { width: 14px; height: 14px; }
+.ws-source-actions { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
+.ws-source-warn { padding: 4px var(--space-3); color: var(--warning); font-size: var(--fs-xs); border-bottom: 1px solid var(--border); }
+.ws-source-reconnect { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border2); border-radius: var(--radius); background: var(--bg3); font-size: var(--fs-xs); color: var(--text2); }
+.ws-source-reconnect strong { color: var(--text); }
+.ws-source-reconnect div { display: flex; gap: var(--space-2); }
+
+/* ── Drag and drop ────────────────────────────────────────────────────── */
+.ws-panel[data-panel="files"] { display: flex; flex-direction: column; }
+.ws-panel[data-panel="files"][hidden] { display: none; }
+.ws-explorer { flex: 1; display: flex; flex-direction: column; }
+.ws-explorer .ws-tree { flex: 1; }
+.ws-panel.is-drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+
+/* ── Floating tool launcher (CodeLeaf AI) ─────────────────────────────── */
+.ws-launcher { position: fixed; right: 20px; bottom: 36px; z-index: 40; width: 46px; height: 46px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: grab; opacity: .86; touch-action: none; user-select: none; transition: opacity .18s ease, transform .18s ease; }
+.ws-launcher[hidden] { display: none; }
+.ws-launcher:hover, .ws-launcher:focus-visible { opacity: 1; transform: scale(1.06); }
+.ws-launcher:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ws-launcher.is-dragging { cursor: grabbing; transform: scale(.97); transition: none; }
+.ws-launcher img { width: 42px; height: 42px; object-fit: contain; pointer-events: none; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .45)); }
+@media (max-width: 600px) { .ws-launcher { right: 12px; bottom: 32px; } }
+@media (prefers-reduced-motion: reduce) { .ws-launcher, .ws-preview-content { transition: none; } }

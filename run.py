@@ -1,19 +1,27 @@
-"""
-run.py
-Local development server for the CodeLeaf web app.
+"""Local development server: the API and the browser app from one process.
 
-Serves BOTH the static frontend (public/) and the /api/* endpoints from one
-Flask process. Do NOT use `npx serve public` for this — a static file server
-has no backend, so every /api/* call (meeting join, collections, snippets,
-analytics, exams) returns 404.
+    python run.py                 # http://127.0.0.1:8000, reloads on code changes
+    python run.py --port 9000
 
-Usage:
-    python run.py
-Then open http://127.0.0.1:8000
+Without MONGO_URI the services use an in-memory database, so nothing persists
+between restarts. Set CODELEAF_SERVICES (comma-separated) to run a subset.
 """
 
-from api.index import app
+import argparse
+
+import uvicorn
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run CodeLeaf locally")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--no-reload", action="store_true", help="disable auto-reload")
+    args = parser.parse_args()
+    print(f"CodeLeaf dev server -> http://{args.host}:{args.port}")
+    uvicorn.run("codeleaf.app:create_app", factory=True, host=args.host, port=args.port,
+                reload=not args.no_reload, reload_dirs=["codeleaf"])
+
 
 if __name__ == "__main__":
-    print("CodeLeaf dev server -> http://127.0.0.1:8000")
-    app.run(host="127.0.0.1", port=8000, debug=True, threaded=True)
+    main()

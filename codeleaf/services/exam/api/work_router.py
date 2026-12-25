@@ -1,0 +1,53 @@
+"""Student work during the exam: submissions, runs and dataset queries."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request
+
+from codeleaf.common.http.deps import rate_limited
+from codeleaf.common.ratelimit import RateLimitGate
+from codeleaf.services.exam.api.common import PREFIX, RoomId, User, work_response
+from codeleaf.services.exam.api.schemas import QueryRunIn, RunIn, SubmissionIn
+from codeleaf.services.exam.application.services import ExamServices
+from codeleaf.services.exam.application.submissions import AutosaveResult, SubmitCommand
+
+RULE_RUN = "exam.run"
+RULE_QUERY = "exam.query"
+RULE_SUBMIT = "exam.submit"
+
+
+def _autosave_view(result: AutosaveResult) -> dict[str, Any]:
+    return {"questionId": result.question_id, "autosaved": True, "score": result.score, "maxScore": result.max_score}
+
+
+def build_work_router(services: ExamServices, limiter: RateLimitGate) -> APIRouter:
+    router = APIRouter(prefix=PREFIX, tags=["exam work"])
+
+    @router.post("/{exam_id}/submissions")
+    async def submit(room_id: RoomId, body: SubmissionIn, user: User, request: Request):
+        if not body.autosave:   # autosaves are cheap writes; graded work is throttled
+            limiter.check(RULE_RUN if body.dry_run else RULE_SUBMIT, user.subject)
+        command = SubmitCommand(body.question_id, body.answer.to_domain(), body.autosave, body.dry_run,
+                                body.submission_key)
+
+        def work() -> Any:
+            result = services.submissions.submit(room_id, user, command)
+            return _autosave_view(result) if isinstance(result, AutosaveResult) else result
+
+        return await work_response(request, work)
+
+    @router.post("/{exam_id}/runs", dependencies=[Depends(rate_limited(limiter, RULE_RUN))])
+    async def run(room_id: RoomId, body: RunIn, user: User, request: Request):
+        return await work_response(request, lambda: services.runs.run(
+            room_id, user, question_id=body.question_id, language=body.language, code=body.code, mode=body.mode,
+            stdins=body.inputs()))
+
+    @router.post("/{exam_id}/queries", dependencies=[Depends(rate_limited(limiter, RULE_QUERY))])
+    def query(room_id: RoomId, body: QueryRunIn, user: User) -> dict[str, Any]:
+        return services.dataset_queries.query(room_id, user, query=body.query, kind=body.kind,
+                                              question_id=body.question_id, dataset_ids=body.dataset_ids,
+                                              limit=body.limit)
+
+    return router

@@ -1,0 +1,96 @@
+"""Joining, leaving, host controls, status and peer discovery."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from codeleaf.common.clock import Clock
+from codeleaf.common.logging import get_logger
+from codeleaf.contracts.events import UserDeleted
+from codeleaf.services.meeting.application.mutations import MeetingMutator
+from codeleaf.services.meeting.application.ports import AccountMeetings, MeetingReader
+from codeleaf.services.meeting.application.rooms import canonical_room_id, load_meeting
+from codeleaf.services.meeting.domain.errors import MeetingNotFound
+from codeleaf.services.meeting.domain.model import DisplayName, Meeting, Participant, peer_id
+from codeleaf.services.meeting.domain.roster import JoinRequest, Roster
+
+log = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class MeetingView:
+    """A meeting as seen by one caller. ``viewer`` is set only for the caller's own peer."""
+
+    meeting: Meeting
+    viewer: Participant | None
+
+    @property
+    def is_host(self) -> bool:
+        return self.viewer is not None and self.meeting.is_host(self.viewer.peer_id)
+
+
+class RosterService:
+    """Joining, leaving and removal (through the mutator) and the members-only roster reads."""
+
+    def __init__(self, meetings: MeetingReader, accounts: AccountMeetings, mutator: MeetingMutator, roster: Roster,
+                 clock: Clock) -> None:
+        self._meetings = meetings
+        self._accounts = accounts
+        self._mutator = mutator
+        self._roster = roster
+        self._clock = clock
+
+    # Commands ---------------------------------------------------------------
+    def join(self, room_id: str, *, peer: str, display_name: str | None, account_id: str,
+             account_name: str) -> MeetingView:
+        """Join, or refresh presence when called again with the same peer (heartbeat)."""
+        room_id = canonical_room_id(room_id)
+        request = JoinRequest(peer_id=peer_id(peer), name=DisplayName.parse(display_name, fallback=account_name),
+                              account_id=account_id, at=self._clock.now())
+        result = self._mutator.apply(room_id, lambda m: self._roster.join(m, request))
+        return MeetingView(result.meeting, result.meeting.participants[request.peer_id])
+
+    def leave(self, room_id: str, *, peer: str, account_id: str) -> None:
+        """Idempotent: leaving a room you are not in (or that is gone) is a no-op."""
+        room_id = canonical_room_id(room_id)
+        peer = peer_id(peer)
+
+        def change(meeting: Meeting) -> bool:
+            if peer not in meeting.participants:
+                return False
+            meeting.member(peer, account_id)
+            return self._roster.leave(meeting, peer, self._clock.now())
+
+        try:
+            self._mutator.apply(room_id, change, empty_grace=True)
+        except MeetingNotFound:
+            return
+
+    def remove(self, room_id: str, *, actor_peer: str, target_peer: str, account_id: str) -> None:
+        """The host removes another participant."""
+        room_id = canonical_room_id(room_id)
+        actor, target = peer_id(actor_peer), peer_id(target_peer)
+        self._mutator.apply(room_id, lambda m: self._roster.remove(
+            m, actor_peer=actor, target_peer=target, account_id=account_id, at=self._clock.now()))
+
+    # Queries ----------------------------------------------------------------
+    def status(self, room_id: str, *, peer: str | None, account_id: str) -> MeetingView:
+        meeting = load_meeting(self._meetings, room_id)
+        return MeetingView(meeting, meeting.member_or_none(peer, account_id))
+
+    def peers(self, room_id: str, *, peer: str, account_id: str) -> list[str]:
+        """Peer ids to connect to (everyone but the caller). Members only."""
+        meeting = load_meeting(self._meetings, room_id)
+        me = peer_id(peer)
+        meeting.member(me, account_id)
+        return meeting.other_peer_ids(me)
+
+    # Reactions --------------------------------------------------------------
+    def on_user_deleted(self, event: UserDeleted) -> None:
+        for meeting in self._accounts.involving_account(event.user_id):
+            try:
+                self._mutator.apply(meeting.room_id,
+                                    lambda m: self._roster.remove_account(m, event.user_id, self._clock.now()))
+            except MeetingNotFound:
+                continue
+        log.info("meeting_account_removed", user_id=event.user_id)

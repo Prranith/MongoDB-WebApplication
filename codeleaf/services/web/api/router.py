@@ -1,0 +1,60 @@
+"""Browser routes: every GET/HEAD the API did not claim.
+
+/assets/**, /js/**, /robots.txt ...   existing files under WEB_ROOT
+/about, /faq, /privacy, /terms, /contact, /guides/*   content pages
+/admin, /admin/**                      the operations console shell
+anything else (not /api)               the SPA shell (index.html)
+/api/**                                JSON 404, never the SPA
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse
+
+from codeleaf.common.errors import NotFound
+from codeleaf.services.web.api.schemas import NOT_BUILT_PAGE, NOT_FOUND_PAGE
+from codeleaf.services.web.application.service import Delivery, WebService
+from codeleaf.services.web.domain.routes import Outcome
+
+
+def build_router(service: WebService) -> APIRouter:
+    router = APIRouter(include_in_schema=False)
+
+    @router.api_route("/{full_path:path}", methods=["GET", "HEAD"])
+    def serve(full_path: str, request: Request) -> Response:
+        if _is_api(full_path):
+            raise NotFound("Not found")
+        delivery = service.deliver(full_path)
+        if delivery.outcome is Outcome.FILE:
+            return _file_response(request, delivery)
+        if delivery.outcome is Outcome.NOT_BUILT:
+            return HTMLResponse(NOT_BUILT_PAGE, status_code=503, headers={**delivery.headers, "Retry-After": "60"})
+        return HTMLResponse(NOT_FOUND_PAGE, status_code=404, headers=delivery.headers)
+
+    return router
+
+
+def _is_api(full_path: str) -> bool:
+    return full_path.lstrip("/").split("/", 1)[0] == "api"
+
+
+def _file_response(request: Request, delivery: Delivery) -> Response:
+    stat = os.stat(delivery.file)
+    etag = _etag(stat)
+    if etag in _listed(request.headers.get("if-none-match", "")):
+        return Response(status_code=304, headers={**delivery.headers, "ETag": etag})
+    return FileResponse(delivery.file, media_type=delivery.media_type, headers=delivery.headers, stat_result=stat)
+
+
+def _etag(stat: os.stat_result) -> str:
+    """The same validator Starlette's FileResponse emits, so the two always agree."""
+    base = f"{stat.st_mtime}-{stat.st_size}"
+    return f'"{hashlib.md5(base.encode(), usedforsecurity=False).hexdigest()}"'
+
+
+def _listed(header: str) -> set[str]:
+    return {tag.strip().removeprefix("W/") for tag in header.split(",") if tag.strip()}

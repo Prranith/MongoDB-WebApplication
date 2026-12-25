@@ -15,7 +15,8 @@ Vercel build runs on the same Linux x86-64 platform as the functions, so the
 modules are compiled here once and shipped in ``runtimes/precompiled/``; an
 instance then only memory-maps them.
 
-The artifacts are named by ``services.compiler.sandbox.wasi.cache_key``. A
+The artifacts are named by
+``codeleaf.services.execution.infrastructure.sandbox.modules.artifact_key``. A
 function host whose CPU cannot use an artifact ignores it and compiles the
 module itself, so this step can only make cold starts faster, never break
 execution. Failures are reported but never fail the deployment.
@@ -30,6 +31,7 @@ import hashlib
 import json
 import lzma
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -41,6 +43,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SERVER_SOURCE = (ROOT / "codeleaf" / "services" / "execution" / "infrastructure" / "sandbox" / "java"
+                 / "CodeLeafJavaServer.java")
 WASMTIME_VERSION = "51.0.0"  # keep equal to requirements.txt
 # Features newer than AVX2 vary between server CPUs; leaving them out keeps the
 # artifacts loadable on any x86-64 host the functions may land on.
@@ -65,7 +69,7 @@ def ensure_wasmtime() -> None:
     sys.path.insert(0, str(target))
 
 
-# Written to runtimes/build-report.json and shown by GET /api/sandbox/health,
+# Written to runtimes/build-report.json for operators,
 # because Vercel build logs are not readable from the deployed app.
 REPORT: dict = {"steps": {}, "python": sys.version.split()[0], "platform": sys.platform}
 
@@ -99,7 +103,7 @@ def build_jdk() -> None:
     runtime = ROOT / "runtimes"
     target = runtime / "jdk"
     server_dir = runtime / "jdk-server"
-    server_source = ROOT / "services" / "compiler" / "sandbox" / "java" / "CodeLeafJavaServer.java"
+    server_source = SERVER_SOURCE
     if sys.platform != "linux":
         print("[jdk] skipped: the bundled JDK is built on Linux only")
         return
@@ -192,10 +196,13 @@ def main(selected: list[str]) -> int:
         ensure_wasmtime()
         sys.path.insert(0, str(ROOT))
         import wasmtime
-        from services.compiler.sandbox import wasi
+        from codeleaf.services.execution.infrastructure.sandbox import wasi
+        from codeleaf.services.execution.infrastructure.sandbox.modules import artifact_key
+        from codeleaf.services.execution.infrastructure.sandbox.paths import RuntimePaths
 
+        paths = RuntimePaths.from_environ()
         config = wasi.make_config()
-        if wasi.platform.machine().lower() in {"x86_64", "amd64"}:
+        if platform.machine().lower() in {"x86_64", "amd64"}:
             # An explicit target stops Cranelift from using every feature of
             # the build machine's CPU; enable only x86-64-v2, which every
             # server CPU has, so function hosts can always load the artifacts.
@@ -213,18 +220,18 @@ def main(selected: list[str]) -> int:
                         pass
                 REPORT["isa"] = f"host minus AVX-512 ({exc})"
         engine = wasmtime.Engine(config)
-        out_dir = Path(os.getenv("CODELEAF_PRECOMPILED_DIR") or (wasi.RUNTIME_DIR / "precompiled"))
+        out_dir = Path(os.getenv("CODELEAF_PRECOMPILED_DIR") or paths.precompiled_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
 
         with tempfile.TemporaryDirectory() as scratch:
             # The runtime keys Python by the extracted python.wasm, and clang/lld
             # by their shipped .wasm.gz files; mirror that here.
             python_wasm = Path(scratch) / "python.wasm"
-            with zipfile.ZipFile(wasi.RUNTIME_DIR / "python" / "python-3.14.9-wasi_sdk-24.zip") as archive:
+            with zipfile.ZipFile(paths.runtime_dir / "python" / "python-3.14.9-wasi_sdk-24.zip") as archive:
                 name = next(n for n in archive.namelist() if n.endswith("python.wasm"))
                 python_wasm.write_bytes(archive.read(name))
-            clang_gz = wasi.RUNTIME_DIR / "clang" / "clang.wasm.gz"
-            lld_gz = wasi.RUNTIME_DIR / "clang" / "lld.wasm.gz"
+            clang_gz = paths.runtime_dir / "clang" / "clang.wasm.gz"
+            lld_gz = paths.runtime_dir / "clang" / "lld.wasm.gz"
             jobs = {
                 "python": (python_wasm, python_wasm.read_bytes),
                 "clang": (clang_gz, lambda: gzip.decompress(clang_gz.read_bytes())),
@@ -255,7 +262,7 @@ def main(selected: list[str]) -> int:
                     t = time.monotonic()
                     blob = wasmtime.Module(engine, read()).serialize()
                     print(f"[precompile] {name}: compiled {len(blob) >> 20} MB in {time.monotonic() - t:.1f}s")
-                    target = out_dir / f"{wasi.cache_key(name, source)}.cwasm.{'gz' if name in fast else 'xz'}"
+                    target = out_dir / f"{artifact_key(name, source, paths.precompiled_dir)}.cwasm.{'gz' if name in fast else 'xz'}"
                     futures.append(pool.submit(pack, name, blob, target))
                 for future in futures:
                     print(future.result())
@@ -283,15 +290,17 @@ def drop_wasm_sources() -> None:
     if os.getenv("VERCEL") != "1":
         return
     sys.path.insert(0, str(ROOT))
-    from services.compiler.sandbox import wasi
+    from codeleaf.services.execution.infrastructure.sandbox.modules import artifact_key
+    from codeleaf.services.execution.infrastructure.sandbox.paths import RuntimePaths
 
-    out_dir = wasi.RUNTIME_DIR / "precompiled"
-    sources = {"clang": wasi.RUNTIME_DIR / "clang" / "clang.wasm.gz", "lld": wasi.RUNTIME_DIR / "clang" / "lld.wasm.gz"}
+    paths = RuntimePaths.from_environ()
+    out_dir = paths.precompiled_dir
+    sources = {"clang": paths.runtime_dir / "clang" / "clang.wasm.gz", "lld": paths.runtime_dir / "clang" / "lld.wasm.gz"}
     manifest = {}
     for name, source in sources.items():
         if not source.is_file():
             continue
-        key = wasi.cache_key(name, source)
+        key = artifact_key(name, source, out_dir)
         if any((out_dir / f"{key}{suffix}").is_file() for suffix in (".cwasm.gz", ".cwasm.xz", ".cwasm")):
             manifest[name] = key
     if os.getenv("CODELEAF_KEEP_WASM_SOURCES") == "1" or set(manifest) != set(sources):
@@ -345,5 +354,12 @@ def report_sizes() -> None:
     print(f"[size] runtimes total: {total / (1 << 20):.0f} MB")
 
 
+STEPS = ("jdk", "python", "clang", "lld")
+
+
 if __name__ == "__main__":
+    unknown = [arg for arg in sys.argv[1:] if arg not in STEPS]
+    if unknown:
+        print(f"usage: precompile_runtimes.py [{' | '.join(STEPS)} ...]  (no argument: all steps)")
+        sys.exit(0 if set(unknown) <= {"-h", "--help"} else 2)
     sys.exit(main(sys.argv[1:]))

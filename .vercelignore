@@ -1,11 +1,11 @@
-# Only exclude Python cache and build artifacts
-# DO NOT exclude anything in api/ or public/
-
+# Files Vercel never needs to upload. What the function bundles is chosen by
+# includeFiles/excludeFiles in vercel.json; this only trims the upload.
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 .pytest_cache/
+.ruff_cache/
 /build/
 /dist/
-/MongoSandbox.spec
+runtimes/build-report.json

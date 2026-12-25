@@ -29,6 +29,7 @@ MANIFEST
 
 # Testing / Caches
 .pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 
@@ -38,19 +39,12 @@ htmlcov/
 *.swp
 *.swo
 
-# Local Analytics / Temporary outputs
-analytics.json
-client_id
-
-# Local logs
-server.out.log
-server.err.log
-scratch/devserver.log
-
 .vercel
 .env*
+!.env.example
 
 # Built during the Vercel build by scripts/precompile_runtimes.py
 runtimes/precompiled/
 runtimes/jdk/
 runtimes/jdk-server/
+runtimes/build-report.json
