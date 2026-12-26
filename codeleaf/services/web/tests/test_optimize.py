@@ -274,3 +274,12 @@ def test_the_function_renders_the_same_pages_without_the_files_left_out_of_its_b
 
     assert deployed.pages == full.pages and deployed.assets == full.assets
     assert dict(full.versions) == recorded, "run: python scripts/build_web.py build"
+
+
+def test_line_endings_are_normalized_so_every_checkout_builds_the_same_site() -> None:
+    from codeleaf.services.web.domain.optimize import normalized
+
+    assert normalized(PurePosixPath("a.js"), b"x\r\ny") == b"x\ny"
+    assert normalized(PurePosixPath("assets/LICENSE"), b"MIT\r\nok") == b"MIT\nok"  # no suffix: text
+    assert normalized(PurePosixPath("blob"), b"\0\r\n") == b"\0\r\n"  # binary stays as is
+    assert normalized(PurePosixPath("a.png"), b"\r\n") == b"\r\n"

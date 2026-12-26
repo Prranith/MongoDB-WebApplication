@@ -246,7 +246,9 @@ def normalized(relative: PurePosixPath, body: bytes) -> bytes:
     makes the pages and the hashed names the same on every machine, so the
     committed build matches what the deployment would build itself.
     """
-    return body.replace(b"\r\n", b"\n") if relative.suffix.lower() in TEXT_SUFFIXES else body
+    suffix = relative.suffix.lower()
+    is_text = suffix in TEXT_SUFFIXES or (suffix == "" and b"\0" not in body)  # LICENSE files and the like
+    return body.replace(b"\r\n", b"\n") if is_text else body
 
 
 def _is_external(url: str) -> bool:
