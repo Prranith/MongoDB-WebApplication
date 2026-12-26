@@ -9,3 +9,14 @@ __pycache__/
 /build/
 /dist/
 runtimes/build-report.json
+
+
+# Local Vercel tooling output (never part of a deployment)
+.vercel_python_packages/
+
+# Local secrets and tooling: never upload (production deploys from git, which has none of these)
+.env
+.env.*
+!.env.example
+.vercel/
+.claude/

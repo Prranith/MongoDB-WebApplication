@@ -86,6 +86,7 @@ class Outcome(str, Enum):
     EMPTY = "empty"          # 204 (e.g. /favicon.ico)
     NOT_FOUND = "not_found"  # 404 page
     NOT_BUILT = "not_built"  # an app shell that does not exist -> 503 page
+    BUILT = "built"          # a fingerprinted file of the optimized site (``_b/...``)
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,10 @@ class Resolution:
     @classmethod
     def shell(cls, route: ShellRoute, **globals_: Any) -> Resolution:
         return cls(Outcome.SHELL, APP_SHELL, route, MappingProxyType(dict(globals_)))
+
+    @classmethod
+    def built(cls, relative: PurePosixPath) -> Resolution:
+        return cls(Outcome.BUILT, relative)
 
     @classmethod
     def empty(cls) -> Resolution:

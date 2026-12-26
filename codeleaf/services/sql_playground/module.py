@@ -6,6 +6,7 @@ Requires: DatasetCatalog (default practice tables).
 
 from __future__ import annotations
 
+from codeleaf.common.http.edge_cache import BUNDLED_DATA, EdgeCacheRule
 from codeleaf.common.kernel import ServiceContext, ServiceModule
 from codeleaf.common.ratelimit import RateRule
 from codeleaf.contracts.datasets import DatasetCatalog
@@ -53,6 +54,9 @@ class Module(ServiceModule):
         self._service = SqlPlaygroundService(catalog=ctx.container.resolve(DatasetCatalog), engine=engine,
                                              tables=TableInputParser(limits))
         ctx.rate_limiter.define(RATE_RULE, RateRule(burst=8, every=4, description="Playground queries (Mongo and SQL)"))
+
+    def edge_cache(self) -> tuple[EdgeCacheRule, ...]:
+        return (EdgeCacheRule(r"/api/v1/sql/tables", BUNDLED_DATA),)
 
     def routers(self, ctx: ServiceContext):
         return [build_router(self._service, ctx.rate_limiter)]

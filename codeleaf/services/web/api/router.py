@@ -4,6 +4,7 @@
 /workspaceide/<page>, /<id>/submission, /meeting/<id>/<user>, /j/<room>   shell aliases
 /about, /faq, /privacy, /terms, /contact, /guides/*   content pages (site-pages/)
 /admin                                   the admin console page (admin.html)
+/_b/<name>.<hash>.<ext>                  fingerprinted bundles, stylesheets and icons (optimized site)
 /style.css, /js/**, /assets/**, /robots.txt ...   existing files under WEB_ROOT
 anything else (not /api)                 the plain app shell (index.html)
 /api/**                                  JSON 404, never the shell
@@ -35,6 +36,8 @@ def build_router(service: WebService) -> APIRouter:
             return _file_response(request, delivery)
         if delivery.outcome is Outcome.SHELL:
             return HTMLResponse(delivery.body, headers=delivery.headers)
+        if delivery.outcome is Outcome.BUILT:
+            return _built_response(request, delivery)
         if delivery.outcome is Outcome.EMPTY:
             return Response(status_code=204, headers=delivery.headers)
         if delivery.outcome is Outcome.NOT_BUILT:
@@ -54,6 +57,15 @@ def _file_response(request: Request, delivery: Delivery) -> Response:
     if etag in _listed(request.headers.get("if-none-match", "")):
         return Response(status_code=304, headers={**delivery.headers, "ETag": etag})
     return FileResponse(delivery.file, media_type=delivery.media_type, headers=delivery.headers, stat_result=stat)
+
+
+def _built_response(request: Request, delivery: Delivery) -> Response:
+    """A fingerprinted file: its name already carries its hash, so the ETag is cheap and exact."""
+    etag = f'"{hashlib.sha256(delivery.content).hexdigest()[:16]}"'
+    headers = {**delivery.headers, "ETag": etag}
+    if etag in _listed(request.headers.get("if-none-match", "")):
+        return Response(status_code=304, headers=headers)
+    return Response(delivery.content, media_type=delivery.media_type, headers=headers)
 
 
 def _etag(stat: os.stat_result) -> str:

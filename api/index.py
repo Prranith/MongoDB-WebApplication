@@ -11,5 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from codeleaf.app import create_app  # noqa: E402
+from codeleaf.app.vercel import OriginalPathMiddleware  # noqa: E402
 
-app = create_app()
+# Vercel serves static files first and hands the function the requested path in a query
+# parameter (see codeleaf/app/vercel.py); the middleware puts it back for the app.
+app = OriginalPathMiddleware(create_app())

@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 
+from codeleaf.common.http.edge_cache import SLOW_CHANGING, EdgeCacheRule
 from codeleaf.common.kernel import ServiceContext, ServiceModule
 from codeleaf.common.security import PrincipalResolver
 from codeleaf.contracts.identity import IdentityAdmin, UserDirectory
@@ -140,6 +141,10 @@ class Module(ServiceModule):
         ctx.container.provide(IdentityAdmin, IdentityAdminService(
             users=stores.users, search=stores.user_search, sessions=sessions, activity=stores.activity,
             pending=stores.pending, auth_events=stores.auth_events, deletion=deletion, clock=ctx.clock))
+
+    def edge_cache(self) -> tuple[EdgeCacheRule, ...]:
+        # Public; grows when a user signs up with a new college. The server caches it for 5 minutes too.
+        return (EdgeCacheRule(r"/api/v1/colleges", SLOW_CHANGING),)
 
     def routers(self, ctx: ServiceContext):
         return [build_router(self._use_cases, ctx.rate_limiter, self._cookie)]

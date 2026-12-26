@@ -12,6 +12,7 @@ from typing import Protocol
 
 from codeleaf.contracts import room_ids
 from codeleaf.services.web.application.ports import StaticFiles
+from codeleaf.services.web.domain.optimize import BUILT_DIR, OptimizedSite
 from codeleaf.services.web.domain.paths import RequestPath
 from codeleaf.services.web.domain.policies import STATIC_EXTENSIONS
 from codeleaf.services.web.domain.routes import (
@@ -27,10 +28,26 @@ from codeleaf.services.web.domain.routes import (
 
 #: Which kind of room owns a number ("exam", "meeting"), or None.
 RoomKindLookup = Callable[[str], str | None]
+#: The optimized site currently served.
+SiteLookup = Callable[[], OptimizedSite]
 
 
 class Resolver(Protocol):
     def resolve(self, path: RequestPath, files: StaticFiles) -> Resolution | None: ...
+
+
+class BuiltAssetResolver:
+    """``/_b/<name>.<hash>.<ext>`` -> a fingerprinted bundle, stylesheet or icon of the optimized site."""
+
+    def __init__(self, site: SiteLookup | None) -> None:
+        self._site = site
+
+    def resolve(self, path: RequestPath, files: StaticFiles) -> Resolution | None:
+        if path.under(BUILT_DIR) is None:
+            return None
+        if self._site is not None and self._site().asset(path.relative) is not None:
+            return Resolution.built(path.relative)
+        return Resolution.not_found()
 
 
 class ContentPageResolver:
@@ -167,8 +184,8 @@ class ShellFallbackResolver:
         return Resolution.file(APP_SHELL) if files.find(APP_SHELL) else Resolution.not_built()
 
 
-def default_chain(kind_of: RoomKindLookup | None = None) -> tuple[Resolver, ...]:
+def default_chain(kind_of: RoomKindLookup | None = None, site: SiteLookup | None = None) -> tuple[Resolver, ...]:
     # Nested assets come before the nested screens, which would otherwise read ``style.css`` as an id.
-    return (ContentPageResolver(), FaviconResolver(), AdminResolver(), AppRouteResolver(), ExistingFileResolver(),
+    return (BuiltAssetResolver(site), ContentPageResolver(), FaviconResolver(), AdminResolver(), AppRouteResolver(), ExistingFileResolver(),
             NestedShellAssetResolver(), SubmissionResolver(), MeetingRoomResolver(), InviteResolver(kind_of),
             ShellFallbackResolver())

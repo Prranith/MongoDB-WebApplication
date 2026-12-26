@@ -1,17 +1,439 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "python3 scripts/precompile_runtimes.py || python scripts/precompile_runtimes.py || echo '[precompile] no build-time Python; runtimes prepared at first use'",
+  "buildCommand": "sh scripts/vercel_build.sh",
+  "outputDirectory": "public",
   "functions": {
     "api/index.py": {
       "includeFiles": "{codeleaf/**,web/**,runtimes/**}",
-      "excludeFiles": "{codeleaf/**/tests/**,web/**/tests/**,web/js/**/README.md,runtimes/README.md,**/__pycache__/**,**/*.pyc,runtimes/teavm/**,docs/**}",
+      "excludeFiles": "{codeleaf/**/tests/**,web/**/tests/**,web/js/**/README.md,runtimes/README.md,**/__pycache__/**,**/*.pyc,runtimes/teavm/**,docs/**,public/**,.vercel_python_packages/**}",
       "maxDuration": 60
     }
   },
   "routes": [
     {
+      "src": "^/assets/.*$",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/_b/.*$",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/js/.*$",
+      "headers": {
+        "Cache-Control": "public, max-age=300",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/site-pages/.*\\.css$",
+      "headers": {
+        "Cache-Control": "public, max-age=300",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/site-pages/.*\\.html$",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/_shell/.*$",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/(?:admin\\.css|admin\\.js|style\\.css)$",
+      "headers": {
+        "Cache-Control": "public, max-age=300",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/(?:image\\.png|image1\\.png|robots\\.txt|sitemap\\.xml)$",
+      "headers": {
+        "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/$",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/index\\.html$",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/admin\\.html$",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/about$",
+      "dest": "/site-pages/about.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/faq$",
+      "dest": "/site-pages/faq.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/privacy$",
+      "dest": "/site-pages/privacy.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/terms$",
+      "dest": "/site-pages/terms.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/contact$",
+      "dest": "/site-pages/contact.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/guides/sql\\-playground$",
+      "dest": "/site-pages/guides-sql-playground.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/guides/mongodb\\-playground$",
+      "dest": "/site-pages/guides-mongodb-playground.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/admin$",
+      "dest": "/admin.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/home$",
+      "dest": "/_shell/home.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspaceide$",
+      "dest": "/_shell/workspaceide.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspace$",
+      "dest": "/_shell/workspace.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/dbexplorer$",
+      "dest": "/_shell/dbexplorer.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/history$",
+      "dest": "/_shell/history.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/guide$",
+      "dest": "/_shell/guide.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/search$",
+      "dest": "/_shell/search.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/examportal$",
+      "dest": "/_shell/examportal.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/createRoom$",
+      "dest": "/_shell/createRoom.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/createExam$",
+      "dest": "/_shell/createExam.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/liveLeaderBoard$",
+      "dest": "/_shell/liveLeaderBoard.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/joinexam$",
+      "dest": "/_shell/joinexam.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/exampaper$",
+      "dest": "/_shell/exampaper.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/offlineViewer$",
+      "dest": "/_shell/offlineViewer.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/meeting$",
+      "dest": "/_shell/meeting.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/createMeet$",
+      "dest": "/_shell/createMeet.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/joinmeet$",
+      "dest": "/_shell/joinmeet.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspaceide/about$",
+      "dest": "/_shell/workspaceide/about.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspaceide/faq$",
+      "dest": "/_shell/workspaceide/faq.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspaceide/privacy$",
+      "dest": "/_shell/workspaceide/privacy.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspaceide/terms$",
+      "dest": "/_shell/workspaceide/terms.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspaceide/contact$",
+      "dest": "/_shell/workspaceide/contact.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspaceide/guides/sql\\-playground$",
+      "dest": "/_shell/workspaceide/guides/sql-playground.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "src": "^/workspaceide/guides/mongodb\\-playground$",
+      "dest": "/_shell/workspaceide/guides/mongodb-playground.html",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN"
+      }
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
       "src": "/(.*)",
-      "dest": "api/index.py"
+      "dest": "/api/index.py?__codeleaf_path=$1"
     }
   ]
 }

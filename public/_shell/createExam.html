@@ -1,0 +1,2269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>CodeLeaf | Online Coding IDE, SQL &amp; MongoDB Playground</title>
+<meta name="google-site-verification" content="MUmeLM3pVpTFtnd-SE9aITj4aLoI1IgY6tnqlg7aVrA" />
+<meta name="description" content="Practice Python, C, C++, Java, SQL, and MongoDB online with CodeLeaf. Build coding assessments, run proctored exams, and collaborate in coding meetings."/>
+<meta name="application-name" content="CodeLeaf"/>
+<meta name="keywords" content="CodeLeaf, multilingual coding platform, online coding IDE, online compiler, coding assessments, proctored exams, coding meetings, AI coding assistant, MongoDB sandbox, SQL playground, C++ compiler, Java compiler, Python compiler, mentor assessment platform, coding practice"/>
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"/>
+<meta name="googlebot" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"/>
+<meta name="bingbot" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"/>
+<meta name="author" content="Prranith Swargam"/>
+<meta name="theme-color" content="#00ed64"/>
+<link rel="canonical" href="https://codeleaf-org.vercel.app/"/>
+<link rel="icon" type="image/png" href="/_b/emblem-512.ef8ffd5c0461.png"/>
+<link rel="apple-touch-icon" href="/_b/emblem-512.ef8ffd5c0461.png"/>
+
+<!-- Open Graph / Facebook / Social Cards -->
+<meta property="og:site_name" content="CodeLeaf"/>
+<meta property="og:type" content="website"/>
+<meta property="og:url" content="https://codeleaf-org.vercel.app/"/>
+<meta property="og:title" content="CodeLeaf | Online Coding IDE, SQL &amp; MongoDB Playground"/>
+<meta property="og:description" content="Practice code and database queries online, create assessments, run proctored exams, and collaborate in coding meetings with CodeLeaf."/>
+<meta property="og:image" content="https://codeleaf-org.vercel.app/image.png"/>
+<meta property="og:image:secure_url" content="https://codeleaf-org.vercel.app/image.png"/>
+<meta property="og:image:type" content="image/png"/>
+<meta property="og:image:width" content="1200"/>
+<meta property="og:image:height" content="630"/>
+<meta property="og:image:alt" content="CodeLeaf multilingual coding IDE, assessments, exams, and meetings"/>
+<meta property="og:locale" content="en_US"/>
+
+<!-- Twitter / X Cards -->
+<meta name="twitter:card" content="summary_large_image"/>
+<meta name="twitter:url" content="https://codeleaf-org.vercel.app/"/>
+<meta name="twitter:title" content="CodeLeaf | Online Coding IDE, SQL &amp; MongoDB Playground"/>
+<meta name="twitter:description" content="Practice code and database queries online, create assessments, run proctored exams, and collaborate with CodeLeaf."/>
+<meta name="twitter:image" content="https://codeleaf-org.vercel.app/image.png"/>
+<meta name="twitter:image:alt" content="CodeLeaf Multi-Language Cloud IDE"/>
+
+<!-- JSON-LD Structured Data for Google Search Engine Rich Snippets -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      "@id": "https://codeleaf-org.vercel.app/#webapp",
+      "name": "CodeLeaf",
+      "alternateName": ["CodeLeaf Cloud IDE", "CodeLeaf Coding & Assessment Platform"],
+      "url": "https://codeleaf-org.vercel.app/",
+      "image": "https://codeleaf-org.vercel.app/image.png",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "All",
+      "browserRequirements": "Requires JavaScript",
+      "description": "An online coding IDE and database playground for Python, C, C++, Java, SQL, and MongoDB, with coding assessments, proctored exams, and collaborative meetings.",
+      "isAccessibleForFree": true,
+      "creator": {
+        "@type": "Person",
+        "name": "Prranith Swargam",
+        "url": "https://www.linkedin.com/in/prranith-swargam-a620a6334/"
+      },
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "featureList": [
+        "MongoDB and SQL practice sandboxes with dataset inspection",
+        "Multilingual code execution for Python, C, C++, Java, SQL, and MongoDB",
+        "AI coding assistant with full-file review and safe autofill",
+        "Mentor question-paper builder for MCQs, coding, SQL, and query questions",
+        "Proctored exams with grading, leaderboards, monitoring, and playback",
+        "Coding meetings with real-time collaboration and workspace sharing"
+      ]
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://codeleaf-org.vercel.app/#website",
+      "url": "https://codeleaf-org.vercel.app/",
+      "name": "CodeLeaf",
+      "description": "Multilingual Coding IDE, Assessments, Exams & Meetings",
+      "inLanguage": "en",
+      "publisher": {
+        "@type": "Person",
+        "name": "Prranith Swargam"
+      }
+    }
+  ]
+}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Segoe+UI:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/sql/sql.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/comment/comment.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/selection/active-line.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.css"/>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<!-- Style Sheet -->
+<link rel="stylesheet" href="/_b/style.44227c43e020.css"/>
+<script>window.__CODELEAF_ROUTE = {"name":"create-exam","initial":"create-exam"};</script></head>
+<body>
+
+<!-- ══ TITLE BAR ══════════════════════════════════════════════════════ -->
+<div id="titlebar" style="display: none;">
+  <div id="win-icon">
+    <img class="app-shell-emblem" src="/_b/emblem-512.ef8ffd5c0461.png" alt="CodeLeaf" />
+  </div>
+  <div id="win-menu">
+    <div class="wmenu" onclick="toggleMenu(this)">File
+      <div class="wmenu-dropdown">
+        <div class="wmenu-item" onclick="createNewQueryFile()">New Query File<span>Ctrl+N</span></div>
+        <div class="wmenu-sep"></div>
+        <div class="wmenu-item" onclick="saveQuery()">Save Query<span>Ctrl+S</span></div>
+        <div class="wmenu-sep"></div>
+        <div class="wmenu-item" onclick="window.ExamPortal && window.ExamPortal.showRoleSelection()">Exam Portal</div>
+        <div class="wmenu-item" onclick="showView('intro')">Intro Page</div>
+      </div>
+    </div>
+    <div class="wmenu" onclick="toggleMenu(this)">Edit
+      <div class="wmenu-dropdown">
+        <div class="wmenu-item" onclick="formatQuery()">Format Document<span>Alt+F</span></div>
+        <div class="wmenu-item" onclick="editor&&editor.execCommand('selectAll')">Select All<span>Ctrl+A</span></div>
+        <div class="wmenu-sep"></div>
+        <div class="wmenu-item" onclick="clearConsole()">Clear Console</div>
+      </div>
+    </div>
+    <div class="wmenu" onclick="toggleMenu(this)">View
+      <div class="wmenu-dropdown">
+        <div class="wmenu-item" onclick="setSidePanel('files')">Explorer</div>
+        <div class="wmenu-item" onclick="setSidePanel('db')">Database Explorer</div>
+        <div class="wmenu-item" onclick="setSidePanel('history')">Query History</div>
+        <div class="wmenu-item" onclick="setSidePanel('snippets')">Snippets Registry</div>
+        <div class="wmenu-sep"></div>
+        <div class="wmenu-item" onclick="toggleSidebar()">Toggle Sidebar<span>Ctrl+B</span></div>
+        <div class="wmenu-item" id="menu-toggle-inspector" onclick="toggleInspector()">Toggle Inspector</div>
+      </div>
+    </div>
+    <div class="wmenu" onclick="toggleMenu(this)">Run
+      <div class="wmenu-dropdown">
+        <div class="wmenu-item" onclick="runQuery()">Run Query<span>Ctrl+Enter</span></div>
+      </div>
+    </div>
+    <div class="wmenu" onclick="toggleMenu(this)">Terminal
+      <div class="wmenu-dropdown">
+        <div class="wmenu-item" onclick="toggleConsole()">Toggle Console Panel</div>
+        <div class="wmenu-sep"></div>
+        <div class="wmenu-item" onclick="clearConsole()">Clear Console Output</div>
+      </div>
+    </div>
+    <div class="wmenu" onclick="toggleMenu(this)">Help
+      <div class="wmenu-dropdown">
+        <div class="wmenu-item" onclick="openModal('schema-modal')">Schema Details Dialog</div>
+        <div class="wmenu-item" onclick="openPalette()">Command Palette<span>Ctrl+K</span></div>
+        <div class="wmenu-sep"></div>
+        <div class="wmenu-item" onclick="showView('intro')">Welcome screen</div>
+      </div>
+    </div>
+  </div>
+  <div id="win-title" class="app-title-lockup" aria-label="CodeLeaf">
+    <img src="/assets/branding/codeleaf-wordmark.png?v=83333d2759" alt="CodeLeaf" class="app-title-wordmark" />
+  </div>
+  <div id="win-controls" style="display: flex; align-items: center; padding-right: 12px; gap: 8px; height: 100%;">
+    <!-- Run Button -->
+    <button class="tbtn tbtn-run" onclick="runQuery()" style="padding: 2px 8px; font-size: 11px; height: 22px; border-radius: 3px; display: flex; align-items: center; gap: 4px; border: none; cursor: pointer; background: #3a7d0a; color: white; font-weight: 600;">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg>
+      Run
+    </button>
+
+    <!-- Console Toggle Button -->
+    <button class="tbtn tbtn-secondary active" id="btn-toggle-console" onclick="toggleConsole()" style="padding: 2px 8px; font-size: 11px; height: 22px; border-radius: 3px; display: flex; align-items: center; gap: 4px; border: 1px solid #3c3c3c; background: #252526; color: #ccc; cursor: pointer;">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="15" x2="21" y2="15"></line></svg>
+      Console
+    </button>
+
+    <!-- Inspector Toggle Button -->
+    <button class="tbtn tbtn-secondary" id="btn-toggle-inspector" onclick="toggleInspector()" style="padding: 2px 8px; font-size: 11px; height: 22px; border-radius: 3px; display: none; align-items: center; gap: 4px; border: 1px solid #3c3c3c; background: transparent; color: #ccc; cursor: pointer;">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="15" y1="3" x2="15" y2="21"></line></svg>
+      Inspector
+    </button>
+    <div class="auth-account-wrap" id="auth-account-wrap" hidden>
+      <button class="auth-account-button" id="auth-account-button" type="button" aria-label="Open profile" aria-expanded="false">
+        <span class="auth-account-avatar" id="auth-account-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 12a4.2 4.2 0 1 0 0-8.4A4.2 4.2 0 0 0 12 12Zm0 2.1c-4.05 0-7.35 2.1-7.35 4.7 0 .66.54 1.2 1.2 1.2h12.3c.66 0 1.2-.54 1.2-1.2 0-2.6-3.3-4.7-7.35-4.7Z"/></svg></span>
+      </button>
+      <div class="auth-profile-popover" id="auth-profile-popover" hidden>
+        <div class="auth-profile-heading">Signed in as</div>
+        <strong class="auth-profile-name" id="auth-account-name"></strong>
+        <span class="auth-profile-email" id="auth-account-email"></span>
+        <button class="auth-profile-edit" type="button" onclick="Auth.openProfile()">Edit profile</button>
+        <button class="auth-profile-logout" type="button" onclick="Auth.signOut()">Sign out</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="profile-modal" id="profile-modal" hidden>
+  <section class="profile-card" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+    <header class="profile-topbar"><div><span class="profile-eyebrow">ACCOUNT / PROFILE</span><h2 id="profile-title">Your profile</h2></div><div class="profile-topbar-actions"><button id="profile-edit-button" class="profile-edit-button" type="button" onclick="Auth.setEditMode(true)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.8-.7 3.9 3.9-.7L18.7 7.5l-3.8-3.8L4 16.8Zm12-11.7 3.8 3.8 1.4-1.4a2 2 0 0 0 0-2.8l-1-1a2 2 0 0 0-2.8 0L16 5.1Z"/></svg> Edit profile</button><button class="profile-close" type="button" aria-label="Close profile" onclick="Auth.closeProfile()">×</button></div></header>
+    <div class="profile-identity"><div class="profile-cover-pattern" aria-hidden="true"></div><div class="profile-hero-avatar"><img id="profile-avatar" alt="Profile photo"><input id="profile-avatar-file" type="file" accept="image/*" hidden onchange="Auth.chooseAvatar(event)"><button type="button" class="profile-photo-edit" onclick="document.getElementById('profile-avatar-file').click()">Change photo</button><button type="button" class="profile-camera-button" aria-label="Change profile photo" onclick="document.getElementById('profile-avatar-file').click()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h2l1.2-2h3.6L15 7h2a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3Zm5 3.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Z"/></svg></button></div><div class="profile-identity-copy"><div class="profile-identity-name" id="profile-display-name"></div><div class="profile-identity-email" id="profile-display-email"></div><div class="profile-identity-status"><span></span> CodeLeaf member</div><p class="profile-identity-bio" id="profile-display-bio"></p></div><button class="profile-cover-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4V5Zm2 2v10h12V7H6Zm2 8 2.8-3.2 2 2.2 1.7-2 2.5 3H8Z"/></svg> Change cover</button></div>
+    <input id="profile-avatar-data" type="hidden">
+    <input id="profile-cover-file" type="file" accept="image/*" hidden onchange="Auth.chooseCover(event)">
+<div class="profile-content"><main class="profile-main"><nav class="profile-tabs"><button class="active" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0H5Z"/></svg> Personal Information</button><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2 1.4 1.4 1.2-1.2a3 3 0 0 1 4.3 4.3l-2 2A3 3 0 0 1 11.4 12L10 13Zm4-2a5 5 0 0 0-7.1-.1l-2 2a5 5 0 0 0 7.1 7.1l1.2-1.2-1.4-1.4-1.2 1.2a3 3 0 0 1-4.3-4.3l2-2A3 3 0 0 1 12.6 12L14 11Z"/></svg> Social Links</button><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 4 1-2h3l1 2 2 .8 2-.8 2.1 2.1-.8 2 .8 2-2 .8-.8 2 .8 2-2.1 2.1-2-.8-2 .8-1-2h-3l-1 2L5.4 17l.8-2-.8-2 .8-2-.8-2L8 6.1l2 .8 1.5-.8ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg> Preferences</button><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V8a5 5 0 0 1 10 0v2h2v10H5V10h2Zm2 0h6V8a3 3 0 0 0-6 0v2Z"/></svg> Security</button></nav><section class="profile-section"><div class="profile-section-heading"><div><span class="profile-eyebrow">PERSONAL INFORMATION</span><h3>Personal information</h3><p>Update your personal details and how others see you on CodeLeaf.</p></div><span class="profile-section-note">Visible on your CodeLeaf profile</span></div><div class="profile-fields"><label class="auth-field">Full name <em>*</em><input id="profile-name" autocomplete="name" /></label><label class="auth-field">Email address <em>*</em><input id="profile-email" disabled /></label><label class="auth-field">Phone number<input id="profile-phone" type="tel" placeholder="Your phone number" /></label><label class="auth-field">College / University<input id="profile-college" placeholder="Your college or institution" /></label></div><label class="auth-field profile-bio-field">Bio<textarea id="profile-bio" rows="4" maxlength="300" placeholder="Tell the CodeLeaf community about yourself"></textarea><small class="profile-character-hint">Shown on your public profile</small></label><div class="profile-photo-row"><span>Profile photo</span><div class="profile-photo-preview"><img id="profile-avatar-preview" alt=""><span>Upload a JPG, PNG or GIF (max 1 MB)</span></div><button type="button" class="profile-photo-button" onclick="document.getElementById('profile-avatar-file').click()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4V5Zm2 2v10h12V7H6Zm2 8 2.8-3.2 2 2.2 1.7-2 2.5 3H8Z"/></svg> Change photo</button><button type="button" class="profile-photo-remove">Remove</button></div></section><section class="profile-section"><div class="profile-section-heading"><div><span class="profile-eyebrow">CONNECTED ACCOUNTS</span><h3>Social links</h3><p>Add your developer profiles so others can connect with you.</p></div><button class="profile-add-link" type="button" onclick="Auth.addProfileLink()">+ Add link</button></div><div id="profile-links"></div></section><div class="profile-actions"><button class="auth-secondary" type="button" onclick="Auth.closeProfile()">Cancel</button><button class="auth-primary" type="button" onclick="Auth.saveProfile()">Save changes</button></div></main><aside class="profile-rail"><section class="profile-rail-card"><div class="profile-rail-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9h4v10H4Zm6 0V5h4v14h-4Zm6 0V2h4v17h-4Z"/></svg> Profile completion</div><div class="profile-completion"><div class="profile-ring" id="profile-completion-ring"><strong id="profile-completion-value">0%</strong></div><div><strong id="profile-completion-label">Complete your profile</strong><p>Complete your profile to get a better experience on CodeLeaf.</p></div></div><ul class="profile-checklist" id="profile-checklist"></ul></section><section class="profile-rail-card"><div class="profile-rail-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9h4v10H4Zm6 0V5h4v14h-4Zm6 0V2h4v17h-4Z"/></svg> Account stats</div><div class="profile-stat"><span>Problems solved</span><strong>—</strong></div><div class="profile-stat"><span>Contests participated</span><strong>—</strong></div><div class="profile-stat"><span>Member since</span><strong id="profile-member-since">—</strong></div></section><section class="profile-rail-card profile-activity"><div class="profile-rail-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 0 7 7h2a9 9 0 1 1-9-9v2Zm1-4h2v7h-2V1Zm3 3 1.4-1.4L22 6.2l-1.4 1.4L16 4Z"/></svg> Recent activity <a href="#">View all</a></div><div class="activity-empty">Your recent CodeLeaf activity will appear here.</div></section><section class="profile-rail-card profile-discover"><div class="profile-rail-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 20-4.4-4.4a7 7 0 1 0-1.4 1.4L19.6 21 21 20ZM5 10a5 5 0 1 1 10 0A5 5 0 0 1 5 10Z"/></svg> Discover people</div><p>Find students and mentors by name, college, or bio.</p><div class="profile-search-input"><input id="profile-search-query" placeholder="Search profiles"><button type="button" onclick="Auth.searchProfiles()">Search</button></div><div id="profile-search-results"><div class="profile-search-empty">Start typing to discover CodeLeaf members.</div></div></section></aside></div>
+  </section>
+</div>
+
+<button id="workspace-ai-launch-floating" class="workspace-ai-floating-launch" type="button" onclick="WorkspaceAIAssistant.toggle()" title="Open CodeLeaf AI" aria-label="Open CodeLeaf AI" aria-expanded="false">
+  <img class="workspace-ai-floating-logo" src="/_b/emblem-512.ef8ffd5c0461.png" alt="CodeLeaf AI" />
+</button>
+
+<!-- ══ SHELL ══════════════════════════════════════════════════════════ -->
+<div id="shell">
+
+  <!-- Activity Bar -->
+  <div id="actbar">
+    <!-- 1st: Home/Welcome (orange/green house icon) -->
+    <button class="act-btn" id="act-welcome" data-tip="Welcome Page" onclick="showView('intro')">
+      <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+    </button>
+    <!-- 2nd: Explorer/Files -->
+    <button class="act-btn active" id="act-files" data-tip="Explorer" onclick="setSidePanel('files')">
+      <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+    </button>
+    <!-- 3rd: Database Stack (stacked cylinders) -->
+    <button class="act-btn" id="act-db" data-tip="Database Explorer" onclick="setSidePanel('db')">
+      <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 4.02 2 6.5v11c0 2.48 4.48 4.5 10 4.5s10-2.02 10-4.5v-11C22 4.02 17.52 2 12 2zm0 3c4.14 0 7.5 1.12 7.5 2.5S16.14 10 12 10 4.5 8.88 4.5 7.5 7.86 5 12 5zm0 14c-4.14 0-7.5-1.12-7.5-2.5v-2.7c1.37.74 4.1 1.2 7.5 1.2s6.13-.46 7.5-1.2v2.7c0 1.38-3.36 2.5-7.5 2.5zm0-5c-4.14 0-7.5-1.12-7.5-2.5v-2.7c1.37.74 4.1 1.2 7.5 1.2s6.13-.46 7.5-1.2v2.7c0 1.38-3.36 2.5-7.5 2.5z"/></svg>
+    </button>
+    <!-- 4th: History (clock back-arrow) -->
+    <button class="act-btn" id="act-history" data-tip="Query History" onclick="setSidePanel('history')">
+      <svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 0 1 7-7 7 7 0 0 1 7 7 7 7 0 0 1-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 9-9 9 9 0 0 0-9-9zm-1 5v5l4.28 2.53.72-1.22-3.5-2.08V8h-1.5z"/></svg>
+    </button>
+    <!-- 5th: Snippets ({}) -->
+    <button class="act-btn" id="act-snippets" data-tip="Snippets Registry" onclick="setSidePanel('snippets')">
+      <svg viewBox="0 0 24 24"><path d="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></svg>
+    </button>
+    <!-- 6th: Search (magnifying glass) -->
+    <button class="act-btn" id="act-search" data-tip="Search Workspace" onclick="setSidePanel('search')">
+      <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+    </button>
+    <!-- 7th: Exam Portal -->
+    <button class="act-btn" id="act-exam" data-tip="Exam Portal" onclick="window.ExamPortal && window.ExamPortal.showRoleSelection()">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3L1 9l11 6 9-4.91V17h2V9L12 3z"/></svg>
+    </button>
+    <!-- Public information hub -->
+    <button class="act-btn" id="act-resources" data-tip="Guides & Information" onclick="setSidePanel('resources')" aria-label="Guides and public information">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v16H6.5A2.5 2.5 0 0 0 4 20.5v-16ZM6.5 4a.5.5 0 0 0-.5.5V16h12V4H6.5ZM4 20.5A2.5 2.5 0 0 1 6.5 18H20v2H6.5a.5.5 0 0 0-.5.5V21H4v-.5Z"/></svg>
+    </button>
+    <!-- Join Call (video meeting) — always visible in activity bar -->
+    <button class="act-btn act-btn-meeting" id="btn-join-meeting" data-tip="Join Video Call" onclick="MeetingRoom.toggleMeeting()">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+    </button>
+    <div class="act-spacer"></div>
+    <!-- Bottom: Settings gear -->
+    <button class="act-btn" data-tip="Settings" onclick="openModal('settings-modal')">
+      <svg viewBox="0 0 24 24"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.74,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.07,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.47-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg>
+    </button>
+  </div>
+
+  <!-- Sidebar -->
+  <div id="sidebar" style="display: none;">
+    <!-- Panel Header (matches Python UI header bar with closing button) -->
+    <div class="panel-hdr" id="sidebar-hdr" style="height:35px; border-bottom: 1px solid var(--border)">
+      <span id="sidebar-title" style="font-size: 11px; font-weight: bold; text-transform: uppercase;">Explorer</span>
+      <button class="phbtn" title="Collapse sidebar" onclick="toggleSidebar()">⟩</button>
+    </div>
+
+    <!-- 1. Files Panel (Explorer) -->
+    <div class="sidebar-panel active" id="panel-files">
+      <div class="file-section" id="file-section">
+        <div class="file-section-hdr" style="display: flex; justify-content: space-between; align-items: center; width: 100%">
+          <span class="file-section-title" onclick="toggleFileSection()" style="cursor:pointer; display: flex; align-items:center; gap:6px">
+          <span class="arrow">▼</span> FILES
+          </span>
+          <div class="section-actions" style="display: flex; gap: 4px; padding-right: 4px">
+            <button class="phbtn" title="New File" aria-label="New File" onclick="createNewQueryFile(event)">
+              <span class="codicon-toolbar-icon" data-inline-icon="icons/codicons/new-file.svg" aria-hidden="true"></span>
+            </button>
+            <button class="phbtn" title="New Folder" aria-label="New Folder" onclick="createNewFolder(event)">
+              <span class="codicon-toolbar-icon" data-inline-icon="icons/codicons/new-folder.svg" aria-hidden="true"></span>
+            </button>
+            <button class="phbtn" title="Open Local Folder" aria-label="Open Local Folder" onclick="chooseWorkspaceFolder(event)">
+              <span class="codicon-toolbar-icon workspace-folder-icon" data-inline-icon="icons/material/folder-base-open.svg" aria-hidden="true"></span>
+            </button>
+            <button class="phbtn" title="Refresh Explorer" aria-label="Refresh Explorer" onclick="loadFiles(event)">
+              <span class="codicon-toolbar-icon" data-inline-icon="icons/codicons/refresh.svg" aria-hidden="true"></span>
+            </button>
+            <button class="phbtn" title="Collapse All" onclick="collapseAllFiles(event)">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M9 1.5H5v-1h4v1zM2 4h12V3H2v1zm2 3h8V6H4v1zm7 3H5V9h6v1zm2 3H3v-1h10v1z"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="workspace-folder-status" class="workspace-folder-status" title="Browser workspace">
+          <span class="workspace-folder-status-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3.5h4l1.2 1.4h7.8v7.6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9z"/></svg></span>
+          <span class="workspace-folder-status-text">Browser workspace · choose a local folder</span>
+        </div>
+        <div class="file-list-container" onclick="selectWorkspaceRoot(event)" title="Click empty space to create in the workspace root">
+          <div id="q-list"></div>
+        </div>
+      </div>
+      <!-- Accordion Footers -->
+      <div class="accordion-bar" onclick="showAppAlert('Outline outlines query and dynamic schema properties.', 'Outline')">
+        <span>▷ OUTLINE</span>
+      </div>
+      <div class="accordion-bar" onclick="showAppAlert('Timeline shows recent query tracking logs.', 'Timeline')">
+        <span>▷ TIMELINE</span>
+      </div>
+    </div>
+
+    <!-- 2. Database Explorer Panel -->
+    <div class="sidebar-panel" id="panel-db">
+      <input class="panel-search" placeholder="Filter collections..." id="coll-filter" oninput="filterCollections(this.value)"/>
+      
+      <div style="padding: 0 8px 8px 8px;">
+        <button class="db-action-btn" onclick="document.getElementById('dataset-upload').click()">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px; vertical-align: middle;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+          Upload Custom Dataset
+        </button>
+        <input type="file" id="dataset-upload" accept=".json" style="display:none" onchange="uploadCustomDataset(event)"/>
+      </div>
+
+      <div class="panel-body" id="db-tree">
+        <div class="db-root" onclick="selectDatabaseRoot()">
+          <span id="db-root-arrow">▼</span>
+          <span class="tree-icon">⛁</span>
+          <span style="color:#9cdcfe">practice_db</span>
+        </div>
+        <div id="coll-list"></div>
+      </div>
+    </div>
+
+    <!-- 3. History Panel -->
+    <div class="sidebar-panel" id="panel-history">
+      <div class="panel-body">
+        <!-- filled dynamically by app.js -->
+      </div>
+    </div>
+
+    <!-- 4. Snippets Panel -->
+    <div class="sidebar-panel" id="panel-snippets">
+      <input class="panel-search" placeholder="Search snippets..." id="snip-search" oninput="filterSnippets(this.value)"/>
+      <div class="panel-body" id="snip-tree"></div>
+    </div>
+
+    <!-- 5. Search Panel -->
+    <div class="sidebar-panel" id="panel-search">
+      <div class="workspace-search-toolbar">
+          <div class="workspace-search-input-wrap">
+          <span class="workspace-search-icon">⌕</span>
+          <input id="workspace-search-input" type="search" placeholder="Search workspace" autocomplete="off" oninput="searchWorkspace()" onkeydown="if(event.key === 'Enter') searchWorkspace()" />
+        </div>
+        <div class="workspace-search-options">
+          <select id="workspace-search-scope" onchange="searchWorkspace()" aria-label="Search scope">
+            <option value="all">All</option>
+            <option value="names">File names</option>
+            <option value="content">File contents</option>
+          </select>
+          <label><input id="workspace-search-case" type="checkbox" onchange="searchWorkspace()" /> Match case</label>
+          <label><input id="workspace-search-regex" type="checkbox" onchange="searchWorkspace()" /> Regex</label>
+        </div>
+      </div>
+      <div id="workspace-search-status" class="workspace-search-status">Search across the current workspace</div>
+      <div id="workspace-search-results" class="workspace-search-results" role="list"></div>
+    </div>
+
+    <!-- 6. Public guides and information -->
+    <div class="sidebar-panel" id="panel-resources">
+      <div class="resource-panel-intro">
+        <div class="resource-panel-kicker">CODELEAF</div>
+        <div class="resource-panel-title">Guides &amp; information</div>
+        <div class="resource-panel-copy">Everything you need to learn and use CodeLeaf.</div>
+      </div>
+      <nav class="resource-link-list" aria-label="Guides and information">
+        <div class="resource-group-label">LEARN</div>
+        <a class="resource-link" href="/workspaceide/about"><span class="resource-link-icon">i</span><span><strong>About CodeLeaf</strong><small>Platform overview</small></span></a>
+        <a class="resource-link" href="/workspaceide/faq"><span class="resource-link-icon">?</span><span><strong>FAQ</strong><small>Common questions</small></span></a>
+        <div class="resource-group-label">PLAYGROUNDS</div>
+        <a class="resource-link" href="/workspaceide/guides/sql-playground"><span class="resource-link-icon">SQL</span><span><strong>SQL Playground</strong><small>Relational queries</small></span></a>
+        <a class="resource-link" href="/workspaceide/guides/mongodb-playground"><span class="resource-link-icon">DB</span><span><strong>MongoDB Playground</strong><small>Document queries</small></span></a>
+        <div class="resource-group-label">POLICIES &amp; SUPPORT</div>
+        <a class="resource-link" href="/workspaceide/privacy"><span class="resource-link-icon">P</span><span><strong>Privacy</strong><small>Data handling</small></span></a>
+        <a class="resource-link" href="/workspaceide/terms"><span class="resource-link-icon">T</span><span><strong>Terms</strong><small>Use of CodeLeaf</small></span></a>
+        <a class="resource-link" href="/workspaceide/contact"><span class="resource-link-icon">@</span><span><strong>Contact</strong><small>Get support</small></span></a>
+      </nav>
+    </div>
+
+  </div>
+
+  <!-- Resize handle -->
+  <div id="resizer" style="display: none;"></div>
+
+  <!-- Workspace -->
+  <div id="workspace">
+
+
+    <!-- Intro panel (replaces editor when on intro) -->
+    <div id="intro-panel" class="active" style="position: relative; overflow: hidden;">
+      <!-- Canvas for particle background -->
+      <canvas id="particle-canvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1;"></canvas>
+
+      <div class="intro-wrap" style="position: relative; z-index: 2; background: transparent;">
+        <div class="intro-brand-lockup">
+          <img class="intro-logo" id="logo-img" src="/_b/emblem-512.ef8ffd5c0461.png" alt="CodeLeaf leaf circuit emblem" onclick="showView('ide')"/>
+          <img class="intro-wordmark" src="/assets/branding/codeleaf-wordmark.png?v=83333d2759" alt="CodeLeaf" />
+        </div>
+
+        <p class="intro-tagline">Code. Assess. Collaborate.</p>
+        <div class="intro-actions">
+          <button class="intro-enter" id="btn-enter-workspace" onclick="showView('ide')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg>
+            Enter Workspace
+          </button>
+
+          <button class="intro-meet-btn" id="btn-home-meet" onclick="MeetingRoom.toggleMeeting()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="2"></rect><path d="m17 10 5-3v10l-5-3z"></path></svg>
+            Meet
+          </button>
+
+          <button class="intro-exam-btn" id="btn-exam-portal" onclick="ExamPortal.showRoleSelection()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3L1 9l11 6 9-4.91V17h2V9L12 3z"/></svg>
+            Exam Portal
+          </button>
+
+        </div>
+      </div>
+
+      <div class="intro-footer-row" style="position: relative; z-index: 2; background: transparent; border-top: 1px solid var(--border);">
+        <div class="intro-dev">
+          Developed by <a href="https://www.linkedin.com/in/prranith-swargam-a620a6334/" target="_blank">Prranith Swargam</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- IDE panel (tab bar + editor + console) -->
+    <div id="ide-panel" class="workspace-no-file" style="display:none;flex-direction:column;flex:1;overflow:hidden">
+
+      <div id="meeting-editor-follow-banner" class="meeting-editor-follow-banner" style="display:none" role="status">
+        <span class="meeting-editor-follow-dot" aria-hidden="true"></span>
+        <span id="meeting-editor-follow-label">Following shared CodeLeaf workspace</span>
+        <span id="meeting-editor-follow-file" class="meeting-editor-follow-file"></span>
+        <button id="meeting-editor-follow-action" type="button" onclick="MeetingRoom.stopEditorFollow()">Return to my workspace</button>
+      </div>
+
+      <!-- Tab bar -->
+      <div id="tabbar">
+        <!-- Tab items added dynamically by app.js -->
+      </div>
+
+      <!-- Editor + Inspector -->
+      <div id="editor-inspector">
+          <button id="workspace-ai-legacy-launch" type="button" onclick="WorkspaceAIAssistant.toggle()" title="Open CodeLeaf AI editor assistant" aria-label="Open CodeLeaf AI editor assistant">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 14 8l5.2 2-5.2 2-2 5.2-2-5.2-5.2-2L10 8l2-5.2Zm7.2 12.7.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9.9-2.4-.9Z"/></svg>
+            <span>CodeLeaf AI</span>
+        </button>
+        <div id="cm-wrap">
+          <textarea id="raw-editor">// Open a workspace file to write queries</textarea>
+          <div id="sql-notebook" aria-label="SQL notebook"></div>
+          <div id="workspace-file-preview" aria-live="polite"></div>
+          <div id="workspace-content-view" class="workspace-content-view" aria-live="polite" hidden></div>
+          <div id="workspace-editor-empty" class="workspace-editor-empty" hidden>
+            <div class="workspace-editor-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.5 6.5h6l2 2h9v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-10z"/>
+                <path d="M12 11v5M9.5 13.5h5"/>
+              </svg>
+            </div>
+            <strong id="workspace-editor-empty-title">Open a workspace file</strong>
+            <span id="workspace-editor-empty-copy">Choose a local folder, then open a file from Explorer to start working.</span>
+            <button type="button" onclick="chooseWorkspaceFolder(event)">Open or choose a folder</button>
+            <small>Files you open will appear here in tabs.</small>
+          </div>
+        </div>
+
+        <!-- Inspector -->
+        <div id="inspector" style="display:none;flex-direction:column">
+          <div class="insp-toolbar">
+            <span class="insp-title">INSPECTOR</span>
+            <select id="insp-collection-select" class="insp-collection-select" aria-label="Select collection to inspect" onchange="selectInspectorCollection(this.value)">
+              <option value="">Select collection</option>
+            </select>
+            <div class="insp-tabs">
+              <span class="insp-tab active" id="insp-tab-schema">Schema</span>
+              <span class="insp-tab" onclick="openModal('schema-modal')">ER Details</span>
+            </div>
+          </div>
+          <div class="insp-body" id="insp-body">
+            <div class="insp-empty">Select a collection<br/>to see its schema</div>
+          </div>
+        </div>
+        <div id="workspace-ai-resizer" role="separator" aria-orientation="vertical" aria-label="Resize CodeLeaf AI panel" hidden></div>
+        <aside id="workspace-ai-panel" aria-label="CodeLeaf AI editor assistant" hidden>
+        <div class="workspace-ai-header">
+          <div class="workspace-ai-brand"><span class="workspace-ai-mark"><img src="/_b/emblem-512.ef8ffd5c0461.png" alt="CodeLeaf" /></span><span class="workspace-ai-brand-copy"><strong>CodeLeaf AI</strong><small>Editor intelligence</small></span></div>
+          <div class="workspace-ai-actions"><button type="button" class="workspace-ai-action" onclick="WorkspaceAIAssistant.preset('Review this code for bugs and explain the highest-impact fixes.')" aria-label="Start a new AI request" title="New request">＋</button><button type="button" class="workspace-ai-close" onclick="WorkspaceAIAssistant.close()" aria-label="Close AI assistant" title="Close">×</button></div>
+        </div>
+        <div class="workspace-ai-context"><span class="workspace-ai-live-dot"></span><span id="workspace-ai-file">Entire active file context</span></div>
+        <div id="workspace-ai-result" class="workspace-ai-result" aria-live="polite"><div class="workspace-ai-empty">Your full editor context stays private to this request.<br/>Ask for a review, explanation, or safe correction.</div></div>
+        <div class="workspace-ai-composer">
+          <div class="workspace-ai-presets" role="group" aria-label="AI actions">
+            <button type="button" onclick="WorkspaceAIAssistant.preset('Review this code for bugs and explain the highest-impact fixes.')">Review</button>
+            <button type="button" onclick="WorkspaceAIAssistant.preset('Explain this code clearly and suggest a simpler implementation.')">Explain</button>
+            <button type="button" onclick="WorkspaceAIAssistant.preset('Optimize this code for correctness, clarity, and performance.')">Optimize</button>
+          </div>
+          <div class="workspace-ai-input-shell">
+            <textarea id="workspace-ai-request" placeholder="Ask CodeLeaf AI about the active file…" rows="3"></textarea>
+            <button type="button" id="workspace-ai-autofill-toggle" class="workspace-ai-inline-tool" onclick="WorkspaceAIAssistant.toggleAutofill()" aria-label="Toggle safe autofill" aria-pressed="false" title="Safe autofill: off">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2Zm7 13 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg>
+            </button>
+            <button type="button" id="workspace-ai-send" class="workspace-ai-send" onclick="WorkspaceAIAssistant.ask()" aria-label="Send message" title="Send message">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 17 8-17 8 3-8-3-8Zm4.7 7h6.7L8.7 8.1 10 11Z"/></svg><span>Ask</span>
+            </button>
+          </div>
+          <input id="workspace-ai-autofill" type="checkbox" hidden />
+        </div>
+        </aside>
+      </div>
+
+      <!-- Horizontal resizer for console -->
+      <div id="console-resizer" style="display:none;height: 4px; background: var(--border); cursor: ns-resize; flex-shrink: 0;"></div>
+
+      <!-- Console -->
+      <div id="console" style="display:none">
+        <!-- Console Header (Row 1) -->
+        <div id="console-header" class="vp-head">
+          <div class="vp-tabs" role="tablist">
+            <div class="ctab" id="ctab-stdin" onclick="setConTab('stdin')">Input</div>
+            <div class="ctab active" id="ctab-output" onclick="setConTab('output')">Output</div>
+            <div class="ctab" id="ctab-logs" onclick="setConTab('logs')">Logs</div>
+          </div>
+          <div id="console-status" class="vp-status">Ready</div>
+          <div class="vp-actions">
+            <div id="console-time" class="vp-meta">0ms</div>
+            <div id="console-count" class="vp-meta">0 docs</div>
+            <button type="button" class="vp-icon" onclick="ConsoleZoom.step(-1)" title="Zoom out (Ctrl+-)" aria-label="Zoom out"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3 7.5h10v1H3z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="ConsoleZoom.step(1)" title="Zoom in (Ctrl+=)" aria-label="Zoom in"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M7.5 3h1v4.5H13v1H8.5V13h-1V8.5H3v-1h4.5z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="clearConsole()" title="Clear (Ctrl+L)" aria-label="Clear"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M10 3h3v1h-1v9l-1 1H5l-1-1V4H3V3h3V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1zM9 2H7v1h2V2zM5 4v9h6V4H5zm1 2h1v5H6V6zm3 0h1v5H9V6z"/></svg></button>
+            <button type="button" class="vp-icon" onclick="setConsoleOpen(false)" title="Close panel (Ctrl+`)" aria-label="Close console"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 8.707l3.646 3.647.708-.707L8.707 8l3.647-3.646-.707-.708L8 7.293 4.354 3.646l-.707.708L7.293 8l-3.646 3.646.707.708L8 8.707z"/></svg></button>
+          </div>
+        </div>
+
+        <!-- Tabs now live in the header above; this row stays for scripts that toggle it. -->
+        <div id="console-tabs" hidden></div>
+        
+        <!-- Output Sub-Tabs (Row 3) -->
+        <div id="console-sub-tabs" style="height: 30px; background: var(--bg); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 12px; flex-shrink: 0;">
+          <div style="display: flex; gap: 12px; align-items: center;" id="view-btns">
+            <span class="con-badge active-view" id="vbtn-tree" onclick="setResultView('tree')">Tree</span>
+            <span class="con-badge" id="vbtn-raw" onclick="setResultView('raw')">Raw JSON</span>
+            <span class="con-badge" id="vbtn-out" onclick="setResultView('out')">Expand All</span>
+          </div>
+          <div style="margin-left: auto;">
+            <button class="console-btn" onclick="copyResult()" style="background: transparent; border: none; font-size: 11px; color: var(--text3); cursor: pointer;">Copy</button>
+          </div>
+        </div>
+
+        <div id="console-body">
+          <!-- Tree view -->
+          <div class="con-view active" id="tree-view">
+            <div class="tree-table-hdr">
+              <span>KEY</span><span>VALUE</span><span>TYPE</span>
+            </div>
+            <div id="tree-rows">
+              <div style="padding:12px 14px;color:#858585;font-size:12px;font-family:'JetBrains Mono',monospace">
+                // Run a query to see results here
+              </div>
+            </div>
+          </div>
+          <!-- Raw JSON view -->
+          <div class="con-view" id="raw-view">
+            <div style="padding:12px 14px;color:#858585;font-size:12px;font-family:'JetBrains Mono',monospace">// Run a query to see output</div>
+          </div>
+          <!-- Output/Logs view -->
+          <div class="con-view" id="output-view">
+            <div id="output-text" style="padding:10px 14px;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.6;overflow-y:auto;flex:1">
+          <span class="out-info">// CodeLeaf Ready. Run a query (Ctrl+Enter) to see output.</span>
+            </div>
+          </div>
+          <!-- Runtime diagnostics are kept separate from the program's stdout/stderr. -->
+          <div class="con-view" id="logs-view" style="display:none;flex-direction:column;flex:1;overflow-y:auto;background:#181818">
+            <div id="execution-log-output" style="padding:10px 14px;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:1.55;min-height:100%;box-sizing:border-box">
+              <span class="out-info">// Execution diagnostics will appear here.</span>
+            </div>
+          </div>
+          <!-- Input (stdin): everything the program will read, given before it runs -->
+          <div class="con-view" id="terminal-view" style="display:none">
+            <div class="stdin-pane">
+              <div class="stdin-hint">stdin — type all input the program reads, one value per line, then Run (Ctrl+Enter)</div>
+              <textarea id="program-stdin" class="stdin-box" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Program input (stdin)" oninput="document.getElementById('ctab-stdin').classList.toggle('has-input', this.value.trim().length > 0)" placeholder="5&#10;10" onkeydown="if((event.ctrlKey||event.metaKey) && event.key === 'Enter'){event.preventDefault();runQuery();}"></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ STATUS BAR ═════════════════════════════════════════════════════ -->
+<div id="statusbar" style="display: none;">
+  <div class="sb-item" id="sb-coll" hidden>users</div>
+  <div class="sb-item" id="sb-docs" hidden>0 docs</div>
+  <div class="sb-right">
+    <div class="sb-item" id="sb-timing">0.0ms</div>
+    <div class="sb-sep"></div>
+    <div class="sb-item" id="sb-pos">Ln 1, Col 1</div>
+    <div class="sb-sep"></div>
+    <div class="sb-item" id="sb-lang-indicator">Code Terminal</div>
+    <div class="sb-item" onclick="openPalette()">⌘K</div>
+    <div class="sb-item" onclick="openModal('schema-modal')">F1 Help</div>
+  </div>
+</div>
+
+<!-- ══ SCHEMA ER MODAL ═══════════════════════════════════════════════ -->
+<div class="modal-bg" id="schema-modal">
+  <div class="modal-win">
+    <div class="modal-titlebar">
+      <span class="modal-icon">⛁</span>
+      <span class="modal-title">Schema Details</span>
+      <button class="modal-close-btn" onclick="closeModal('schema-modal')">×</button>
+    </div>
+    <div class="modal-coll-header">
+      <div class="modal-coll-name">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="#9cdcfe"><path d="M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2z"/></svg>
+        <span id="schema-coll-name">orders</span>
+      </div>
+      <span class="modal-coll-count" id="schema-coll-count">160 documents</span>
+    </div>
+    <div class="modal-tabs">
+      <div class="modal-tab active" id="modal-tab-fields" onclick="setModalTab('fields')">
+        📋 Fields Schema
+      </div>
+      <div class="modal-tab" id="modal-tab-rels" onclick="setModalTab('rels')">
+        ⚡ Relations / Joins
+      </div>
+    </div>
+    <div class="modal-body">
+      <div id="modal-fields-view">
+        <table class="schema-table" id="schema-table">
+          <thead>
+            <tr>
+              <th style="width:40px">#</th>
+              <th>Field Name</th>
+              <th>BSON Type</th>
+              <th>Sample Value</th>
+            </tr>
+          </thead>
+          <tbody id="schema-tbody"></tbody>
+        </table>
+      </div>
+      <div id="modal-rels-view" style="display:none;padding:16px">
+        <table class="rel-table">
+          <thead>
+            <tr>
+              <th>From Collection</th>
+              <th></th>
+              <th>To Collection</th>
+              <th>Join Method</th>
+              <th>Cardinality</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="rel-from">orders.userId</td><td class="rel-arrow">➔</td><td class="rel-to">users.userId</td><td style="color:#858585">$lookup</td><td class="rel-card">Many-to-One</td></tr>
+            <tr><td class="rel-from">orders.items[].sku</td><td class="rel-arrow">➔</td><td class="rel-to">inventory.sku</td><td style="color:#858585">$lookup</td><td class="rel-card">Many-to-One</td></tr>
+            <tr><td class="rel-from">shipments.orderId</td><td class="rel-arrow">➔</td><td class="rel-to">orders.orderId</td><td style="color:#858585">$lookup</td><td class="rel-card">One-to-One</td></tr>
+            <tr><td class="rel-from">users.userId</td><td class="rel-arrow">➔</td><td class="rel-to">orders.userId</td><td style="color:#858585">$lookup</td><td class="rel-card">One-to-Many</td></tr>
+            <tr><td class="rel-from">inventory.sku</td><td class="rel-arrow">➔</td><td class="rel-to">orders.items.sku</td><td style="color:#858585">$lookup</td><td class="rel-card">One-to-Many</td></tr>
+            <tr><td class="rel-from">elite.userId</td><td class="rel-arrow">➔</td><td class="rel-to">users.userId</td><td style="color:#858585">$lookup</td><td class="rel-card">Many-to-One</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ SETTINGS MODAL ════════════════════════════════════════════════ -->
+<div class="modal-bg" id="settings-modal">
+  <div class="modal-win" style="width: 580px; max-height: 500px;">
+    <div class="modal-titlebar">
+      <span class="modal-title">Settings — CodeLeaf</span>
+      <button class="modal-close-btn" onclick="closeModal('settings-modal')">×</button>
+    </div>
+    <div class="modal-body" style="padding: 24px; background: #1e1e1e">
+      <h3 style="font-size: 16px; font-weight: bold; margin-bottom: 24px; color: #fff; display: flex; align-items: center; gap: 8px">
+        <span style="font-size: 18px">⚙</span> Settings
+      </h3>
+      
+      <div class="setting-group" style="display: flex; align-items: center; margin-bottom: 16px;">
+        <label style="width: 140px; color: #ccc; font-size: 13px;">Editor Font Family:</label>
+        <select id="set-font-family" style="flex: 1; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none; font-family: Consolas, monospace">
+          <option value="Consolas">Consolas</option>
+          <option value="'Courier New'">Courier New</option>
+          <option value="'JetBrains Mono'">JetBrains Mono</option>
+          <option value="'Fira Code'">Fira Code</option>
+          <option value="Monaco">Monaco</option>
+          <option value="monospace">Monospace (Default)</option>
+        </select>
+      </div>
+      
+      <div class="setting-group" style="display: flex; align-items: center; margin-bottom: 16px;">
+        <label style="width: 140px; color: #ccc; font-size: 13px;">Editor Font Size:</label>
+        <div style="display: flex; flex: 1; gap: 8px;">
+          <input type="number" id="set-font-size-val" min="8" max="40" style="width: 100px; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none;" value="11"/>
+          <select id="set-font-size-unit" style="width: 80px; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none;">
+            <option value="pt">pt</option>
+            <option value="px">px</option>
+          </select>
+        </div>
+      </div>
+      
+      <div class="setting-group" style="display: flex; align-items: center; margin-bottom: 16px;">
+        <label style="width: 140px; color: #ccc; font-size: 13px;">Tab Width:</label>
+        <select id="set-tab-width" style="flex: 1; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none">
+          <option value="2 spaces">2 spaces</option>
+          <option value="4 spaces" selected>4 spaces</option>
+          <option value="8 spaces">8 spaces</option>
+          <option value="16 spaces">16 spaces</option>
+        </select>
+      </div>
+      
+      <div class="setting-group" style="display: flex; align-items: center; margin-bottom: 16px;">
+        <label style="width: 140px; color: #ccc; font-size: 13px;">Max query results:</label>
+        <input type="number" id="set-max-results" style="flex: 1; padding: 6px 12px; background: #2d2d2d; border: 1px solid #3c3c3c; border-radius: 4px; color: #fff; outline: none" value="10000"/>
+      </div>
+      
+      
+      
+      <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px">
+        <button onclick="saveSettings()" style="background: #007acc; color: white; border: none; padding: 6px 18px; border-radius: 4px; font-weight: bold; cursor: pointer;">Save</button>
+        <button onclick="closeModal('settings-modal')" style="background: #3c3c3c; color: #ccc; border: none; padding: 6px 18px; border-radius: 4px; cursor: pointer;">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ COMMAND PALETTE ════════════════════════════════════════════════ -->
+<div id="palette">
+  <div id="palette-box">
+    <input id="palette-input" placeholder="Type a command or search..." autocomplete="off"/>
+    <div id="palette-list"></div>
+  </div>
+</div>
+
+<!-- In-app notification surface. Browser-native alerts are replaced by the
+     dialog helper loaded below so every feature uses the same UI. -->
+<div class="app-alert-overlay" id="app-alert-overlay" hidden>
+  <div class="app-alert-card" role="alertdialog" aria-modal="true" aria-labelledby="app-alert-title">
+    <div class="app-alert-title" id="app-alert-title">CodeLeaf</div>
+    <div class="app-alert-message" id="app-alert-message"></div>
+    <div class="app-alert-actions">
+      <button type="button" class="app-alert-ok" id="app-alert-ok">OK</button>
+    </div>
+  </div>
+</div>
+
+<div class="auth-overlay" id="auth-overlay" hidden>
+  <section class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <button class="auth-close" type="button" aria-label="Close sign in" onclick="Auth.close()">×</button>
+    <img class="auth-mark" src="/_b/emblem-512.ef8ffd5c0461.png" alt="CodeLeaf" />
+    <h2 id="auth-title">Sign in to CodeLeaf</h2>
+    <p class="auth-subtitle" id="auth-subtitle">One secure account for your workspace, exams, and meetings.</p>
+    <div class="auth-email-heading" id="auth-email-heading">Use your CodeLeaf email account</div>
+    <label class="auth-field auth-name-field" id="auth-name-field" hidden>Name<input id="auth-name" autocomplete="name" placeholder="Your name" /></label>
+    <label class="auth-field auth-college-field" id="auth-college-field" hidden>College / University<input id="auth-college" autocomplete="organization" placeholder="Your college or university" /></label>
+    <label class="auth-field">Email<input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" required /></label>
+    <label class="auth-field">Password<input id="auth-password" type="password" autocomplete="current-password" placeholder="At least 10 characters" required /></label>
+    <label class="auth-field" id="auth-otp-field" hidden>Verification code<input id="auth-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" /></label><div id="auth-reset-fields" hidden><label class="auth-field">New password<input id="auth-reset-password" type="password" autocomplete="new-password" minlength="10" placeholder="At least 10 characters" /></label><label class="auth-field">Confirm new password<input id="auth-reset-confirm" type="password" autocomplete="new-password" minlength="10" placeholder="Repeat your new password" /></label></div>
+    <div class="auth-forgot-wrap"><button class="auth-link-button" id="auth-forgot" type="button" onclick="Auth.forgotPassword()">Forgot password?</button></div><div class="auth-actions"><button class="auth-primary" id="auth-submit" type="button" onclick="Auth.login()">Sign in</button><button class="auth-secondary" id="auth-mode-toggle" type="button" onclick="Auth.register()">Create account</button></div>
+    <p class="auth-message" id="auth-message" role="status"></p>
+  </section>
+</div>
+
+<style>
+  .intro-tour-btn {
+    min-height: 42px;
+    padding: 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(16, 24, 20, .78);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color .18s ease, transform .18s ease, background .18s ease;
+  }
+  .intro-tour-btn:hover { border-color: var(--green); background: rgba(20, 44, 31, .9); transform: translateY(-1px); }
+  .walkthrough-overlay { position: fixed; inset: 0; z-index: 10050; display: grid; place-items: center; padding: 20px; background: rgba(4, 10, 7, .78); backdrop-filter: blur(12px); }
+  .walkthrough-overlay[hidden] { display: none; }
+  .walkthrough-card { width: min(760px, 100%); overflow: hidden; border: 1px solid rgba(130, 210, 157, .22); border-radius: 20px; background: linear-gradient(145deg, #111b16, #0b100d 72%); color: #edf5ef; box-shadow: 0 28px 100px rgba(0,0,0,.55); }
+  .walkthrough-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 26px 16px; }
+  .walkthrough-brand { display: flex; align-items: center; gap: 12px; }
+  .walkthrough-mark { display: grid; width: 38px; height: 38px; place-items: center; border: 1px solid rgba(106, 214, 143, .3); border-radius: 12px; background: rgba(72, 188, 111, .12); color: #87e6a3; font-size: 20px; }
+  .walkthrough-brand small { display: block; margin-top: 3px; color: #93a99a; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+  .walkthrough-close { width: 36px; height: 36px; border: 1px solid #29362e; border-radius: 10px; background: transparent; color: #b9c8be; font-size: 22px; cursor: pointer; }
+  .walkthrough-progress { display: flex; gap: 6px; padding: 0 26px; }
+  .walkthrough-progress span { height: 3px; flex: 1; border-radius: 3px; background: #29362e; }
+  .walkthrough-progress span.active { background: #6bdb91; }
+  .walkthrough-content { padding: 30px 38px 24px; min-height: 300px; }
+  .walkthrough-eyebrow { color: #7cda9a; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  .walkthrough-content h2 { margin: 12px 0; color: #f5fbf6; font-size: clamp(24px, 4vw, 34px); letter-spacing: -.04em; }
+  .walkthrough-description { max-width: 620px; color: #b5c4ba; font-size: 15px; line-height: 1.7; }
+  .walkthrough-points { display: grid; gap: 12px; margin: 24px 0 0; padding: 0; list-style: none; }
+  .walkthrough-points li { display: flex; gap: 11px; color: #d4e0d7; font-size: 14px; line-height: 1.55; }
+  .walkthrough-points li::before { content: "✓"; display: grid; flex: 0 0 20px; width: 20px; height: 20px; place-items: center; border-radius: 50%; background: rgba(87, 205, 126, .14); color: #83e39f; font-size: 12px; font-weight: 700; }
+  .walkthrough-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 26px 22px; border-top: 1px solid rgba(151, 185, 161, .13); }
+  .walkthrough-step-count { color: #91a399; font-size: 12px; }
+  .walkthrough-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 9px; }
+  .walkthrough-actions button { min-height: 38px; padding: 0 14px; border: 1px solid #34433a; border-radius: 9px; background: #17221b; color: #e1ece4; font: inherit; font-size: 13px; cursor: pointer; }
+  .walkthrough-actions button:disabled { opacity: .42; cursor: default; }
+  .walkthrough-actions .walkthrough-primary { border-color: #63c982; background: #55bd75; color: #0a1a10; font-weight: 700; }
+  @media (max-width: 560px) {
+    .walkthrough-content { padding: 24px 22px 20px; min-height: 0; }
+    .walkthrough-top, .walkthrough-footer { padding-left: 20px; padding-right: 20px; }
+    .walkthrough-footer { align-items: flex-start; flex-direction: column; }
+    .walkthrough-actions { width: 100%; }
+    .walkthrough-actions button { flex: 1; }
+  }
+</style>
+
+<div class="walkthrough-overlay" id="codeleaf-walkthrough" hidden>
+  <section class="walkthrough-card" role="dialog" aria-modal="true" aria-labelledby="walkthrough-title" aria-describedby="walkthrough-description">
+    <header class="walkthrough-top">
+      <div class="walkthrough-brand"><span class="walkthrough-mark" aria-hidden="true">✦</span><div><strong>CodeLeaf guide</strong><small>Your first look around</small></div></div>
+      <button class="walkthrough-close" id="walkthrough-close" type="button" aria-label="Close guide">×</button>
+    </header>
+    <div class="walkthrough-progress" id="walkthrough-progress" aria-hidden="true"></div>
+    <main class="walkthrough-content">
+      <div class="walkthrough-eyebrow" id="walkthrough-eyebrow"></div>
+      <h2 id="walkthrough-title"></h2>
+      <p class="walkthrough-description" id="walkthrough-description"></p>
+      <ul class="walkthrough-points" id="walkthrough-points"></ul>
+    </main>
+    <footer class="walkthrough-footer">
+      <span class="walkthrough-step-count" id="walkthrough-step-count" aria-live="polite"></span>
+      <div class="walkthrough-actions">
+        <button id="walkthrough-skip" type="button">Skip tour</button>
+        <button id="walkthrough-back" type="button">Back</button>
+        <button id="walkthrough-step-action" type="button" hidden></button>
+        <button class="walkthrough-primary" id="walkthrough-next" type="button">Next</button>
+      </div>
+    </footer>
+  </section>
+</div>
+
+<!-- JavaScript Logic -->
+<script src="/_b/app.feacf2133a76.js"></script>
+
+<!-- ══ EXAM PORTAL OVERLAYS ══════════════════════════════════════════════ -->
+
+<!-- Role Selection -->
+<div class="exam-overlay" id="exam-role-panel">
+  <div class="exam-topbar">
+    <button class="exam-topbar-back" onclick="ExamPortal.exitToHome()">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+      Back
+    </button>
+    <span class="exam-topbar-title">CodeLeaf — Exam Portal</span>
+  </div>
+  <div class="exam-body">
+    <div class="exam-section-title">Exam Portal</div>
+    <div class="exam-section-sub">// Select your role to continue</div>
+    <div class="exam-role-grid">
+      <div class="exam-role-card" id="role-card-mentor" onclick="ExamPortal.selectRole('mentor')" tabindex="0">
+        <div class="exam-role-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-1 14l-3-3 1.41-1.41L11 12.17l5.59-5.59L18 8l-7 7z"/></svg>
+        </div>
+        <div class="exam-role-name">Mentor</div>
+        <div class="exam-role-desc">Create rooms, build questions, upload datasets, and monitor live leaderboards</div>
+      </div>
+      <div class="exam-role-card" id="role-card-student" onclick="ExamPortal.selectRole('student')" tabindex="0">
+        <div class="exam-role-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+        </div>
+        <div class="exam-role-name">Student</div>
+        <div class="exam-role-desc">Join a room, solve query and MCQ questions, submit answers in real-time</div>
+      </div>
+      <div class="exam-role-card" id="role-card-playback" onclick="document.getElementById('file-import-session').click()" tabindex="0">
+        <div class="exam-role-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+        </div>
+        <div class="exam-role-name">Offline Viewer</div>
+        <div class="exam-role-desc">Upload a previously downloaded session archive (.json) to review final leaderboard, questions, and student code submissions offline</div>
+        <input type="file" id="file-import-session" accept=".json" style="display:none" onchange="ExamPortal.mentor.importSession(this)"/>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Mentor: Create Room -->
+<div class="exam-overlay" id="exam-mentor-create-panel">
+  <div class="exam-topbar ecx-topbar">
+    <button class="exam-topbar-back" onclick="ExamPortal.showRoleSelection()">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+      Back
+    </button>
+    <span class="ecx-crumbs"><span>Exams</span><i>/</i><b>New room</b></span>
+  </div>
+  <div class="exam-body ecx-body">
+    <div class="cx-win">
+      <!-- Title bar: tabs on the left, actions on the right (like an editor) -->
+      <div class="cx-titlebar">
+        <span class="cx-tab is-active"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 000-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 00-1.7-1L15 3h-4l-.4 2.7a7.3 7.3 0 00-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 000 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z"/></svg>exam.config<i class="cx-dirty" title="Not created yet"></i></span>
+        <span class="cx-tab cx-tab-ghost"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 3H6a2 2 0 00-2 2v4a2 2 0 01-2 2 2 2 0 012 2v4a2 2 0 002 2h2v-2H6v-4a4 4 0 00-1.2-3A4 4 0 006 8V5h2V3zm8 0h2a2 2 0 012 2v4a2 2 0 002 2 2 2 0 00-2 2v4a2 2 0 01-2 2h-2v-2h2v-4a4 4 0 011.2-3A4 4 0 0118 8V5h-2V3z"/></svg>exam.json<em>read-only</em></span>
+        <span class="cx-fill"></span>
+        <button type="button" class="cx-icon-btn" onclick="document.getElementById('file-import-paper-create').click()" title="Load a saved paper (.json)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z"/></svg><span>Load paper</span>
+        </button>
+        <input type="file" id="file-import-paper-create" accept=".json" style="display:none" onchange="ExamPortal.mentor.loadPaperForCreate(this)"/>
+        <button class="cx-primary" id="btn-create-room" onclick="ExamPortal.mentor.createRoom()">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Create room<kbd>Ctrl ↵</kbd>
+        </button>
+      </div>
+
+      <div class="cx-main">
+        <!-- Outline -->
+        <nav class="cx-outline" aria-label="Sections">
+          <div class="cx-pane-title">Outline</div>
+          <a href="#cx-sec-general" class="cx-ol is-active" onclick="event.preventDefault();document.getElementById('cx-sec-general').scrollIntoView({block:'start',behavior:'smooth'})"><span>{}</span>general</a>
+          <a href="#cx-sec-schedule" class="cx-ol" onclick="event.preventDefault();document.getElementById('cx-sec-schedule').scrollIntoView({block:'start',behavior:'smooth'})"><span>◷</span>schedule</a>
+          <a href="#cx-sec-proctoring" class="cx-ol" onclick="event.preventDefault();document.getElementById('cx-sec-proctoring').scrollIntoView({block:'start',behavior:'smooth'})"><span>◉</span>proctoring</a>
+          <div class="cx-pane-title cx-mt">Room</div>
+          <span class="exam-create-id cx-room" title="Room ID — students join with it">
+            <span class="exam-create-id-label">id</span>
+            <span class="exam-create-id-value is-pending" id="mentor-room-id-display" aria-live="polite">Creating room…</span>
+          </span>
+        </nav>
+
+        <!-- Settings editor -->
+        <div class="cx-settings exam-create-card">
+          <section class="cx-sec" id="cx-sec-general">
+            <h3 class="cx-sec-h">General</h3>
+            <div class="cx-set">
+              <label class="cx-key" for="mentor-title">Exam: <b>Title</b><span class="cx-req">required</span></label>
+              <p class="cx-desc">Shown to students on the waiting screen, in the paper and in every email.</p>
+              <input class="exam-input cx-input" id="mentor-title" type="text" placeholder="Data Structures Mid-Term" autocomplete="off" maxlength="120"/>
+              <div class="exam-input-err" id="mentor-title-err" style="display:none"></div>
+            </div>
+          </section>
+
+          <section class="cx-sec" id="cx-sec-schedule">
+            <h3 class="cx-sec-h">Schedule</h3>
+            <div class="cx-set">
+              <span class="cx-key">Exam: <b>Start</b></span>
+              <p class="cx-desc">Start it yourself from the dashboard, or let it open on its own at a set time.</p>
+              <div class="cx-line">
+                <div class="exam-seg cx-seg" role="radiogroup" aria-label="How the exam starts">
+                  <label><input type="radio" name="mentor-start-mode" id="mentor-start-manual" value="manual" checked onchange="ExamPortal.mentor.toggleScheduleField(false)"/><span>manual</span></label>
+                  <label><input type="radio" name="mentor-start-mode" id="mentor-schedule-toggle" value="scheduled" onchange="ExamPortal.mentor.toggleScheduleField(true)"/><span>scheduled</span></label>
+                </div>
+                <span id="mentor-schedule-field" style="display:none">
+                  <input class="exam-input cx-input cx-date" id="mentor-schedule-at" type="datetime-local" aria-label="Start date and time"/>
+                </span>
+              </div>
+              <div class="exam-input-err" id="mentor-schedule-err" style="display:none"></div>
+            </div>
+            <div class="cx-set cx-set-check">
+              <label class="exam-toggle cx-tog"><input type="checkbox" id="mentor-timed-toggle" onchange="ExamPortal.mentor.toggleTimed(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+              <div>
+                <label class="cx-key" for="mentor-timed-toggle">Exam: <b>Time Limit</b></label>
+                <p class="cx-desc">Everyone's clock runs from the start time. Off means untimed.</p>
+              </div>
+              <span class="cx-num" id="mentor-duration-field" style="display:none"><input class="exam-input cx-input" id="mentor-duration" type="number" min="1" max="300" value="60" aria-label="Duration in minutes"/>min</span>
+            </div>
+          </section>
+
+          <section class="cx-sec" id="cx-sec-proctoring">
+            <h3 class="cx-sec-h">Proctoring</h3>
+            <div class="cx-set cx-set-check">
+              <label class="exam-toggle cx-tog"><input type="checkbox" id="mentor-fullscreen-toggle" onchange="ExamPortal.mentor.toggleFullscreenRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+              <div>
+                <label class="cx-key" for="mentor-fullscreen-toggle">Proctoring: <b>Require Fullscreen</b></label>
+                <p class="cx-desc">Each exit is flagged; the student is blocked at the limit.</p>
+              </div>
+              <span class="cx-num" id="mentor-max-exits-field" style="display:none">max<input class="exam-input cx-input" id="mentor-max-exits" type="number" min="1" max="20" value="5" aria-label="Maximum fullscreen exits"/>exits</span>
+            </div>
+            <div class="cx-set cx-set-check">
+              <label class="exam-toggle cx-tog"><input type="checkbox" id="mentor-block-copypaste-toggle" onchange="ExamPortal.mentor.toggleCopyPasteRule(this.checked)"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+              <div>
+                <label class="cx-key" for="mentor-block-copypaste-toggle">Proctoring: <b>Block Copy &amp; Paste</b></label>
+                <p class="cx-desc">Pasting from outside the editor is blocked and flagged.</p>
+              </div>
+              <span class="cx-num" id="mentor-max-copypaste-field" style="display:none">max<input class="exam-input cx-input" id="mentor-max-copypaste" type="number" min="1" max="50" value="3" aria-label="Maximum copy and paste attempts"/>tries</span>
+            </div>
+          </section>
+          <div id="mentor-create-err" class="exam-error-msg cx-err" style="display:none"></div>
+        </div>
+
+        <!-- Live JSON preview -->
+        <aside class="cx-json" aria-label="exam.json preview">
+          <div class="cx-pane-title">exam.json <span>· live</span></div>
+          <pre class="cx-code" id="cx-json"></pre>
+        </aside>
+      </div>
+
+      <!-- Status bar -->
+      <div class="cx-status">
+        <span class="cx-st cx-st-strong"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3a3 3 0 00-1 5.8v6.4A3 3 0 106.8 21a3 3 0 00.2-1.2 5 5 0 015-4.8h1a7 7 0 006.9-6.1A3 3 0 1018 8.8 5 5 0 0113 13h-1a7 7 0 00-5 2.1V8.8A3 3 0 006 3z"/></svg><b id="ecx-sum-title">Untitled exam</b></span>
+        <span class="cx-st" id="cx-problems">⊘ 1 problem</span>
+        <span class="cx-fill"></span>
+        <span class="cx-st" id="ecx-sum-line">manual · untimed · proctoring off</span>
+        <span class="cx-st">JSON</span>
+        <span class="cx-st">Ctrl+Enter create</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Mentor Dashboard -->
+<div class="exam-overlay" id="exam-mentor-dash-panel">
+  <div class="exam-topbar edh-bar">
+    <div class="edh-left">
+      <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="22" height="22" alt="CodeLeaf"/>
+      <span class="exam-topbar-title edh-title" id="mentor-dash-title">Exam Room</span>
+      <button class="exam-room-copy-pill edh-id" id="mentor-room-copy" type="button" onclick="ExamPortal.mentor.copyRoomId()" title="Copy room ID">
+        <span id="mentor-top-room-id">---</span>
+        <svg class="edh-copy-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
+        <span class="edh-copied" aria-live="polite">Copied</span>
+      </button>
+      <button class="edh-btn" id="btn-invite-link" type="button" onclick="ExamPortal.mentor.copyInviteLink()" title="Copy the link students open to join this exam">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+        <span class="edh-lbl">Invite link</span>
+      </button>
+    </div>
+    <div class="edh-right">
+      <button type="button" class="exam-schedule-chip edh-chip" id="mentor-schedule-chip" hidden onclick="ExamPortal.mentor.openSettings()" title="Change the start time">
+        <span class="exam-schedule-dot" aria-hidden="true"></span><span id="mentor-schedule-chip-text"></span>
+      </button>
+      <span class="exam-status-chip exam-chip-waiting edh-status" id="mentor-status-chip">WAITING</span>
+      <span class="edh-sep" aria-hidden="true"></span>
+      <button class="edh-btn" id="btn-exam-settings" type="button" onclick="ExamPortal.mentor.openSettings()" title="Time limit, start time, fullscreen, copy &amp; paste" aria-haspopup="dialog">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+        <span class="edh-lbl">Settings</span>
+      </button>
+      <button class="edh-btn" id="btn-toggle-participants" type="button" onclick="ExamPortal.mentor.toggleParticipantsPanel()" title="Show participants">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span class="edh-lbl">Participants</span>
+      </button>
+      <button class="edh-btn" id="btn-view-removed" onclick="ExamPortal.mentor.viewRemoved()" style="display:none">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+        <span class="edh-lbl">Removed</span>
+      </button>
+      <button type="button" class="edh-btn edh-icon edh-danger" id="btn-discard-paper" onclick="ExamPortal.mentor.discardPaper()" title="Discard this paper and delete all its data" aria-label="Discard paper">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>
+      </button>
+      <button class="topbar-btn topbar-btn-green edh-primary" id="btn-start-exam" onclick="ExamPortal.mentor.startExam()" style="display:flex">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="white" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        <span id="btn-start-exam-label">Start Exam</span>
+      </button>
+      <button class="topbar-btn topbar-btn-red edh-primary" id="btn-end-exam" onclick="ExamPortal.mentor.endExam()" style="display:none">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
+        End Exam
+      </button>
+    </div>
+  </div>
+  <div class="exam-modal-scrim" id="exam-settings-scrim" hidden></div>
+  <div class="exam-settings-pop" id="exam-settings-pop" role="dialog" aria-labelledby="exam-settings-title" hidden>
+    <div class="exam-settings-head">
+      <span id="exam-settings-title">Exam settings</span>
+      <button type="button" class="console-close-btn" onclick="ExamPortal.mentor.closeSettings()" aria-label="Close settings">&times;</button>
+    </div>
+    <div class="exam-settings-body">
+      <div class="exam-create-section" id="set-start-section">
+        <div class="exam-create-section-title">Start</div>
+        <div class="exam-create-start">
+          <div class="exam-seg" role="radiogroup" aria-label="How the exam starts">
+            <label><input type="radio" name="set-start-mode" id="set-start-manual" value="manual" onchange="ExamPortal.mentor._settingsRefresh()"/><span>Manually</span></label>
+            <label><input type="radio" name="set-start-mode" id="set-start-scheduled" value="scheduled" onchange="ExamPortal.mentor._settingsRefresh()"/><span>At a set time</span></label>
+          </div>
+          <span class="exam-create-inline" id="set-start-at-wrap" style="display:none">
+            <input class="exam-input" id="set-start-at" type="datetime-local" aria-label="Start date and time"/>
+          </span>
+        </div>
+        <div class="exam-settings-note" id="set-start-note"></div>
+      </div>
+      <div class="exam-create-section">
+        <div class="exam-create-section-title">Rules</div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-timed" onchange="ExamPortal.mentor._settingsRefresh()"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Time limit</span>
+          <span class="exam-create-inline" id="set-duration-wrap" style="display:none"><input class="exam-input exam-num-input" id="set-duration" type="number" min="1" max="300" aria-label="Duration in minutes"/> min</span>
+        </div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-fs" onchange="ExamPortal.mentor._settingsRefresh()"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Require fullscreen</span>
+          <span class="exam-create-inline" id="set-fs-wrap" style="display:none">max <input class="exam-input exam-num-input" id="set-fs-max" type="number" min="1" max="20" aria-label="Maximum fullscreen exits"/> exits</span>
+        </div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-cp" onchange="ExamPortal.mentor._settingsRefresh()"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Block copy &amp; paste</span>
+          <span class="exam-create-inline" id="set-cp-wrap" style="display:none">max <input class="exam-input exam-num-input" id="set-cp-max" type="number" min="1" max="50" aria-label="Maximum copy and paste attempts"/> tries</span>
+        </div>
+      </div>
+      <div class="exam-create-section">
+        <div class="exam-create-section-title">Feedback to students</div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-reveal"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Show a failed hidden case</span>
+        </div>
+        <div class="exam-settings-note">After Submit, a student sees the expected and their own output (clipped, never the input) for the first hidden case they fail. Off by default: it lets students learn about hidden tests.</div>
+      </div>
+      <div id="exam-settings-err" class="exam-error-msg" style="display:none"></div>
+    </div>
+    <div class="exam-settings-foot">
+      <span class="exam-settings-lock" id="exam-settings-lock"></span>
+      <button type="button" class="exam-btn exam-btn-secondary" onclick="ExamPortal.mentor.closeSettings()">Cancel</button>
+      <button type="button" class="exam-btn exam-btn-green" id="btn-save-settings" onclick="ExamPortal.mentor.saveSettings()">Save changes</button>
+    </div>
+  </div>
+  <div class="exam-undo-stack" id="exam-undo-stack" aria-live="polite"></div>
+  <div class="exam-dash-shell">
+    <!-- Left Sidebar -->
+    <div class="exam-dash-left">
+      <div class="exam-sidebar-hdr">Room Info</div>
+      <div class="exam-sidebar-body">
+        <div class="exam-sidebar-row">
+          <span class="exam-sidebar-key">Room ID</span>
+          <div class="exam-room-id-badge" style="padding:6px 12px;margin:0;cursor:pointer" onclick="ExamPortal.mentor.copyRoomId()">
+            <span class="exam-room-id-text" id="mentor-dash-room-id" style="font-size:16px;letter-spacing:2px">---</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" class="exam-room-id-copy"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+          </div>
+        </div>
+        <div class="exam-sidebar-row">
+          <span class="exam-sidebar-key">Status</span>
+          <span class="exam-status-chip exam-chip-waiting" id="mentor-sidebar-chip">WAITING</span>
+        </div>
+        <div class="exam-sidebar-row" id="mentor-timer-row" style="display:none">
+          <span class="exam-sidebar-key">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:middle;margin-right:3px"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zm.01 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23L12.5 13V7z"/></svg>
+            Time Remaining
+          </span>
+          <span class="exam-timer-display" id="mentor-timer-display">--:--</span>
+        </div>
+        <div class="exam-sidebar-row" style="margin-top:8px">
+          <span class="exam-sidebar-key">Questions</span>
+          <span class="exam-sidebar-val" id="mentor-q-count">0</span>
+        </div>
+        <div class="exam-sidebar-row">
+          <span class="exam-sidebar-key">Max Score</span>
+          <span class="exam-sidebar-val" id="mentor-max-score">0</span>
+        </div>
+        <div style="margin-top:16px;border-top:1px dashed var(--border);padding-top:16px" id="mentor-export-paper-row">
+          <button class="exam-btn exam-btn-secondary exam-btn-full" onclick="ExamPortal.mentor.exportPaper()" style="display:flex;align-items:center;justify-content:center;gap:4px;font-size:11px;padding:6px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 9l-5 5-5-5h3V3h4v6h3z"/></svg>
+            Export Paper (.json)
+          </button>
+          <button class="exam-btn exam-btn-secondary exam-btn-full" id="mentor-email-details-btn" onclick="ExamPortal.mentor.emailDetails()" style="display:flex;align-items:center;justify-content:center;gap:4px;font-size:11px;margin-top:6px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>
+            Email me the exam details
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Drag Resizer Vertical -->
+    <div class="exam-resizer-v" id="resizer-mentor-left" title="Drag to resize sidebar"></div>
+
+    <!-- Main Panel -->
+    <div class="exam-dash-main">
+      <div class="exam-tabbar" id="mentor-tabbar">
+        <div class="exam-tab active" id="mentor-tab-questions" onclick="ExamPortal.mentor.setTab('questions')">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+          Questions
+        </div>
+        <div class="exam-tab" id="mentor-tab-dataset" onclick="ExamPortal.mentor.setTab('dataset')">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 4.02 2 6.5v11c0 2.48 4.48 4.5 10 4.5s10-2.02 10-4.5v-11C22 4.02 17.52 2 12 2zm0 3c4.14 0 7.5 1.12 7.5 2.5S16.14 10 12 10 4.5 8.88 4.5 7.5 7.86 5 12 5zm0 14c-4.14 0-7.5-1.12-7.5-2.5v-2.7c1.37.74 4.1 1.2 7.5 1.2s6.13-.46 7.5-1.2v2.7c0 1.38-3.36 2.5-7.5 2.5zm0-5c-4.14 0-7.5-1.12-7.5-2.5v-2.7c1.37.74 4.1 1.2 7.5 1.2s6.13-.46 7.5-1.2v2.7c0 1.38-3.36 2.5-7.5 2.5z"/></svg>
+          Dataset
+        </div>
+        <div class="exam-tab" id="mentor-tab-live" onclick="ExamPortal.mentor.setTab('live')" style="display:none">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 3c1.93 0 3.5 1.57 3.5 3.5S13.93 13 12 13s-3.5-1.57-3.5-3.5S10.07 6 12 6zm7 13H5v-.23c0-.62.28-1.2.76-1.58C7.47 15.82 9.64 15 12 15s4.53.82 6.24 2.19c.48.38.76.97.76 1.58V19z"/></svg>
+          Leaderboard
+        </div>
+      </div>
+
+      <!-- Questions Tab -->
+      <div class="exam-tab-pane active" id="mentor-pane-questions">
+        <div class="exam-qbuilder">
+          <!-- Question List -->
+          <div class="exam-qlist">
+            <div class="exam-qlist-hdr">
+              <span class="exam-qlist-hdr-title">Questions <span class="exam-question-summary" id="mentor-questions-summary"></span></span>
+              <div class="exam-paper-menu">
+                <button type="button" class="exam-paper-btn" id="btn-paper-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="paper-menu" onclick="ExamPortal.mentor.togglePaperMenu(event)">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z"/></svg>
+                  Paper
+                  <svg class="exam-paper-chevron" width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+                </button>
+                <div class="exam-menu" id="paper-menu" role="menu" hidden>
+                  <button type="button" role="menuitem" class="exam-menu-item" onclick="ExamPortal.mentor.paperMenuAction('export')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+                    <span><strong>Export paper</strong><small>Save it as a .json file to reuse or share</small></span>
+                  </button>
+                  <button type="button" role="menuitem" class="exam-menu-item" onclick="ExamPortal.mentor.paperMenuAction('settings')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+                    <span><strong>Exam settings</strong><small>Time limit, start time, fullscreen, copy &amp; paste</small></span>
+                  </button>
+                  <button type="button" role="menuitem" class="exam-menu-item" onclick="ExamPortal.mentor.paperMenuAction('email')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>
+                    <span><strong>Email me the details</strong><small>The invite link and rules, to your inbox</small></span>
+                  </button>
+                  <div class="exam-menu-sep" role="separator"></div>
+                  <button type="button" role="menuitem" class="exam-menu-item is-danger" id="paper-menu-discard" onclick="ExamPortal.mentor.paperMenuAction('discard')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                    <span><strong>Discard paper</strong><small>Delete this exam and all its data</small></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="exam-qlist-body" id="mentor-qlist-body">
+              <div class="exam-qlist-empty" id="mentor-qlist-empty">
+                // No questions yet<br/>
+                Click + to add Query, SQL, MCQ, or Coding questions
+              </div>
+            </div>
+            <div class="exam-qlist-add">
+              <button class="qtype-btn" data-type="query" onclick="ExamPortal.mentor.addQuestion('query')">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                Query
+              </button>
+              <button class="qtype-btn" data-type="sql" onclick="ExamPortal.mentor.addQuestion('sql')">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h16v2H4V5zm0 6h16v2H4v-2zm0 6h16v2H4v-2z"/></svg>
+                SQL
+              </button>
+              <button class="qtype-btn" data-type="mcq" onclick="ExamPortal.mentor.addQuestion('mcq')">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                MCQ
+              </button>
+              <button class="qtype-btn" data-type="coding" onclick="ExamPortal.mentor.addQuestion('coding')">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                Coding
+              </button>
+            </div>
+          </div>
+
+          <div class="exam-resizer-v exam-qlist-resizer" id="resizer-mentor-qlist" title="Drag to resize"></div>
+
+          <!-- Question Editor -->
+          <div class="exam-qeditor" id="mentor-qeditor">
+            <div class="exam-qeditor-empty" id="mentor-qeditor-empty">
+              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="1.5"><path stroke-linecap="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              <div style="font-size:13px;color:var(--text3);text-align:center;font-family:'JetBrains Mono',monospace">
+                // Select or add a question to edit it
+              </div>
+            </div>
+            <!-- Question form injected here by JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Dataset Tab -->
+      <div class="exam-tab-pane" id="mentor-pane-dataset">
+        <div class="exam-dataset-pane" style="flex:1;overflow-y:auto">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:11px;font-weight:600;color:#bbbbbb;text-transform:uppercase;letter-spacing:.5px">Uploaded Datasets</span>
+            <button class="exam-btn exam-btn-secondary" onclick="document.getElementById('exam-dataset-upload').click()">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+              Upload Dataset
+            </button>
+            <input type="file" id="exam-dataset-upload" accept=".json,.csv" style="display:none" onchange="ExamPortal.mentor.uploadDataset(event)"/>
+          </div>
+          <div id="exam-upload-msg" style="display:none"></div>
+          <table class="exam-dataset-table">
+            <thead><tr>
+              <th>Name</th>
+              <th>Collection</th>
+              <th>Documents</th>
+              <th>Actions</th>
+            </tr></thead>
+            <tbody id="mentor-dataset-tbody">
+              <tr id="mentor-dataset-empty-row">
+                <td colspan="4" style="text-align:center;color:var(--text3);font-family:'JetBrains Mono',monospace;padding:20px">
+                  // No datasets uploaded yet
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Live Leaderboard Tab -->
+      <div class="exam-tab-pane" id="mentor-pane-live">
+        <div class="exam-lb-toolbar">
+          <span class="exam-lb-refresh-dot pulsing" id="lb-pulse-dot" title="Live: refreshes every 5 seconds"></span>
+          <span class="exam-lb-title">Leaderboard</span>
+          <span class="exam-lb-meta" id="lb-max-score-label"></span>
+          <input type="search" id="mentor-lb-search" class="exam-lb-search" placeholder="Search name or roll no" aria-label="Search the leaderboard" oninput="ExamPortal.mentor.searchLeaderboard(this.value)">
+          <span class="exam-lb-range" id="mentor-lb-range" aria-live="polite"></span>
+          <button type="button" class="exam-lb-page-btn" id="mentor-lb-prev" onclick="ExamPortal.mentor.pageLeaderboard(-1)" aria-label="Previous page" title="Previous page">&lsaquo;</button>
+          <button type="button" class="exam-lb-page-btn" id="mentor-lb-next" onclick="ExamPortal.mentor.pageLeaderboard(1)" aria-label="Next page" title="Next page">&rsaquo;</button>
+        </div>
+        <div class="exam-lb-wrap">
+          <table class="exam-lb-table exam-lb-grid">
+            <colgroup>
+              <col style="width:72px"/><col/><col style="width:13%"/><col style="width:9%"/><col style="width:15%"/>
+              <col style="width:10%"/><col style="width:76px"/><col style="width:10%"/><col style="width:9%"/><col style="width:88px"/>
+            </colgroup>
+            <thead><tr>
+              <th class="lb-c">Rank</th>
+              <th>Name</th>
+              <th>Roll No</th>
+              <th>Branch</th>
+              <th>Score</th>
+              <th>Solved</th>
+              <th class="lb-c">Flags</th>
+              <th>Last Sub</th>
+              <th>Time Left</th>
+              <th class="lb-r"><span class="sr-only">Actions</span></th>
+            </tr></thead>
+            <tbody id="mentor-lb-tbody">
+              <tr><td colspan="10" style="text-align:center;color:var(--text3);font-family:'JetBrains Mono',monospace;padding:20px">// Waiting for submissions...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Panel: Participants / Export -->
+    <div class="exam-dash-right">
+      <!-- Participants (WAITING/LIVE) -->
+      <div id="mentor-participants-panel" style="display:flex;flex-direction:column;flex:1;overflow:hidden">
+        <div class="exam-participants-hdr">
+          <span class="exam-participants-title">Participants</span>
+          <span class="exam-participants-count" id="mentor-participants-count">(0)</span>
+        </div>
+        <div class="exam-participants-body" id="mentor-participants-body">
+          <div class="exam-participants-empty">// No participants yet</div>
+        </div>
+      </div>
+
+      <!-- Export (ENDED) -->
+      <div id="mentor-export-panel" style="display:none;flex-direction:column;flex:1;overflow:hidden">
+        <div class="exam-participants-hdr">
+          <span class="exam-participants-title">Results Export</span>
+        </div>
+        <div class="exam-export-panel">
+          <div class="exam-sidebar-key">Sort by</div>
+          <div class="exam-export-sort-row">
+            <button class="exam-sort-btn active" id="sort-btn-score" onclick="ExamPortal.mentor.setSortMode('score')">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z"/></svg>
+              Score
+            </button>
+            <button class="exam-sort-btn" id="sort-btn-roll" onclick="ExamPortal.mentor.setSortMode('roll')">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M2.5 4v3h5v12h3V7h5V4h-13zm19 5h-9v3h3v7h3v-7h3V9z"/></svg>
+              Roll No
+            </button>
+          </div>
+          <button class="exam-btn exam-btn-green exam-btn-full" onclick="ExamPortal.mentor.exportXLSX()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>
+            Export Excel (.xlsx)
+          </button>
+          <button class="exam-btn exam-btn-full" onclick="ExamPortal.mentor.exportArchive()" style="margin-top:8px;background:#007acc;border-color:#007acc;color:white">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>
+            Download Playback Archive (.json)
+          </button>
+          <button class="exam-btn exam-btn-red exam-btn-full" onclick="ExamPortal.mentor.cleanupRoom()" style="margin-top:8px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+            Cleanup Room
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Student: Join Room -->
+<div class="exam-overlay" id="exam-student-join-panel">
+  <div class="exam-topbar">
+    <button class="exam-topbar-back" onclick="ExamPortal.showRoleSelection()">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+      Back
+    </button>
+    <span class="exam-topbar-title">Student — Join Exam Room</span>
+  </div>
+  <div class="exam-body">
+    <div class="exam-form-card">
+      <div class="exam-form-title">Join Exam Room</div>
+      <div class="exam-form-sub">// Enter your details and the Room ID</div>
+
+      <div class="exam-field">
+        <label class="exam-label" for="student-name">Name</label>
+        <input class="exam-input" id="student-name" type="text" placeholder="Your full name" autocomplete="name"/>
+        <div class="exam-input-err" id="student-name-err" style="display:none"></div>
+      </div>
+      <div class="exam-field">
+        <label class="exam-label" for="student-roll">Roll Number</label>
+        <input class="exam-input" id="student-roll" type="text" placeholder="e.g. 21R11A0501" autocomplete="off"/>
+        <div class="exam-input-err" id="student-roll-err" style="display:none"></div>
+      </div>
+      <div style="display:flex;gap:12px">
+        <div class="exam-field" style="flex:1">
+          <label class="exam-label" for="student-branch">Branch</label>
+          <select class="exam-select" id="student-branch">
+            <option value="">Select branch...</option>
+            <option value="CSE">CSE</option>
+            <option value="IT">IT</option>
+            <option value="ECE">ECE</option>
+            <option value="EEE">EEE</option>
+            <option value="AIDS">AI & DS</option>
+            <option value="AIML">AI & ML</option>
+            <option value="CSBS">CSBS</option>
+            <option value="MECH">MECH</option>
+            <option value="CIVIL">CIVIL</option>
+            <option value="OTHER">Other</option>
+          </select>
+          <div class="exam-input-err" id="student-branch-err" style="display:none"></div>
+        </div>
+        <div class="exam-field" style="width:110px">
+          <label class="exam-label" for="student-section">Section</label>
+          <input class="exam-input" id="student-section" type="text" placeholder="e.g. A" maxlength="10"
+            style="text-transform:uppercase" autocomplete="off"/>
+          <div class="exam-input-err" id="student-section-err" style="display:none"></div>
+        </div>
+      </div>
+      <div class="exam-field">
+        <label class="exam-label" for="student-room-id">Room ID</label>
+        <input class="exam-input" id="student-room-id" type="text" inputmode="numeric" placeholder="e.g. 123 4567 8901" autocomplete="off" maxlength="16"
+          style="font-family:'JetBrains Mono',monospace;font-size:18px;letter-spacing:2px;text-transform:uppercase"
+          oninput="ExamPortal.student.formatRoomId(this)"/>
+        <div class="exam-input-err" id="student-room-err" style="display:none"></div>
+      </div>
+
+      <div id="student-join-err" class="exam-error-msg" style="display:none"></div>
+
+      <button class="exam-btn exam-btn-green exam-btn-full" id="btn-join-room" onclick="ExamPortal.student.joinRoom()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M10 17l5-5-5-5v10zm-5 0l5-5-5-5v10z"/></svg>
+        Join Room
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Student: Waiting Room -->
+<div class="exam-overlay" id="exam-student-wait-panel">
+  <div class="exam-topbar ewr-topbar">
+    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="22" height="22" alt="CodeLeaf"/>
+    <span class="exam-topbar-title" id="wait-room-title">Waiting Room</span>
+    <span class="exam-status-chip exam-chip-waiting" style="margin-left:auto">WAITING</span>
+  </div>
+  <div class="exam-body ewr-body">
+    <div class="ewr-bg" aria-hidden="true"></div>
+    <div class="ewr-grid exam-wait-content">
+      <section class="ewr-hero">
+        <div class="ewr-orb" aria-hidden="true">
+          <span class="ewr-ring"></span><span class="ewr-ring ewr-ring-2"></span>
+          <img src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="44" height="44" alt=""/>
+        </div>
+        <div class="ewr-kicker">You're in the waiting room</div>
+        <h1 class="ewr-title exam-wait-title" id="wait-room-name">Room Title</h1>
+        <div class="ewr-id">Room <span class="exam-room-id-text" id="wait-room-id-display">---</span></div>
+
+        <div class="exam-wait-schedule ewr-countdown" id="wait-schedule" hidden>
+          <span class="exam-wait-schedule-label" id="wait-schedule-label">Starts automatically</span>
+          <span class="exam-wait-schedule-countdown" id="wait-schedule-countdown">--:--:--</span>
+        </div>
+        <div class="exam-wait-status ewr-status" id="wait-status-text">
+          // Waiting for mentor to start the exam...<span class="exam-blink">_</span>
+        </div>
+        <div class="ewr-hint">Keep this tab open. The exam opens here by itself; you don't need to refresh.</div>
+      </section>
+
+      <aside class="ewr-side">
+        <div class="ewr-card">
+          <div class="ewr-card-title">Before you begin</div>
+          <ul class="ewr-rules" id="wait-rules">
+            <li>Your answers are saved as you work.</li>
+          </ul>
+        </div>
+        <div class="ewr-card">
+          <div class="ewr-card-title">System check</div>
+          <ul class="ewr-checks" id="wait-checks"></ul>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- Student: Enforce Fullscreen Glassmorphic Overlay -->
+<div class="exam-overlay" id="student-fullscreen-overlay" style="display:none; z-index:99999; background:rgba(0, 0, 0, 0.65); backdrop-filter: blur(12px); font-family:'JetBrains Mono', monospace;">
+  <div class="exam-body" style="display:flex; justify-content:center; align-items:center; height:100vh;">
+    <div class="exam-form-card" style="text-align:center; display:flex; flex-direction:column; align-items:center; gap:20px; width:min(480px, calc(100vw - 40px)); padding:32px 28px; border:1px solid var(--border2); border-radius:8px; background:var(--bg2); box-shadow:0 12px 40px rgba(0, 0, 0, 0.6);">
+      <div style="width:64px; height:64px; background:rgba(0, 237, 100, 0.1); border:2px solid var(--green2); border-radius:50%; display:flex; align-items:center; justify-content:center; color:var(--green2)">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-5h-4m4 0v4m0-4l-5 5M4 20v-4m0 4h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
+      </div>
+      <div class="exam-section-title" style="font-size:20px; margin:0; color:var(--text); font-weight:700; letter-spacing:.4px;">Fullscreen Mode Required</div>
+      <div class="exam-section-sub" style="font-size:13px; line-height:1.6; color:var(--text2);">
+        This assessment is configured with strict proctoring rules. You must enter fullscreen mode to proceed with the exam. Exiting fullscreen will flag your assessment.
+      </div>
+      <button class="exam-btn exam-btn-green exam-btn-full" onclick="ExamPortal.student.requestFullscreen()" style="padding:10px 24px; font-weight:600; font-size:13px;">
+        Enter Fullscreen &amp; Begin
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Student: Exam Interface -->
+<div class="exam-overlay" id="exam-student-exam-panel">
+  <div class="exam-topbar">
+    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="22" height="22" alt="CodeLeaf"/>
+    <span class="exam-topbar-title" id="student-exam-room-title">Exam</span>
+    <span style="margin-left:auto;display:flex;align-items:center;gap:12px">
+      <span class="exam-save-state" id="student-save-state">Saved</span>
+      <span id="student-exam-timer" style="display:none"></span>
+      <span class="exam-status-chip exam-chip-live" id="student-exam-status">LIVE</span>
+      <button class="exam-icon-button" id="student-focus-button" type="button" onclick="ExamPortal.student.toggleFocusMode()" title="Toggle focus mode" aria-pressed="false">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v3"/></svg>
+      </button>
+    </span>
+  </div>
+  <div class="exam-progress-track" aria-hidden="true"><div id="student-progress-fill"></div></div>
+
+  <div class="exam-student-shell">
+    <!-- Question Navigator -->
+    <div class="exam-qnav">
+      <div class="exam-qnav-hdr"><span>Problems</span><span class="exam-qnav-count" id="student-question-count">0</span></div>
+      <div class="exam-qnav-body" id="student-qnav-body">
+        <div class="exam-participants-empty">// Loading questions...</div>
+      </div>
+    </div>
+
+    <!-- Drag Resizer Vertical -->
+    <div class="exam-resizer-v" id="resizer-student-qnav" title="Drag to resize question list"></div>
+
+    <!-- Main exam area -->
+    <div class="exam-student-main">
+      <!-- VS Code Style Tab Bar (For Query/Coding Questions) -->
+      <div class="workspace-tabs-bar" id="student-workspace-tabs" style="display:none;background:var(--bg3);border-bottom:1px solid var(--border);height:35px;align-items:center;padding:0 8px;gap:4px;flex-shrink:0">
+        <!-- Renders dynamically: e.g. README.md, query.mongo, solution.py -->
+      </div>
+
+      <!-- Question display / README Pane -->
+      <div class="exam-question-display" id="student-question-display" style="display:none">
+        <div class="exam-question-header">
+          <span class="exam-question-number" id="student-q-number">Q1</span>
+          <span class="exam-q-type-chip exam-q-type-query" id="student-q-type-chip">QUERY</span>
+          <button class="exam-btn exam-btn-secondary" style="font-size:11px;padding:3px 8px;margin-left:8px;display:none" id="btn-inspect-dataset" onclick="ExamPortal.student.inspectDataset()">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 4.02 2 6.5v11c0 2.48 4.48 4.5 10 4.5s10-2.02 10-4.5v-11C22 4.02 17.52 2 12 2zm0 3c4.14 0 7.5 1.12 7.5 2.5S16.14 10 12 10 4.5 8.88 4.5 7.5 7.86 5 12 5z"/></svg>
+            Inspect Dataset
+          </button>
+          <span class="exam-question-marks" id="student-q-marks" style="margin-left:auto">10 marks</span>
+        </div>
+        <div class="exam-question-text markdown-body" id="student-q-text"></div>
+      </div>
+
+      <!-- Query / Coding question: Editor + Console -->
+      <div class="exam-resizer-v exam-description-resizer" id="resizer-student-description" title="Drag to resize problem and editor"></div>
+      <div id="student-query-area" style="display:none;flex:1;flex-direction:column;overflow:hidden;position:relative">
+        <div class="exam-toolbar" style="position:relative">
+          <!-- Allowed languages selector for coding questions -->
+          <div id="student-lang-selector-wrap" style="display:none;align-items:center;gap:6px;margin-right:12px">
+            <select class="exam-input" id="student-lang-select" onchange="ExamPortal.student.changeLanguage(this.value)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);padding:3px 8px;font-size:11px">
+              <!-- Populated dynamically based on allowedLanguages -->
+            </select>
+          </div>
+
+          <button class="tbtn tbtn-run" id="student-run-btn" onclick="ExamPortal.student.runQuery()">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg>
+            Run
+          </button>
+          <button class="tbtn tbtn-secondary" onclick="ExamPortal.student.clearEditor()">Clear</button>
+          <button class="tbtn tbtn-secondary console-toggle-btn active" id="student-console-toggle" onclick="ExamPortal.student.toggleConsole()" aria-pressed="true" aria-controls="student-console-panel" title="Show or hide the console">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 14H4V8h16v10zM6 10l4 3-4 3v-6zm5 5h6v1h-6z"/></svg>
+            Console
+          </button>
+          <div class="tb-sep"></div>
+          <button class="tbtn tbtn-run" id="student-submit-query-btn" onclick="ExamPortal.student.submitAnswer()" disabled style="opacity:0.4">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+            Submit Answer
+          </button>
+          
+          <!-- Editor Settings Button -->
+          <div class="exam-editor-settings" style="margin-left:auto;position:relative;display:flex">
+          <button type="button" class="tbtn tbtn-secondary" id="editor-settings-btn" onclick="ExamPortal.student.toggleEditorSettingsPopover(event)" style="padding: 0 8px; height: 26px; display: flex; align-items: center; justify-content: center;" title="Editor settings" aria-haspopup="true" aria-expanded="false" aria-controls="editor-settings-popover">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color:var(--text2)"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+          </button>
+            
+            <!-- Sleek settings popover panel -->
+            <div id="editor-settings-popover" class="glass-morphism" onclick="event.stopPropagation()" style="display:none;position:absolute;top:32px;right:0;width:200px;background:rgba(20, 24, 33, 0.98);border:1px solid var(--border);border-radius:8px;padding:12px;box-shadow:0 10px 25px rgba(0,0,0,0.6);z-index:1000;text-align:left;flex-direction:column;gap:10px">
+              <div style="font-size:11px;font-weight:700;color:var(--cyan);margin-bottom:4px;border-bottom:1px solid var(--border);padding-bottom:4px">Editor Settings</div>
+              
+              <!-- Font Selection -->
+              <div style="display:flex;flex-direction:column;gap:3px">
+                <span style="font-size:10px;color:var(--text3)">Font Family</span>
+                <select id="editor-font-family" onchange="ExamPortal.student.updateEditorSettings()" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:11px;padding:4px 8px;outline:none;width:100%">
+                  <option value="Consolas">Consolas</option>
+                  <option value="'JetBrains Mono', monospace">JetBrains Mono</option>
+                  <option value="'Fira Code', monospace">Fira Code</option>
+                  <option value="'Courier New', monospace">Courier New</option>
+                  <option value="Monaco">Monaco</option>
+                  <option value="monospace">Monospace</option>
+                </select>
+              </div>
+
+              <!-- Font Size Selection -->
+              <div style="display:flex;flex-direction:column;gap:3px">
+                <span style="font-size:10px;color:var(--text3)">Font Size</span>
+                <select id="editor-font-size" onchange="ExamPortal.student.updateEditorSettings()" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:11px;padding:4px 8px;outline:none;width:100%">
+                  <option value="12px">12px</option>
+                  <option value="13px" selected>13px</option>
+                  <option value="14px">14px</option>
+                  <option value="16px">16px</option>
+                  <option value="18px">18px</option>
+                </select>
+              </div>
+
+              <!-- Theme Selection -->
+              <div style="display:flex;flex-direction:column;gap:3px">
+                <span style="font-size:10px;color:var(--text3)">Editor Theme</span>
+                <select id="editor-theme" onchange="ExamPortal.student.updateEditorSettings()" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;font-size:11px;padding:4px 8px;outline:none;width:100%">
+                  <option value="default">LeetCode Dark</option>
+                  <option value="cyberpunk">Cyberpunk Neon</option>
+                  <option value="monokai">Monokai Warm</option>
+                  <option value="glass">Glass Frost</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="exam-editor-wrap" style="display:flex;flex-direction:column">
+          <div style="flex:1;position:relative;overflow:hidden">
+            <textarea id="student-raw-editor" style="display:none">// Write your MongoDB query here
+db.collection.find({})</textarea>
+          </div>
+        </div>
+
+        <!-- Horizontal Resizer (Editor vs Console) -->
+        <div class="exam-resizer-h" id="resizer-student-console" title="Drag to resize console"></div>
+
+        <!-- Exam ended overlay -->
+        <div class="exam-ended-overlay" id="student-ended-overlay">
+          <div class="exam-ended-msg">// Exam has ended — submissions are closed</div>
+        </div>
+
+        <!-- Student side-by-side output console -->
+        <div class="exam-student-console" id="student-console-panel" style="display:flex;flex-direction:column;height:200px">
+          <div class="exam-console-hdr" style="display:flex;align-items:center;padding:0 12px;height:34px;background:var(--bg3);border-bottom:1px solid var(--border);flex-shrink:0">
+            <span style="font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;line-height:34px" id="student-console-title-text">Query Output Comparison</span>
+            <!-- LeetCode Style testcase tabs -->
+            <div id="student-console-tabs-bar" style="display:none;gap:4px;height:100%;margin-left:16px"></div>
+            <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
+              <span style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace" id="student-console-status">— Ready</span>
+              <button type="button" class="console-close-btn" onclick="ExamPortal.student.setConsoleOpen(false)" title="Close console" aria-label="Close console">&times;</button>
+            </div>
+          </div>
+          <div id="student-execution-card" class="student-execution-card" hidden aria-live="polite">
+            <div class="student-execution-card-top">
+              <span class="student-execution-pulse"></span>
+              <strong id="student-execution-card-title">Execution</strong>
+              <span id="student-execution-card-mode" class="student-execution-card-mode">ON DEVICE</span>
+              <span id="student-execution-card-current" class="student-execution-card-current"></span>
+              <button type="button" id="student-execution-toggle" class="student-execution-toggle" onclick="ExamPortal.student.toggleExecutionLog()" aria-expanded="true" title="Collapse execution log">⌃</button>
+            </div>
+            <div class="student-execution-progress"><span id="student-execution-progress-bar"></span></div>
+            <div id="student-execution-steps" class="student-execution-steps"></div>
+          </div>
+          <div id="student-test-results" class="exam-test-results" hidden aria-live="polite"></div>
+          <div style="display:flex;flex:1;background:var(--border);overflow:hidden" id="student-console-panes-box">
+            <!-- Left Side: Custom Input (stdin) or Yours Output -->
+            <div style="flex:1;background:var(--bg2);display:flex;flex-direction:column;overflow:hidden;min-width:100px" id="box-pane-left">
+              <div style="padding:6px 12px;background:var(--bg3);border-bottom:1px solid var(--border);font-size:11px;font-weight:600;color:var(--cyan)" id="student-pane-left-title">
+                Your Output
+              </div>
+              <div class="exam-console-pane active" id="student-pane-yours" style="flex:1;overflow-y:auto;padding:8px">
+                <span style="color:var(--text3)">// Run a query to see output here</span>
+              </div>
+              <textarea id="student-stdin-input" style="display:none;width:100%;height:100%;background:transparent;border:none;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:11px;padding:8px;resize:none;outline:none" placeholder="// Type standard input (stdin) here..."></textarea>
+            </div>
+            <!-- Vertical Splitter between panes -->
+            <div class="exam-resizer-v-sub" id="resizer-student-panes" title="Drag to adjust comparison width"></div>
+            <!-- Right Side: Expected Output / Run Results -->
+            <div style="flex:1;background:var(--bg2);display:flex;flex-direction:column;overflow:hidden;min-width:100px" id="box-pane-right">
+              <div style="padding:6px 12px;background:var(--bg3);border-bottom:1px solid var(--border);font-size:11px;font-weight:600;color:var(--green2)" id="student-pane-right-title">
+                Expected Output (Preview)
+              </div>
+              <div class="exam-console-pane active" id="student-pane-expected" style="flex:1;overflow-y:auto;padding:8px">
+                <span style="color:var(--text3)">// Select or run a query to load expected preview</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MCQ question area -->
+      <div id="student-mcq-area" style="display:none;flex:1;flex-direction:column;overflow-y:auto;padding:24px;background:var(--bg2)">
+        <!-- MCQ Header info -->
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-shrink:0">
+          <span class="exam-question-number" id="student-mcq-q-number" style="font-size:11px;font-weight:700;color:var(--cyan);background:rgba(56,189,248,0.1);padding:2px 6px;border-radius:4px">Q1</span>
+          <span class="exam-q-type-chip exam-q-type-mcq" style="font-size:10px;padding:2px 6px">MCQ</span>
+          <span class="exam-question-marks" id="student-mcq-q-marks" style="margin-left:auto;font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace">10 marks</span>
+        </div>
+        <!-- MCQ Question Text -->
+        <div id="student-mcq-question-text" class="markdown-body" style="margin-bottom:20px;font-size:13px;line-height:1.6;color:var(--text)"></div>
+        
+        <!-- Options list -->
+        <div class="exam-mcq-options" id="student-mcq-options" style="padding:0;margin-bottom:24px;display:flex;flex-direction:column;gap:8px"></div>
+        
+        <!-- Submit action -->
+        <div style="display:flex;align-items:center;gap:12px;margin-top:auto;padding-top:16px;border-top:1px solid var(--border);flex-shrink:0">
+          <button class="exam-btn exam-btn-green" id="student-submit-mcq-btn" onclick="ExamPortal.student.submitAnswer()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+            Submit Answer
+          </button>
+          <span style="font-size:11px;color:var(--text3);font-family:'JetBrains Mono',monospace" id="student-mcq-status"></span>
+        </div>
+      </div>
+
+      <!-- No question selected -->
+      <div id="student-no-q-selected" style="flex:1;display:flex;align-items:center;justify-content:center">
+        <span style="font-size:13px;color:var(--text3);font-family:'JetBrains Mono',monospace">// Select a question from the left panel</span>
+      </div>
+    </div>
+  </div>
+  <div class="exam-student-footer">
+    <button class="exam-footer-btn" id="student-prev-btn" onclick="ExamPortal.student.previousQuestion()" type="button">‹ Previous</button>
+    <span class="exam-footer-progress" id="student-footer-progress">Question 0 of 0</span>
+    <button class="exam-footer-btn" id="student-next-btn" onclick="ExamPortal.student.nextQuestion()" type="button">Next ›</button>
+    <button class="exam-footer-submit" id="btn-student-submit-exam" onclick="ExamPortal.student.finishExam()" type="button">Review &amp; submit <span>↗</span></button>
+  </div>
+</div>
+
+<!-- Mentor: View Submission Panel -->
+<div class="exam-overlay" id="exam-mentor-submission-panel">
+  <div class="exam-topbar">
+    <button class="exam-topbar-back" onclick="ExamPortal.mentor.closeSubmissionView()">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+      Back to Dashboard
+    </button>
+    <span class="exam-topbar-title" id="mentor-sub-title">Viewing Submission</span>
+  </div>
+
+  <div class="exam-student-shell">
+    <!-- Question Navigator (Left) -->
+    <div class="exam-qnav">
+      <div class="exam-qnav-hdr">Questions</div>
+      <div class="exam-qnav-body" id="mentor-sub-qnav-body">
+        <div class="exam-participants-empty">// Loading...</div>
+      </div>
+    </div>
+
+    <div class="exam-resizer-v" id="resizer-mentor-sub-qnav" title="Drag to resize"></div>
+
+    <!-- Main Submission Area -->
+    <div class="exam-student-main">
+      <div class="exam-question-display" id="mentor-sub-question-display" style="display:none; flex: 0.4; max-height: none;">
+        <div class="exam-question-header">
+          <span class="exam-question-number" id="mentor-sub-q-number">Q1</span>
+          <span class="exam-q-type-chip" id="mentor-sub-q-type-chip">TYPE</span>
+          <span class="exam-question-marks" id="mentor-sub-q-marks" style="margin-left:auto">Marks</span>
+        </div>
+        <div class="exam-question-text" id="mentor-sub-q-text"></div>
+      </div>
+
+      <!-- Resizer (Horizontal, which resizes vertically) -->
+      <div class="exam-resizer-h" id="resizer-mentor-sub-console" style="display:none" title="Drag to resize"></div>
+
+      <!-- Query Submissions -->
+      <div id="mentor-sub-query-area" style="display:none;flex:0.6;flex-direction:column;overflow:hidden">
+        <div class="exam-toolbar" style="border-bottom:1px solid var(--border)">
+          <span style="font-size:11px;font-weight:600;color:var(--text2);padding:0 12px;text-transform:uppercase;letter-spacing:0.5px">Student's Code</span>
+        </div>
+        <div class="exam-editor-wrap">
+          <textarea id="mentor-sub-editor" style="display:none"></textarea>
+        </div>
+      </div>
+
+      <!-- MCQ Submissions -->
+      <div id="mentor-sub-mcq-area" style="display:none;flex:0.6;flex-direction:column;overflow-y:auto">
+        <div class="exam-mcq-options" id="mentor-sub-mcq-options"></div>
+      </div>
+
+      <div id="mentor-sub-no-q" style="flex:1;display:flex;align-items:center;justify-content:center">
+        <span style="font-size:13px;color:var(--text3);font-family:'JetBrains Mono',monospace">// Select a question</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Mentor: Removed Students Panel -->
+<div class="exam-overlay" id="exam-mentor-removed-panel">
+  <div class="exam-topbar">
+    <button class="exam-topbar-back" onclick="ExamPortal.mentor.closeRemovedView()">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+      Back to Dashboard
+    </button>
+    <span class="exam-topbar-title">Removed Students</span>
+  </div>
+  <div class="exam-body" style="padding-top:20px;">
+    <div class="exam-form-card" style="max-width:800px;margin:0 auto">
+      <div class="exam-form-title">Kicked Participants</div>
+      <div class="exam-form-sub">// Students who have been removed from the exam room</div>
+      <div style="margin-top:20px">
+        <table class="exam-lb-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Roll No</th>
+              <th>Reason</th>
+              <th style="text-align:center">Action</th>
+            </tr>
+          </thead>
+          <tbody id="mentor-removed-tbody">
+            <tr><td colspan="4" style="text-align:center;padding:20px;color:var(--text3)">// No removed students</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Student: Thank You Screen -->
+<div class="exam-overlay" id="exam-thankyou-panel">
+  <div class="exam-topbar">
+    <span class="exam-topbar-title">CodeLeaf — Exam Submitted</span>
+  </div>
+  <div class="exam-body">
+    <div class="exam-form-card" style="text-align:center;display:flex;flex-direction:column;align-items:center;gap:16px;max-width:540px">
+      <div style="width:64px;height:64px;background:rgba(22, 130, 93, 0.1);border:1px solid rgba(22, 130, 93, 0.3);border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--green2)">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      </div>
+      <div class="exam-section-title" style="font-size:20px;margin:0">Thank you for taking the test!</div>
+      <div class="exam-section-sub" style="font-size:13px;line-height:1.6;color:var(--text2)">
+        Your exam has been submitted successfully.<br/>
+        Please contact your mentor for your final scores.
+      </div>
+      <button class="exam-btn exam-btn-secondary" onclick="ExamPortal.exitToHome()" style="margin-top:12px">
+        Return to Home
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Student: Removed / Kicked Overlay -->
+<div class="exam-overlay" id="exam-student-kicked-panel">
+  <div class="exam-topbar" style="border-bottom:1px solid rgba(255, 77, 77, 0.3)">
+    <span class="exam-topbar-title" style="color:#ff4d4d;font-weight:600">CodeLeaf — Assessment Access Terminated</span>
+    <span class="exam-status-chip exam-chip-ended" id="kicked-status-chip" style="margin-left:auto;background:rgba(255, 77, 77, 0.15);color:#ff4d4d;border:1px solid rgba(255, 77, 77, 0.4)">REMOVED BY MENTOR</span>
+  </div>
+  <div class="exam-body">
+    <div class="exam-form-card" style="text-align:center;display:flex;flex-direction:column;align-items:center;gap:18px;max-width:520px;border:1px solid rgba(255, 77, 77, 0.3);background:rgba(22, 14, 16, 0.95);box-shadow:0 12px 40px rgba(255, 0, 0, 0.2);padding:36px 28px">
+      <div style="width:72px;height:72px;background:rgba(255, 77, 77, 0.12);border:2px solid rgba(255, 77, 77, 0.4);border-radius:50%;display:flex;align-items:center;justify-content:center;color:#ff4d4d;box-shadow:0 0 24px rgba(255, 77, 77, 0.35)">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+      </div>
+      <div class="exam-section-title" id="kicked-title" style="font-size:22px;margin:0;color:#ff5555;font-weight:700;letter-spacing:-0.3px">Not Eligible For Test</div>
+      <div class="exam-section-sub" id="kicked-message" style="font-size:14px;line-height:1.6;color:var(--text2)">
+        <strong style="color:#ffffff;font-size:15px;display:block;margin-bottom:8px">Mentor Removed You</strong>
+        Your mentor has removed you from this assessment session. You are no longer eligible to participate or submit answers for this exam room.
+      </div>
+      <button class="exam-btn exam-btn-red" onclick="ExamPortal.exitToHome()" style="margin-top:8px;padding:9px 28px;font-weight:600;font-size:13px;border-radius:6px">
+        Return to Home Page
+      </button>
+    </div>
+  </div>
+</div>
+
+
+<!-- Dataset Schema Modal (reused for exam) -->
+<div class="modal-bg" id="exam-schema-modal">
+  <div class="modal-win">
+    <div class="modal-titlebar">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="#9cdcfe" style="margin-right:6px"><path d="M12 2C6.48 2 2 4.02 2 6.5v11c0 2.48 4.48 4.5 10 4.5s10-2.02 10-4.5v-11C22 4.02 17.52 2 12 2z"/></svg>
+      <span class="modal-title">Dataset Schema</span>
+      <button class="modal-close-btn" onclick="closeModal('exam-schema-modal')">×</button>
+    </div>
+    <div class="modal-body" style="padding:16px;overflow-y:auto">
+      <div id="exam-schema-content" style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text)">
+        Loading...
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Strict Proctoring Warning Modal -->
+<div class="modal-bg" id="exam-warning-modal">
+  <div class="modal-win" style="max-width: 440px;">
+    <div class="modal-titlebar" style="background: rgba(255, 77, 77, 0.08); border-bottom: 1px solid rgba(255, 77, 77, 0.25);">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="#ff4d4d" style="margin-right:6px"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
+      <span class="modal-title" id="warning-modal-title" style="color: #ff4d4d; font-weight: 700;">Proctoring Alert</span>
+      <button class="modal-close-btn" onclick="closeModal('exam-warning-modal')">×</button>
+    </div>
+    <div class="modal-body" style="padding: 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px;">
+      <div style="width: 50px; height: 50px; background: rgba(255, 77, 77, 0.1); border: 2px solid rgba(255, 77, 77, 0.4); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #ff4d4d; box-shadow: 0 0 12px rgba(255, 77, 77, 0.2)">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      </div>
+      <div id="warning-modal-message" style="font-size: 13px; line-height: 1.6; color: var(--text2);"></div>
+      <button class="exam-btn exam-btn-red exam-btn-full" id="warning-modal-btn" style="margin-top: 10px; font-weight: 600; border-radius: 4px; padding: 8px 16px;">
+        Acknowledge & Return
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Student: Submit Exam Confirmation Modal -->
+<div class="modal-bg" id="exam-confirm-submit-modal">
+  <div class="modal-win" style="max-width: 440px;">
+    <div class="modal-titlebar" style="background: rgba(22, 130, 93, 0.08); border-bottom: 1px solid rgba(22, 130, 93, 0.25);">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--green2)" style="margin-right:6px"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+      <span class="modal-title" style="color: var(--green2); font-weight: 700;">Submit Assessment</span>
+      <button class="modal-close-btn" onclick="closeModal('exam-confirm-submit-modal')">×</button>
+    </div>
+    <div class="modal-body" style="padding: 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px;">
+      <div style="width: 50px; height: 50px; background: rgba(22, 130, 93, 0.1); border: 2px solid rgba(22, 130, 93, 0.4); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--green2); box-shadow: 0 0 12px rgba(22, 130, 93, 0.2)">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+      </div>
+      <div style="font-size: 13px; line-height: 1.6; color: var(--text2);">
+        Are you sure you want to submit the final exam? You will not be able to modify your answers after this.
+      </div>
+      <div id="student-submit-summary" class="exam-submit-summary"></div>
+      <div style="display: flex; gap: 10px; width: 100%; margin-top: 10px;">
+        <button class="exam-btn exam-btn-secondary" onclick="closeModal('exam-confirm-submit-modal')" style="flex: 1; font-weight: 600; border-radius: 4px; padding: 8px 16px;">
+          Cancel
+        </button>
+        <button class="exam-btn exam-btn-green" id="confirm-submit-ok-btn" style="flex: 1; font-weight: 600; border-radius: 4px; padding: 8px 16px;">
+          Submit
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SheetJS for XLSX export -->
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+
+<!-- Exam Portal Logic -->
+<script src="/_b/exam.5c5e521ff215.js"></script>
+
+<!-- PeerJS for WebRTC P2P media (meeting feature) -->
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+
+<!-- ══ MEETING / VIDEO CALL FEATURE ═══════════════════════════════════════ -->
+<!-- Join Meeting Button (in title bar) -->
+
+
+<!-- ══ MEETING OVERLAY (Exam-Portal style) ═════════════════════════════════ -->
+<div class="exam-overlay" id="meeting-modal">
+
+  <!-- Screen 1: Create or Join -->
+  <div class="meeting-screen" id="meeting-screen-choice">
+    <div class="exam-topbar">
+      <button class="exam-topbar-back" onclick="MeetingRoom.closeMeeting()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+        Back
+      </button>
+    <span class="exam-topbar-title">CodeLeaf — Meeting Room</span>
+    </div>
+    <div class="exam-body">
+      <div class="exam-section-title">Meeting Room</div>
+      <div class="exam-section-sub">// Create a room or join an existing video call</div>
+      <div class="exam-role-grid">
+        <div class="exam-role-card" onclick="MeetingRoom.showCreateScreen()" tabindex="0" onkeydown="if(event.key==='Enter')MeetingRoom.showCreateScreen()">
+          <div class="exam-role-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+          </div>
+          <div class="exam-role-name">Create Meeting</div>
+          <div class="exam-role-desc">Start a new room, grab the room ID, and invite others to your video call & screen share</div>
+        </div>
+        <div class="exam-role-card" onclick="MeetingRoom.showJoinScreen()" tabindex="0" onkeydown="if(event.key==='Enter')MeetingRoom.showJoinScreen()">
+          <div class="exam-role-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+          </div>
+          <div class="exam-role-name">Join Meeting</div>
+          <div class="exam-role-desc">Enter the room ID shared by the host to join their live video call</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Screen 2: Create -->
+  <div class="meeting-screen" id="meeting-screen-create" style="display:none">
+    <div class="exam-topbar">
+      <button class="exam-topbar-back" onclick="MeetingRoom.showChoiceScreen()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+        Back
+      </button>
+      <span class="exam-topbar-title">Create Meeting</span>
+    </div>
+    <div class="exam-body">
+      <div class="exam-form-card">
+        <div class="exam-form-title">New Meeting Room</div>
+        <div class="exam-form-sub">// Host a video call and share the room ID with others</div>
+        <div class="exam-field">
+          <label class="exam-label" for="meeting-create-name">Your Name</label>
+          <input class="exam-input" id="meeting-create-name" type="text" placeholder="e.g. Alex (Developer)" value="Developer" autocomplete="off" />
+        </div>
+        <div class="exam-field">
+          <label class="exam-label" for="meeting-create-title">Meeting Title</label>
+          <input class="exam-input" id="meeting-create-title" type="text" placeholder="e.g. Frontend Interview" maxlength="120" autocomplete="off" />
+        </div>
+        <div class="exam-field">
+          <label class="exam-label" for="meeting-create-room">Room ID</label>
+          <div class="meeting-room-id-row" id="meeting-create-room-row">
+            <input class="exam-input" id="meeting-create-room" type="text" value="" readonly aria-describedby="meeting-create-room-hint" />
+            <button class="meeting-gen-btn" onclick="MeetingRoom.generateRoomId()" title="Get a different room ID">🎲</button>
+          </div>
+          <div class="exam-form-sub" id="meeting-create-room-hint" style="margin-top:4px">// Reserved for you for 30 minutes</div>
+          <div class="meeting-status-msg" style="display:none" id="meeting-status-msg-create"></div>
+        </div>
+        <div class="meeting-form-actions">
+          <button class="exam-btn exam-btn-secondary" onclick="MeetingRoom.showChoiceScreen()">Back</button>
+          <button class="exam-btn exam-btn-green" id="meeting-create-submit" onclick="MeetingRoom.createMeeting()">Create &amp; Start Meeting</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Screen 3: Join -->
+  <div class="meeting-screen" id="meeting-screen-join" style="display:none">
+    <div class="exam-topbar">
+      <button class="exam-topbar-back" onclick="MeetingRoom.showChoiceScreen()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+        Back
+      </button>
+      <span class="exam-topbar-title">Join Meeting</span>
+    </div>
+    <div class="exam-body">
+      <div class="exam-form-card">
+        <div class="exam-form-title">Join a Video Call</div>
+        <div class="exam-form-sub">// Enter the room ID shared by the host</div>
+        <div class="exam-field">
+          <label class="exam-label" for="meeting-user-name">Your Name</label>
+          <input class="exam-input" id="meeting-user-name" type="text" placeholder="e.g. Alex (Developer)" value="Developer" autocomplete="off" />
+        </div>
+        <div class="exam-field">
+          <label class="exam-label" for="meeting-room-id">Room ID</label>
+          <div class="meeting-room-id-row">
+            <input class="exam-input" id="meeting-room-id" type="text" inputmode="numeric" placeholder="e.g. 123 4567 8901" value="" autocomplete="off" maxlength="16" oninput="CodeLeafRoomIds.formatInput(this)" />
+          </div>
+          <div class="meeting-status-msg" style="display:none" id="meeting-status-msg"></div>
+        </div>
+        <div class="meeting-form-actions">
+          <button class="exam-btn exam-btn-secondary" onclick="MeetingRoom.closeMeeting()">Cancel</button>
+          <button class="exam-btn exam-btn-green" id="meeting-join-submit" onclick="MeetingRoom.joinMeeting()">Join Meeting</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ══ MEETING VIDEO CONTAINER (hidden by default) ══════════════════════ -->
+<div id="meeting-container" class="meeting-container" style="display:none;position:fixed;inset:0;z-index:9000;background:#000000">
+  <!-- Top bar (Teams-style control bar) -->
+  <div class="meeting-topbar">
+    <div class="meeting-topbar-left">
+      <span id="meeting-participant-count" class="meeting-participant-count">1 participant</span>
+      <span id="meeting-timer" class="meeting-timer">00:00</span>
+    </div>
+    <div class="meeting-topbar-identity" aria-live="polite">
+          <span id="meeting-room-title" class="meeting-room-title">CodeLeaf Meeting</span>
+      <span id="meeting-room-label" class="meeting-room-label">Room: —</span>
+    </div>
+    <div class="meeting-topbar-center">
+      <button class="meeting-ctrl-btn" id="meeting-participants-btn" onclick="MeetingRoom.toggleParticipants()" title="Participants">
+        <svg class="meeting-ctrl-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+      </button>
+      <button class="meeting-ctrl-btn" id="meeting-chat-btn" onclick="MeetingRoom.toggleChat()" title="Chat (C)">
+        <svg class="meeting-ctrl-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+      </button>
+      <button class="meeting-ctrl-btn" id="meeting-hand-btn" onclick="MeetingRoom.toggleHand()" title="Raise Hand (H)">
+        <span class="meeting-hand-emoji">✋</span>
+      </button>
+      <div class="meeting-more-wrap">
+        <button class="meeting-ctrl-btn" id="meeting-more-btn" onclick="MeetingRoom.toggleMoreMenu()" title="More actions">
+          <svg class="meeting-ctrl-icon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="12" cy="5" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="12" cy="19" r="2"></circle></svg>
+        </button>
+        <div class="meeting-more-menu" id="meeting-more-menu">
+          <div class="meeting-more-title">Reactions</div>
+          <div class="meeting-more-emojis">
+            <button class="meeting-react-emoji" onclick="MeetingRoom.sendReaction('👍')" title="Thumbs up">👍</button>
+            <button class="meeting-react-emoji" onclick="MeetingRoom.sendReaction('❤️')" title="Heart">❤️</button>
+            <button class="meeting-react-emoji" onclick="MeetingRoom.sendReaction('🎉')" title="Party">🎉</button>
+            <button class="meeting-react-emoji" onclick="MeetingRoom.sendReaction('👏')" title="Clap">👏</button>
+            <button class="meeting-react-emoji" onclick="MeetingRoom.sendReaction('😮')" title="Surprised">😮</button>
+            <button class="meeting-react-emoji" onclick="MeetingRoom.sendReaction('🚀')" title="Rocket">🚀</button>
+          </div>
+          <div class="meeting-more-sep"></div>
+          <button class="meeting-more-item" onclick="MeetingRoom.toggleLayoutMode()">Switch layout</button>
+          <button class="meeting-more-item" onclick="MeetingRoom.toggleFullscreen()">Fullscreen (F)</button>
+          <button class="meeting-more-item" onclick="MeetingRoom.copyRoomId()">Copy Room ID</button>
+        </div>
+      </div>
+      <div class="meeting-topbar-divider"></div>
+      <button class="meeting-ctrl-btn" id="meeting-cam-btn" onclick="MeetingRoom.toggleCamera()" title="Camera (V)">
+        <svg class="meeting-ctrl-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect><line class="meeting-slash" x1="3" y1="3" x2="21" y2="21"></line></svg>
+      </button>
+      <button class="meeting-ctrl-btn" id="meeting-mic-btn" onclick="MeetingRoom.toggleMic()" title="Microphone (M)">
+        <svg class="meeting-ctrl-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line><line class="meeting-slash" x1="4" y1="4" x2="20" y2="20"></line></svg>
+      </button>
+      <button class="meeting-ctrl-btn" id="meeting-share-btn" onclick="MeetingRoom.toggleScreenShare()" title="Share Screen (S)">
+        <svg class="meeting-ctrl-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+      </button>
+      <button class="meeting-ctrl-btn meeting-editor-share-btn" id="meeting-editor-share-btn" onclick="MeetingRoom.toggleEditorShare()" title="Share CodeLeaf Editor (E)">
+        <svg class="meeting-ctrl-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 9 4 12 8 15"></polyline><polyline points="16 9 20 12 16 15"></polyline><line x1="14" y1="5" x2="10" y2="19"></line></svg>
+      </button>
+      <button class="meeting-ctrl-btn" id="meeting-fullscreen-btn" onclick="MeetingRoom.toggleFullscreen()" title="Fullscreen (F) — hides the OS taskbar">
+        <svg class="meeting-ctrl-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
+      </button>
+    </div>
+    <div class="meeting-topbar-right">
+      <div class="meeting-leave-wrap">
+        <button class="meeting-leave-btn" onclick="MeetingRoom.endMeeting()" title="Leave Meeting">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+          Leave
+        </button>
+        <button class="meeting-leave-chevron" onclick="MeetingRoom.toggleLeaveMenu(event)" title="More options">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+        </button>
+        <div class="meeting-leave-menu" id="meeting-leave-menu">
+          <button class="meeting-more-item" onclick="MeetingRoom.endMeeting(false)">Leave meeting</button>
+          <button class="meeting-more-item meeting-host-only" id="meeting-end-host-item" onclick="MeetingRoom.endMeeting(true)">End meeting for everyone</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Video grid area -->
+  <div id="meeting-video-area" class="meeting-video-area meeting-solo">
+    <div id="meeting-local-video" class="meeting-video-tile meeting-local-tile" title="Double-click to spotlight your video">
+      <video id="local-video-el" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;background:#151515;border-radius:6px"></video>
+      <div class="meeting-initials-overlay" id="local-initials" style="display:none">
+        <span class="meeting-initials-text" id="local-initials-text">D</span>
+      </div>
+      <div class="meeting-user-label">
+        <span class="meeting-status-dot meeting-status-connected"></span>
+        <span id="local-user-label">You</span>
+        <span class="meeting-tile-mic" id="local-tile-mic" style="display:none">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line><line class="meeting-slash" x1="4" y1="4" x2="20" y2="20"></line></svg>
+        </span>
+      </div>
+      <div class="meeting-hand-badge" id="local-hand-badge" style="display:none">✋</div>
+      <div class="meeting-tile-controls">
+        <button class="meeting-tile-btn" id="meeting-local-minimize" onclick="MeetingRoom.toggleLocalMinimize()" title="Minimize">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        </button>
+        <button class="meeting-tile-btn" id="meeting-local-maximize" onclick="MeetingRoom.toggleLocalMinimize()" title="Restore" style="display:none">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Stage: fills the area while someone presents or when a user is
+         spotlighted (double-click the stage to exit the spotlight) -->
+    <div id="meeting-screen-stage" class="meeting-screen-stage" style="display:none" ondblclick="MeetingRoom.exitSpotlight(event)">
+      <video id="meeting-screen-video" autoplay playsinline></video>
+      <div class="meeting-screen-label" id="meeting-screen-label">You're presenting</div>
+      <div class="meeting-stage-controls" id="meeting-stage-controls">
+        <button class="meeting-screen-btn" id="meeting-focus-btn" onclick="MeetingRoom.toggleFocusMode()" title="Focus">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+        </button>
+      </div>
+      <button class="meeting-spotlight-exit" onclick="MeetingRoom.exitSpotlight(event)" title="Back to gallery">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        Gallery
+      </button>
+    </div>
+    <div id="meeting-editor-stage" class="meeting-editor-stage" style="display:none">
+      <div class="meeting-editor-share-toolbar">
+        <div class="meeting-editor-share-heading">
+          <span class="meeting-editor-share-live-dot"></span>
+          <span id="meeting-editor-share-title">CodeLeaf editor</span>
+        </div>
+        <span id="meeting-editor-share-status" class="meeting-editor-share-status">Live editor sync</span>
+      </div>
+      <div id="meeting-editor-share-tabs" class="meeting-editor-share-tabs"></div>
+      <div class="meeting-editor-share-meta-row">
+        <span id="meeting-editor-share-meta">Untitled · text · 1 line</span>
+        <span class="meeting-editor-share-readonly">READ ONLY</span>
+      </div>
+      <pre id="meeting-editor-share-code" class="meeting-editor-share-code" spellcheck="false"></pre>
+    </div>
+    <div id="meeting-remote-grid" class="meeting-remote-grid"></div>
+  </div>
+
+  <!-- Participants panel (Teams-style) -->
+  <div id="meeting-participants-panel" class="meeting-participants-panel" style="display:none">
+    <div class="meeting-panel-header">
+      <span class="meeting-panel-title">Participants</span>
+      <div class="meeting-panel-header-actions">
+        <button class="meeting-icon-btn" onclick="MeetingRoom.toggleParticipants()" title="Close participants">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+    </div>
+    <div class="meeting-panel-invite">
+      <input id="meeting-invite-input" class="meeting-invite-input" readonly placeholder="Room ID" />
+      <button class="meeting-icon-btn" onclick="MeetingRoom.copyRoomLink()" title="Copy invite link">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+      </button>
+    </div>
+    <div class="meeting-participant-search-wrap">
+      <input id="meeting-participant-search" class="meeting-participant-search" type="search" placeholder="Search participants" autocomplete="off" />
+    </div>
+    <div class="meeting-panel-section-title" id="meeting-panel-section-title">In this meeting (1)</div>
+    <div id="meeting-participant-list" class="meeting-participant-list"></div>
+  </div>
+
+  <!-- Others overlay: paged 4x4 viewer for large meetings -->
+  <div id="meeting-others-overlay" class="meeting-others-overlay" style="display:none">
+    <div class="meeting-others-header">
+      <span class="meeting-others-title" id="meeting-others-title">Others</span>
+      <div class="meeting-others-nav">
+        <button class="meeting-others-nav-btn" id="meeting-others-prev" onclick="MeetingRoom.othersPage(-1)" title="Previous page">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg>
+        </button>
+        <span class="meeting-others-page" id="meeting-others-page">1 / 1</span>
+        <button class="meeting-others-nav-btn" id="meeting-others-next" onclick="MeetingRoom.othersPage(1)" title="Next page">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"></path></svg>
+        </button>
+      </div>
+      <button class="meeting-others-close" id="meeting-others-close" onclick="MeetingRoom.closeOthers()" title="Close">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div id="meeting-others-grid" class="meeting-others-grid"></div>
+  </div>
+
+  <!-- Chat drawer -->
+  <div id="meeting-chat-drawer" class="meeting-chat-drawer" style="display:none">
+    <div class="meeting-chat-header">
+      <span class="meeting-chat-title">Meeting Chat</span>
+      <label class="meeting-chat-recipient-label" for="meeting-chat-recipient">To</label>
+      <select class="meeting-chat-recipient" id="meeting-chat-recipient" aria-label="Message recipient">
+        <option value="">Everyone</option>
+      </select>
+      <button class="meeting-icon-btn" onclick="MeetingRoom.toggleChat()" title="Close Chat">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div id="meeting-chat-messages" class="meeting-chat-messages"></div>
+    <div class="meeting-chat-input-area">
+      <input id="meeting-chat-input" class="meeting-chat-input" placeholder="Type a message... (Enter to send)" />
+      <button class="exam-btn exam-btn-green meeting-send-btn" onclick="MeetingRoom.sendChatMessage()" title="Send">Send</button>
+    </div>
+  </div>
+</div>
+
+<!-- Meeting exit state shown after a participant leaves or the host ends it. -->
+<div id="meeting-exit-screen" class="meeting-exit-screen" style="display:none">
+  <div class="meeting-exit-card">
+    <div class="meeting-exit-mark">✓</div>
+    <div class="meeting-exit-title" id="meeting-exit-title">Thanks for joining CodeLeaf Meeting</div>
+    <div class="meeting-exit-message" id="meeting-exit-message">You have left the meeting.</div>
+    <button class="exam-btn exam-btn-green" id="meeting-exit-return-btn" type="button">Return to CodeLeaf</button>
+  </div>
+</div>
+
+<!-- ══ EXAM MODAL (themed alert/confirm) ══════════════════════════════════ -->
+<div id="exam-modal-overlay" class="exam-modal-overlay" style="display:none">
+  <div class="exam-modal" id="exam-modal" role="dialog" aria-modal="true" aria-labelledby="exam-modal-title">
+    <div class="exam-modal-header">
+      <span class="exam-modal-title" id="exam-modal-title">Notice</span>
+      <button class="exam-modal-close" id="exam-modal-close" type="button" aria-label="Close">&times;</button>
+    </div>
+    <div class="exam-modal-body" id="exam-modal-body"></div>
+    <div class="exam-modal-actions" id="exam-modal-actions"></div>
+  </div>
+</div>
+
+<!-- ══ TOAST CONTAINER ═══════════════════════════════════════════════════ -->
+<div id="toast-container" class="toast-container"></div>
+
+<script src="/_b/app.6a2b5cb72396.js"></script>
+</body>
+</html>

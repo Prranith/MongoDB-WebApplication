@@ -10,9 +10,14 @@ from codeleaf.common.config import Env
 REPO_ROOT = Path(codeleaf.__file__).resolve().parents[1]
 
 
+#: Pre-scaled images the optimized site uses (see ``domain/optimize.py``), kept in the repository.
+DERIVED_DIR = Path(__file__).resolve().parent / "derived"
+
+
 @dataclass(frozen=True)
 class WebConfig:
     root: Path
+    derived_dir: Path = DERIVED_DIR
 
     @classmethod
     def from_env(cls, env: Env) -> WebConfig:

@@ -26,7 +26,11 @@ from codeleaf.common.events import EventBus
 from codeleaf.common.kernel.container import Container
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from fastapi import APIRouter
+
+    from codeleaf.common.http.edge_cache import EdgeCacheRule
 
     from codeleaf.common.persistence.mongo import MongoProvider
     from codeleaf.common.ratelimit import RateLimiter
@@ -65,6 +69,13 @@ class ServiceModule(ABC):
     def routers(self, ctx: ServiceContext) -> list["APIRouter"]:
         """HTTP routers to mount. Called after every module has registered."""
         return []
+
+    def edge_cache(self) -> "Sequence[EdgeCacheRule]":
+        """GET routes whose responses are public and the same for every caller, so a CDN may share them.
+
+        See :mod:`codeleaf.common.http.edge_cache`. Most services have none.
+        """
+        return ()
 
     def start(self, ctx: ServiceContext) -> None:  # noqa: B027 - optional hook (Template Method)
         """Wire event subscriptions and background warm-up. Called last."""

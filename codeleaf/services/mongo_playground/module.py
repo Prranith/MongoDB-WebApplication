@@ -7,6 +7,7 @@ Publishes: MongoQueryExecuted, CollectionSchemaViewed.
 
 from __future__ import annotations
 
+from codeleaf.common.http.edge_cache import BUNDLED_DATA, EdgeCacheRule
 from codeleaf.common.kernel import ServiceContext, ServiceModule
 from codeleaf.common.ratelimit import RateRule
 from codeleaf.contracts.datasets import DatasetCatalog
@@ -59,6 +60,12 @@ class Module(ServiceModule):
             custom_limits=CustomCollectionLimits(config.max_custom_collections, config.max_custom_documents),
             schema_sample_size=config.schema_sample_size)
         ctx.rate_limiter.define(RATE_RULE, RateRule(burst=8, every=4, description="Playground queries (Mongo and SQL)"))
+
+    def edge_cache(self) -> tuple[EdgeCacheRule, ...]:
+        # The practice collections are bundled data, the same for everyone. Schema views stay
+        # uncached: each one is counted by analytics (CollectionSchemaViewed).
+        return (EdgeCacheRule(r"/api/v1/mongo/(collections|snippets)", BUNDLED_DATA),
+                EdgeCacheRule(r"/api/v1/mongo/collections/[^/]+/sample", BUNDLED_DATA))
 
     def routers(self, ctx: ServiceContext):
         return [build_router(self._service, ctx.rate_limiter)]

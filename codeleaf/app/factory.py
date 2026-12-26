@@ -18,6 +18,7 @@ from codeleaf import __version__
 from codeleaf.common.clock import Clock, SystemClock
 from codeleaf.common.config import AppSettings, Env
 from codeleaf.common.events import EventBus, InProcessEventBus
+from codeleaf.common.http.edge_cache import EdgeCacheMiddleware
 from codeleaf.common.http.errors import install_error_handlers
 from codeleaf.common.http.idempotency import IdempotencyMiddleware, MongoIdempotencyStore
 from codeleaf.common.http.middleware import (
@@ -149,7 +150,8 @@ def create_app(settings: AppSettings | None = None, *, services: Sequence[str] |
             app.include_router(router)
 
     # Middleware: the last added runs first (outermost). Order, outermost first:
-    # CORS -> correlation -> origin guard -> telemetry -> idempotency -> routes.
+    # CORS -> correlation -> origin guard -> telemetry -> idempotency -> edge cache -> routes.
+    app.add_middleware(EdgeCacheMiddleware, rules=[rule for module in platform.modules for rule in module.edge_cache()])
     app.add_middleware(IdempotencyMiddleware,
                        store=MongoIdempotencyStore(ctx.mongo.database(PLATFORM_DB)["idempotency_keys"], ctx.clock),
                        session_cookie=settings.session_cookie_name)

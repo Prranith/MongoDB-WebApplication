@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from codeleaf.common.http.edge_cache import BUNDLED_DATA, SLOW_CHANGING, EdgeCacheRule
 from codeleaf.common.kernel import ServiceContext, ServiceModule
 from codeleaf.services.classic_api.routes import build_routers
 
@@ -19,6 +20,12 @@ class Module(ServiceModule):
 
     def register(self, ctx: ServiceContext) -> None:
         """Nothing to build: the routes are stateless translations."""
+
+    def edge_cache(self) -> tuple[EdgeCacheRule, ...]:
+        # The classic twins of the v1 rules above (the in-process v1 call's headers are not passed on).
+        return (EdgeCacheRule(r"/api/(snippets|collections)", BUNDLED_DATA),
+                EdgeCacheRule(r"/api/sample/[^/]+", BUNDLED_DATA),
+                EdgeCacheRule(r"/api/auth/colleges", SLOW_CHANGING))
 
     def routers(self, ctx: ServiceContext) -> list[APIRouter]:
         return build_routers()

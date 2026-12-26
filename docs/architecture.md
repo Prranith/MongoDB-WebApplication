@@ -212,6 +212,32 @@ web/
   page routes (`/j/<id>`, `/meeting/<id>/<user>`, `/<student>/submission`,
   site pages, `/admin`) through a chain of resolvers in
   `codeleaf/services/web/application/resolvers.py`.
+* **Static delivery (CDN).** `web/` is never edited. The build
+  (`scripts/build_web.py build`, run by the Vercel build) writes `public/`,
+  which Vercel serves from its CDN without starting the function. That folder
+  holds every file of `web/`, plus pages rewritten by
+  `codeleaf/services/web/domain/optimize.py`:
+  * back-to-back local scripts become one bundle, in the same order and at
+    the same place in the page (3 script files for the app shell instead of 21);
+  * bundles and stylesheets are copied to `_b/<name>.<hash>.<ext>` and cached
+    for a year; images get `?v=<hash>`, so each image has one URL;
+  * the 1280 px emblem is replaced by a 512 px copy (`derived/`, made by
+    `build_web.py derive`) wherever it is shown, at 130 CSS px at most;
+  * URLs become absolute, so nested screens load files from the CDN too.
+
+  The build also writes one pre-rendered shell per fixed screen (`_shell/`).
+  `vercel.json`'s rewrites and headers are generated from `APP_ROUTES`,
+  `CONTENT_PAGES` and the cache policies (`build_web.py vercel`), and a test
+  keeps them in sync. These go to the function: `/j/<room>`,
+  `/meeting/<id>/<user>`, `/<student>/submission`, the API, and any path
+  without a file. The function renders the same optimized pages
+  (`SiteCache`), so both paths serve identical HTML. A test checks this.
+* **Edge-cached reads.** Public GETs that are the same for every caller are
+  shared by the CDN: bundled datasets, snippets, samples, SQL tables (1 day,
+  and a new deployment starts with an empty cache) and colleges (5 minutes).
+  A service declares them in `ServiceModule.edge_cache()`, and
+  `codeleaf/common/http/edge_cache.py` marks only 200 responses that set no
+  cookie. Schema views are left out because analytics counts each one.
 * **Telemetry and idempotency.** Request telemetry counts only `/api/v1/`
   calls, so a call that goes through the adapter is counted once. A duplicate
   write to a classic route waits for the first copy's answer and returns it,

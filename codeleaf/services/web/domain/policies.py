@@ -6,6 +6,8 @@ import mimetypes
 from pathlib import PurePosixPath
 from types import MappingProxyType
 
+from codeleaf.services.web.domain.optimize import BUILT_DIR
+
 IMMUTABLE = "public, max-age=31536000, immutable"
 SHORT = "public, max-age=300"
 REVALIDATE = "no-cache"
@@ -46,11 +48,11 @@ HTML_SECURITY_HEADERS = MappingProxyType({
 
 
 def cache_control(relative: PurePosixPath) -> str:
-    """Fingerprinted assets are immutable; code briefly cached; HTML always revalidated."""
+    """Fingerprinted files (``_b/``) and assets are immutable; code briefly cached; HTML always revalidated."""
     suffix = relative.suffix.lower()
     if suffix == ".html":
         return REVALIDATE
-    if relative.parts and relative.parts[0] == "assets":
+    if relative.parts and relative.parts[0] in ("assets", BUILT_DIR):
         return IMMUTABLE
     if suffix in {".js", ".mjs", ".css"}:
         return SHORT

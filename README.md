@@ -78,6 +78,7 @@ Prerequisites: Python 3.12+.
 ```bash
 pip install -r requirements.txt
 python run.py                     # http://127.0.0.1:8000, reloads on change
+python scripts/build_web.py build # optional: the static site Vercel serves from its CDN (public/)
 ```
 
 Without `MONGO_URI` every service uses an in-memory database, so nothing

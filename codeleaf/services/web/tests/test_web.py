@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -246,8 +247,9 @@ def test_the_repository_web_root_holds_the_copied_content() -> None:
 
     about = client.get("/about")
     assert about.status_code == 200
-    assert 'href="/site-pages/site-pages.css"' in about.text
-    assert client.get("/site-pages/site-pages.css").status_code == 200
+    stylesheet = re.search(r'href="(/_b/site-pages\.[0-9a-f]{12}\.css)"', about.text)
+    assert stylesheet and client.get(stylesheet.group(1)).status_code == 200
+    assert client.get("/site-pages/site-pages.css").status_code == 200  # the original URL still works
     assert "window.__CODELEAF_ROUTE" in client.get("/examportal").text
     assert client.get("/style.css").status_code == client.get("/admin").status_code == 200
     assert client.get("/assets/branding/codeleaf-emblem.png").status_code == 200
