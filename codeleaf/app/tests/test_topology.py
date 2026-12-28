@@ -167,3 +167,4 @@ def test_the_ignored_build_step_compares_with_the_last_deployment() -> None:
     for project in (WEB, *BACKENDS):
         script = files[f"{project.root}/ignore.sh"]
         assert '"${VERCEL_GIT_PREVIOUS_SHA:-HEAD^}" HEAD' in script
+        assert script.splitlines()[-1].startswith('[ "$VERCEL_GIT_PREVIOUS_SHA" != "$VERCEL_GIT_COMMIT_SHA" ] && ')
