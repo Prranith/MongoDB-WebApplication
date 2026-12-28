@@ -489,6 +489,9 @@ web/
   pages, scripts, styles and images never reach it: the CDN serves them from
   `public/` (section 5). Runtimes
   are precompiled at build time by `scripts/precompile_runtimes.py`.
+* **Data placement.** Databases can be spread over several MongoDB clusters by
+  workload (exam, job queue, per-request platform data, everything else):
+  `codeleaf/app/placement.py`, [architecture.md](architecture.md#data-placement).
 * **Statelessness.** All shared state lives in MongoDB. In-process state is
   only caches (`TTLCache` in `codeleaf/common/cache.py`, session lookups in
   `codeleaf/services/identity/application/sessions.py`), warm runtimes and

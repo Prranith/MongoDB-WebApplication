@@ -4,9 +4,15 @@ Each service owns its data and uses its own database (database-per-service),
 obtained with ``mongo.database("<name>")``. No service reads another service's
 database; cross-service data goes through contracts.
 
+Databases can be spread over several clusters (``routes``: database name ->
+connection string, from ``codeleaf/app/placement.py``). A database without a
+route lives on the default cluster (``MONGO_URI``). Each cluster gets one
+client, opened on first use, so an instance only connects to the clusters its
+requests touch.
+
 Without ``MONGO_URI`` (development and tests only, production refuses to
 start) every service shares one in-memory ``mongomock`` client, so the app
-behaves like a single cluster.
+behaves like a single cluster, and routes are ignored.
 
 Shared persistence policies live here too, so every store applies them the
 same way: :func:`unacknowledged` for fire-and-forget writes and
@@ -17,7 +23,7 @@ use instead of at start-up.
 from __future__ import annotations
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from pymongo import ASCENDING, WriteConcern
@@ -31,9 +37,11 @@ log = get_logger(__name__)
 
 
 class MongoProvider:
-    def __init__(self, uri: str = "", *, client: Any | None = None) -> None:
+    def __init__(self, uri: str = "", *, client: Any | None = None,
+                 routes: Mapping[str, str] | None = None) -> None:
         self._uri = uri
-        self._client = client
+        self._routes = {name: target for name, target in (routes or {}).items() if target and target != uri}
+        self._clients: dict[str, Any] = {} if client is None else {uri: client}
         self._lock = threading.Lock()
 
     @property
@@ -42,24 +50,52 @@ class MongoProvider:
 
     @property
     def client(self) -> Any:
-        if self._client is None:
-            with self._lock:
-                if self._client is None:
-                    self._client = self._connect()
-        return self._client
+        """The default cluster's client."""
+        return self._client_for(self._uri)
 
     def database(self, name: str) -> Database:
-        return self.client[name]
+        return self._client_for(self.uri_of(name))[name]
+
+    def uri_of(self, name: str) -> str:
+        """The connection string of the cluster that holds database ``name``."""
+        return self._uri if self.is_memory else self._routes.get(name, self._uri)
+
+    def clusters(self) -> list[tuple[str, Any]]:
+        """(label, client) of every cluster in use: ``default`` first, then each routed one, named
+        after the databases it holds. Opens the clients."""
+        if self.is_memory:
+            return [("default", self.client)]
+        targets: dict[str, list[str]] = {}
+        for name, target in sorted(self._routes.items()):
+            targets.setdefault(target, []).append(name)
+        return [("default", self.client)] + [("+".join(names), self._client_for(target))
+                                             for target, names in targets.items()]
+
+    def owns(self, client: Any, name: str) -> bool:
+        """Whether ``name`` lives on the cluster of this client (a stale copy elsewhere does not count)."""
+        return self._client_for(self.uri_of(name)) is client
 
     def ping(self) -> bool:
+        """True when every cluster in use answers."""
         try:
-            self.client.admin.command("ping")
+            for _, client in self.clusters():
+                client.admin.command("ping")
             return True
         except Exception:  # noqa: BLE001 - health probe
             return False
 
-    def _connect(self) -> Any:
-        if not self._uri:
+    def _client_for(self, uri: str) -> Any:
+        client = self._clients.get(uri)
+        if client is None:
+            with self._lock:
+                client = self._clients.get(uri)
+                if client is None:
+                    client = self._clients[uri] = self._connect(uri)
+        return client
+
+    @staticmethod
+    def _connect(uri: str) -> Any:
+        if not uri:
             import mongomock
 
             log.warning("mongo_in_memory", reason="MONGO_URI is not set")
@@ -67,13 +103,16 @@ class MongoProvider:
         from pymongo import MongoClient
 
         return MongoClient(
-            self._uri,
+            uri,
             tz_aware=True,
             appname="codeleaf",
             serverSelectionTimeoutMS=5000,
             connectTimeoutMS=5000,
             retryWrites=True,
             maxPoolSize=20,
+            # Serverless instances sit idle between bursts: hand idle connections back so the
+            # free tier's per-cluster connection limit is spent on instances that are busy.
+            maxIdleTimeMS=60_000,
         )
 
 

@@ -56,12 +56,26 @@ class MongoDatabaseProbe:
                 "connections": status.get("connections"), "opcounters": status.get("opcounters"),
                 "network": {k: (status.get("network") or {}).get(k) for k in ("bytesIn", "bytesOut", "numRequests")},
                 "uptimeSeconds": status.get("uptime"), "mem": status.get("mem")}
-        names = _quietly(client.list_database_names, []) or []
-        details["databases"] = [self._database(client[name]) for name in sorted(names)
-                                if name not in self.SKIP_DATABASES]
+        details["databases"] = self._databases()
         pool = _quietly(lambda: client.options.pool_options.max_pool_size, None)
         details["pool"] = {"maxPoolSize": pool if isinstance(pool, int) else None}
         return details
+
+    def _databases(self) -> list[dict[str, Any]]:
+        """Every database of every cluster in use, each listed on the cluster that holds it
+        (a copy left behind on another cluster, or sample data, is skipped)."""
+        found: list[dict[str, Any]] = []
+        clusters = _quietly(self._mongo.clusters, []) or []
+        for label, client in clusters:
+            names = _quietly(client.list_database_names, []) or []
+            for name in sorted(names):
+                if name in self.SKIP_DATABASES or not self._mongo.owns(client, name):
+                    continue
+                entry = self._database(client[name])
+                if len(clusters) > 1:
+                    entry["cluster"] = label
+                found.append(entry)
+        return found
 
     def _database(self, db: Any) -> dict[str, Any]:
         stats = _quietly(lambda: db.command("dbStats"), {}) or {}

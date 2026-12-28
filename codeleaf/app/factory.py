@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from codeleaf import __version__
+from codeleaf.app.placement import PLATFORM_DB, database_routes
 from codeleaf.common.clock import Clock, SystemClock
 from codeleaf.common.config import AppSettings, Env
 from codeleaf.common.events import EventBus, InProcessEventBus
@@ -38,7 +39,6 @@ from codeleaf.common.telemetry import FanOutRecorder, RequestLog
 
 log = get_logger(__name__)
 
-PLATFORM_DB = "codeleaf_platform"
 #: Request telemetry records the v1 API only. A classic ``/api/...`` request is
 #: recorded through the v1 call(s) it makes, with the signed-in user and the
 #: real route, so it is never counted twice.
@@ -92,7 +92,7 @@ def create_platform(settings: AppSettings | None = None, *, services: Sequence[s
     settings = settings or AppSettings.from_env(env)
     configure_logging(level=settings.log_level, json_logs=settings.json_logs)
     clock = clock or SystemClock()
-    mongo = mongo or MongoProvider(settings.mongo_uri)
+    mongo = mongo or MongoProvider(settings.mongo_uri, routes=database_routes(env))
     platform_db = mongo.database(PLATFORM_DB)
 
     limiter = RateLimiter(

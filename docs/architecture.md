@@ -307,3 +307,33 @@ browser ──> codeleaf (web: CDN, no function)
   too. Pointing the web project's Root Directory back at the repository
   root restores it.
 
+## Data placement
+
+Each service owns one database, so databases can live on different MongoDB
+clusters with no change inside the services. `codeleaf/app/placement.py`
+names which cluster holds each database, and `MongoProvider`
+(`codeleaf/common/persistence/mongo.py`) hands each service its database on
+that cluster. It opens one client per cluster, on first use.
+
+| Variable | Holds | Why separate |
+|---|---|---|
+| `MONGO_URI` | accounts and sessions, admin, meetings, notifications, room numbers, anything unlisted | permanent data |
+| `MONGO_URI_EXAM` | exam rooms and submissions, proctoring, exam media | a live exam's traffic |
+| `MONGO_URI_JOBS` | the run and grading queue | constant claims, leases and polls |
+| `MONGO_URI_PLATFORM` | request log, rate limits, idempotency keys, instance heartbeats, live settings, visitor counters | written on every request |
+
+Each cluster takes one workload, so an exam with hundreds of students cannot
+use up the connections or operations budget that sign-ins and meetings need,
+and each free-tier cluster brings its own storage, connection and throughput
+limits. An unset variable keeps its databases on the default cluster, so a
+single cluster still runs everything (local runs and tests do).
+
+Moving data: `scripts/mongo_move.py plan|copy|verify` copies the databases a
+newly set variable moves (indexes included, missing documents only, never
+deleting), so it can run again after the switch. The old copies stay until
+dropped, and unsetting the variable moves the app back. The admin console
+lists each database on the cluster that holds it. The health check pings
+every cluster. A new cluster must accept connections from anywhere
+(`0.0.0.0/0` in Atlas Network Access), because Vercel functions have no
+fixed IP.
+

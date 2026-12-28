@@ -103,6 +103,7 @@ reads its own settings in `codeleaf/services/<name>/config.py`.
 
 | Area | Variables |
 |---|---|
+| Data placement (optional) | `MONGO_URI_EXAM`, `MONGO_URI_JOBS`, `MONGO_URI_PLATFORM`: put those workloads on clusters of their own ([details](docs/architecture.md#data-placement)) |
 | Platform | `MONGO_URI`, `CODELEAF_SECRET_KEY`, `PUBLIC_APP_URL`, `CODELEAF_SERVICES`, `CORS_ORIGINS`, `RATE_LIMITS`, `LOG_LEVEL` |
 | Admin console | `ADMIN_EMAIL`, `ADMIN_PASSWORD_HASH`, `ADMIN_ROLE` |
 | E-mail | `MAIL_TRANSPORT` (`gmail_api`, `smtp`, `console`), `GMAIL_SENDER_EMAIL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `SMTP_PASSWORD` |
