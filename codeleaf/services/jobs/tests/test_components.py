@@ -39,14 +39,14 @@ class UnreachableStore:
 
 
 def _queue(store, registry: HandlerRegistry, clock: FrozenClock, *, db=None,
-           sleeper=lambda seconds: None) -> JobQueueService:
+           sleeper=lambda seconds: None, run_jobs: bool = True) -> JobQueueService:
     db = db if db is not None else mongomock.MongoClient(tz_aware=True)["jobs"]
     settings = QueueSettingsService(LiveSettingsStore(LiveSettings(db["settings"], "queue", clock=clock)),
                                     QueueSettings(), start_window_seconds=1)
     executor = HandlerExecutor(registry)
     ids = JobIdGenerator(clock)
     runner = JobRunner(store, MongoSerialLocks(db["locks"]), executor, clock)
-    drainer = Drainer(store, runner, settings, clock, WorkerTokens("test"))
+    drainer = Drainer(store, runner, settings, clock, WorkerTokens("test"), enabled=run_jobs)
     return JobQueueService(store, drainer, InlineRunner(executor, ids, clock), settings, registry, ids, clock,
                            sleeper=sleeper)
 
@@ -203,3 +203,30 @@ def test_a_store_outage_does_not_end_renewal() -> None:
     from codeleaf.services.jobs.application.lease import LeaseKeeper
     clock, _, _, locks, job = _running_job(serial_key=None)
     assert LeaseKeeper(UnreachableStore(), locks, clock).renew(job, worker="w1", lease_seconds=30)
+
+
+def test_a_deployment_that_does_not_run_jobs_leaves_them_queued_for_one_that_does() -> None:
+    """CODELEAF_RUN_JOBS=0 (a deployment without the code runtimes): polls and drains claim nothing."""
+    clock = FrozenClock()
+    registry = HandlerRegistry()
+    registry.register("test.echo", lambda ctx: {"ok": True})
+    db = mongomock.MongoClient(tz_aware=True)["jobs"]
+    store = open_job_stores(db["jobs"]).store
+    idle = _queue(store, registry, clock, db=db, run_jobs=False, sleeper=lambda seconds: clock.advance(seconds))
+
+    queued = idle.submit(JobSpec(kind="test.echo", payload={}, owner="user:u1"), wait_seconds=1)
+    assert queued.state is JobState.QUEUED
+    assert idle.drain(seconds=1) == 0
+    assert idle.poll(queued.id, owner="user:u1", seconds=1).state is JobState.QUEUED
+    assert db["jobs"].find_one({"_id": queued.id})["attempts"] == 0
+
+    worker = _queue(store, registry, clock, db=db)
+    assert worker.poll(queued.id, owner="user:u1").state is JobState.DONE
+
+
+def test_the_run_jobs_switch_is_read_from_the_environment() -> None:
+    from codeleaf.common.config import Env
+    from codeleaf.services.jobs.config import JobsConfig
+
+    assert JobsConfig.from_env(Env({})).run_jobs is True
+    assert JobsConfig.from_env(Env({"CODELEAF_RUN_JOBS": "0"})).run_jobs is False

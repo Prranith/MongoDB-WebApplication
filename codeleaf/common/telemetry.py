@@ -26,7 +26,10 @@ from codeleaf.common.clock import Clock, SystemClock
 from codeleaf.common.persistence.mongo import LazyIndexes, unacknowledged
 from codeleaf.common.request_stats import failure_groups, summarize
 
-INSTANCE_ID = f"{socket.gethostname()}:{os.getpid()}"
+#: Which deployment wrote a log row or heartbeat. ``CODELEAF_PROJECT`` names the Vercel project when the
+#: platform is split across several (deploy/<project>/api/index.py sets it), so rows stay attributable.
+INSTANCE_ID = ":".join(filter(None, (os.getenv("CODELEAF_PROJECT", "").strip(), socket.gethostname(),
+                                     str(os.getpid()))))
 ERROR_MAX = 300
 
 

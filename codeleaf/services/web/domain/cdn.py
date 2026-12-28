@@ -50,7 +50,7 @@ def static_rewrites() -> list[dict[str, str]]:
     return rewrites
 
 
-def vercel_routing(root_files: Iterable[str]) -> dict[str, Any]:
+def vercel_routing(root_files: Iterable[str], *, tail: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The ``routes`` of ``vercel.json``, in order.
 
     A route after the filesystem step reaches the function under its
@@ -61,7 +61,9 @@ def vercel_routing(root_files: Iterable[str]) -> dict[str, Any]:
     1. header rules (``continue``) for paths only static files answer;
     2. clean URLs -> their static page (content pages, ``/admin``, the app screens);
     3. ``filesystem``: any file of the built site;
-    4. everything else -> the function, carrying the requested path.
+    4. everything else -> the function, carrying the requested path; or ``tail``
+       instead (the split deployment sends it to the backend projects:
+       ``codeleaf/app/topology.py``).
 
     ``root_files`` are the names of the files directly in the web root (listed
     by name, so a header rule never matches a path the function answers).
@@ -87,8 +89,9 @@ def vercel_routing(root_files: Iterable[str]) -> dict[str, Any]:
     headers += [_header(re.escape(path), policies.REVALIDATE, html=True) for path in html_paths]
     pages = [{"src": _anchored(re.escape(rule["source"])), "dest": rule["destination"],
               "headers": _values(policies.REVALIDATE, html=True)} for rule in rewrites]
-    return {"routes": [*headers, *pages, {"handle": "filesystem"},
-                       {"src": "/(.*)", "dest": f"{FUNCTION_DESTINATION}?{ORIGINAL_PATH_PARAM}=$1"}]}
+    if tail is None:
+        tail = [{"src": "/(.*)", "dest": f"{FUNCTION_DESTINATION}?{ORIGINAL_PATH_PARAM}=$1"}]
+    return {"routes": [*headers, *pages, {"handle": "filesystem"}, *tail]}
 
 
 def _anchored(pattern: str) -> str:

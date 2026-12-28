@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "python3 ../../scripts/deploy_layout.py stage exam",
+  "ignoreCommand": "sh ignore.sh",
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "{codeleaf/**,web/**,runtimes/**}",
+      "maxDuration": 60
+    }
+  },
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "/api/index.py?__codeleaf_path=$1"
+    }
+  ]
+}

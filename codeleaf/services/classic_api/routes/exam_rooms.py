@@ -726,7 +726,7 @@ def _result_routes(router: APIRouter) -> None:
             "POST", "/jobs/drain", headers={"x-drain-secret": request.headers.get("x-grading-secret", "")})
         if not reply.ok:
             return _fail("Not found", 404)
-        return classic_ok({"graded": reply.body.get("ran", 0) if isinstance(reply.body, dict) else 0})
+        return classic_ok({"graded": reply.body.get("finished", 0) if isinstance(reply.body, dict) else 0})
 
     @router.post("/timer")
     async def timer(request: Request) -> JSONResponse:

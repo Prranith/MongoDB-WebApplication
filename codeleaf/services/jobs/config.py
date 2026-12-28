@@ -16,6 +16,9 @@ class JobsConfig:
     start_window_seconds: float = 10.0
     settings_refresh_seconds: float = 10.0
     drain_secret: str = field(default="", repr=False)
+    #: False in a deployment that must never run jobs (one without the code runtimes): its requests
+    #: then leave queued work to the deployments that run it, instead of claiming and failing it.
+    run_jobs: bool = True
 
     @classmethod
     def from_env(cls, env: Env) -> JobsConfig:
@@ -36,4 +39,5 @@ class JobsConfig:
             settings_refresh_seconds=env.float("JOBS_SETTINGS_REFRESH_SECONDS", default=10.0,
                                                minimum=1.0, maximum=300.0),
             drain_secret=env.str("JOBS_DRAIN_SECRET", "EXAM_GRADING_DRAIN_SECRET"),
+            run_jobs=env.bool("CODELEAF_RUN_JOBS", default=True),
         )

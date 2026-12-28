@@ -49,3 +49,9 @@ runtimes/jdk/
 runtimes/jdk-server/
 runtimes/build-report.json
 
+
+# Split deployment: what each project's Vercel build copies into deploy/<project>/ (scripts/deploy_layout.py stage)
+/deploy/*/codeleaf/
+/deploy/*/web/
+/deploy/*/runtimes/
+/deploy/web/public/

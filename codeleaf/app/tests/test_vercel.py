@@ -46,3 +46,18 @@ def test_the_app_answers_the_requested_route_through_the_entry_file() -> None:
     invite = client.get("/api/index.py?__codeleaf_path=j/12345678901")
     assert "window.__CODELEAF_INVITE" in invite.text
     assert client.get("/api/v1/health").status_code == 200  # local runs never carry the parameter
+
+
+def test_a_backend_project_hands_the_requested_path_and_the_carrier_is_only_removed() -> None:
+    """deploy/<project>/vercel.json routes everything to the function first: the path is already right."""
+    scope = restore(_scope("/api/exam/room/1", "a=1&__codeleaf_path=api/exam/room/1&b=2"))
+
+    assert scope["path"] == "/api/exam/room/1" and scope["raw_path"] == b"/api/exam/room/1"
+    assert scope["query_string"] == b"a=1&b=2"
+
+
+def test_the_app_sees_the_browsers_query_on_a_backend_project() -> None:
+    client = TestClient(OriginalPathMiddleware(Harness(services=["web"]).app))
+
+    invite = client.get("/j/12345678901?__codeleaf_path=j/12345678901")
+    assert invite.status_code == 200 and "window.__CODELEAF_INVITE" in invite.text

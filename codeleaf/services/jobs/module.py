@@ -53,7 +53,8 @@ class Module(ServiceModule):
         executor = HandlerExecutor(registry)
         ids = JobIdGenerator(ctx.clock)
         runner = JobRunner(repository, MongoSerialLocks(db["locks"]), executor, ctx.clock)
-        drainer = Drainer(repository, runner, settings, ctx.clock, WorkerTokens(_instance_id()))
+        drainer = Drainer(repository, runner, settings, ctx.clock, WorkerTokens(_instance_id()),
+                          enabled=config.run_jobs)
         self._queue = JobQueueService(repository, drainer, InlineRunner(executor, ids, ctx.clock), settings,
                                       registry, ids, ctx.clock)
         admin = JobsAdminService(repository, stores.stats, stores.admin, settings, registry, ctx.clock,

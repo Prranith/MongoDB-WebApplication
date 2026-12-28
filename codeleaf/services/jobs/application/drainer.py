@@ -28,7 +28,8 @@ class WorkerTokens:
 
 class Drainer:
     def __init__(self, store: JobStore, runner: JobRunner, settings: QueueSettingsService, clock: Clock,
-                 tokens: WorkerTokens) -> None:
+                 tokens: WorkerTokens, *, enabled: bool = True) -> None:
+        self._enabled = enabled
         self._store = store
         self._runner = runner
         self._settings = settings
@@ -39,8 +40,11 @@ class Drainer:
              exclude: set[str] | frozenset[str] = frozenset()) -> RunOutcome | None:
         """Run one job if a slot is free: ``prefer`` first, else the next in line.
 
-        Returns None when every slot is taken or nothing is runnable.
+        Returns None when every slot is taken, nothing is runnable, or this
+        deployment does not run jobs (``CODELEAF_RUN_JOBS=0``).
         """
+        if not self._enabled:
+            return None
         settings = self._settings.current()
         now = self._clock.now()
         if self._store.count_running(now=now) >= settings.slots:

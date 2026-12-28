@@ -479,8 +479,13 @@ web/
 
 ## 6. Deployment and scaling
 
-* **Serverless instances.** Vercel starts as many instances of the one
-  function as traffic needs (`maxDuration` 60 s in `vercel.json`). Static
+* **Projects.** Production is five Vercel projects: a static web project
+  that rewrites API paths, and four backends (core, exam, engine, collab)
+  that each run the whole app and serve one share of the paths
+  (`codeleaf/app/topology.py`; [architecture.md](architecture.md#deployment-topology)).
+  Each backend scales and cold-starts on its own; they share only MongoDB.
+* **Serverless instances.** Vercel starts as many instances of each backend's
+  function as traffic needs (`maxDuration` 60 s). Static
   pages, scripts, styles and images never reach it: the CDN serves them from
   `public/` (section 5). Runtimes
   are precompiled at build time by `scripts/precompile_runtimes.py`.

@@ -21,7 +21,8 @@ web/              Original browser application (classic scripts), served as-is
 docs/             This guide, the design document (design.md), API guidelines
 runtimes/         Sandbox runtime artifacts (CPython/Clang WASM, TeaVM)
 scripts/          Build-time scripts (runtime precompilation)
-api/index.py      Vercel entry point: `app = create_app()`
+api/index.py      Vercel entry point of the single-function deployment
+deploy/           One folder per Vercel project of the split deployment
 ```
 
 ## Services
@@ -242,4 +243,67 @@ web/
   calls, so a call that goes through the adapter is counted once. A duplicate
   write to a classic route waits for the first copy's answer and returns it,
   instead of answering 409.
+
+## Deployment topology
+
+Production is split across five Vercel projects, all built from this
+repository. `codeleaf/app/topology.py` is the single source of truth, and
+`scripts/deploy_layout.py write` generates each project's folder under
+`deploy/` from it (a test keeps them in sync).
+
+```
+browser ──> codeleaf (web: CDN, no function)
+              │  static files, pre-rendered shells
+              │  /api/exam/*, /api/jobs/<id>~tag, /api/v1/exams|proctoring|media|notifications|webhooks/*
+              ├──────────────> codeleaf-exam    (runs code: grading, exam runs)
+              │  /api/sandbox|query|sql|sample|snippets|collections|schema|jobs/*, /api/v1/executions|jobs|mongo|sql|datasets/*,
+              │  admin "drain queue" and "services"
+              ├──────────────> codeleaf-engine  (runs code: playground runs)
+              │  /api/meeting/*, /api/ai/*, /api/v1/meetings|assistant/*
+              ├──────────────> codeleaf-collab
+              │  everything else: /api/auth|admin|analytics/*, /api/v1/auth|users|colleges|room-ids|admin/*,
+              │  /j/<room>, /meeting/<id>/<user>, /<student>/submission, /reset-password
+              └──────────────> codeleaf-core
+                                    all four ──> one MongoDB (shared state)
+```
+
+* **Same app everywhere, traffic split by path.** Every backend runs
+  `create_app()` with every service. All state is in the shared MongoDB, so
+  in-process contracts, domain events, job handlers, room directories and the
+  rate-limit catalogue stay complete in each project. For example, deleting
+  a user in core still runs the exam and meeting clean-up in core, and an
+  exam ending in exam still sends its email from exam. No request calls
+  another project, so the split adds no network hop and no new failure mode.
+  What it buys: each project scales, cold-starts and fails independently
+  (a grading burst cannot slow meeting polls or sign-ins), and only exam and
+  engine ship the code runtimes, so core and collab bundles are small and
+  start fast.
+* **Rewrites between projects of one account are internal.** The backend
+  receives the visitor's IP (`x-forwarded-for`), the web host
+  (`x-forwarded-host`), the cookies and the query string unchanged, NDJSON
+  responses stream, and public cache headers are cached by the web project's
+  edge. So sessions (host-only cookies on the web domain), IP rate limits,
+  the origin guard and the edge-cached reads behave as on one domain.
+  Browsers and emailed links only ever use the web domain.
+* **Jobs.** Exam and engine have the code runtimes and run queued jobs, and
+  either can run any job. Core and collab set `CODELEAF_RUN_JOBS=0` and never
+  claim one. A job poll goes to a project that runs it: exam job ids carry a
+  `~tag`. The admin console's "drain queue" and "services" pages are routed
+  to engine, because they run jobs or report the runtimes.
+* **Per project.** `deploy/<project>/api/index.py` sets `CODELEAF_PROJECT`,
+  which prefixes instance ids in the admin console's request log and instance
+  list, and the job and pre-warm switches. `vercel.json` sends every request
+  to the function, and the build (`deploy_layout.py stage`) copies in what
+  the project ships. `ignore.sh` skips a build when a push changed nothing
+  the project uses. The admin console's deployment panel describes engine's
+  deployment, because its services page is served there.
+* **Configuration.** Every backend needs the production variables
+  (`MONGO_URI`, `AUTH_SECRET_KEY` with the same value everywhere, mail, QStash,
+  AI keys…). `scripts/vercel_env.py` writes a value to all of them at once.
+  `PUBLIC_APP_URL`/`APP_BASE_URL` stays the web domain, so emailed links and
+  the QStash exam-timer callback go through the web project.
+* **Single deployment.** The root `vercel.json` and `api/index.py` still
+  describe the whole platform as one function, which local runs and tests use
+  too. Pointing the web project's Root Directory back at the repository
+  root restores it.
 

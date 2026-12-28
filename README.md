@@ -36,7 +36,8 @@ web/                 Original browser app (classic scripts, no build step)
   js/                Feature scripts (exam, meeting, auth, workspace, ...)
   admin.html         Operations console
   site-pages/        Content pages
-api/index.py         Vercel entry point: app = create_app()
+api/index.py         Vercel entry point of the single-function deployment
+deploy/             One folder per Vercel project of the split deployment (generated)
 runtimes/            Sandbox runtime artifacts (CPython/Clang WASM, JDK)
 docs/                Architecture guide and API guidelines
 ```
@@ -114,9 +115,29 @@ Secrets are read from the environment only; never commit them.
 
 ## Deploy
 
-The repository deploys to Vercel as one Python function (`vercel.json` routes
-every path to `api/index.py`, which serves both the API and the browser app).
-Configure the environment variables above in the project settings and push.
+Production runs on five Vercel projects built from this repository, one per
+folder of `deploy/` (each project's Root Directory):
+
+| Project | Serves |
+|---|---|
+| `codeleaf` (web, `codeleaf-org.vercel.app`) | the static site from the CDN; rewrites every other path to a backend |
+| `codeleaf-core` | accounts, admin console, analytics, room numbers, `/j/<room>` and other dynamic pages |
+| `codeleaf-exam` | exam rooms, proctoring, exam media and emails, grading |
+| `codeleaf-engine` | code runs, Mongo/SQL playgrounds, datasets, job queue |
+| `codeleaf-collab` | meetings, AI editor assistant |
+
+Every backend runs the same app; only the traffic is split, so behaviour is
+the same as on one server. [docs/architecture.md](docs/architecture.md#deployment-topology)
+explains the design. The path table is `codeleaf/app/topology.py`; after
+changing it run `python scripts/deploy_layout.py write` (a test fails until you do).
+
+Push to `main` and every project deploys from it. A project skips the build
+when the push changed nothing it ships (`deploy/<project>/ignore.sh`).
+Backends need the production variables above. Set or rotate a secret on all
+of them at once with `python scripts/vercel_env.py set NAME` (`missing` lists
+gaps). The root `vercel.json` still describes the single-function deployment:
+setting the web project's Root Directory back to the repository root (and
+its framework to Python) restores it.
 
 ## License
 
