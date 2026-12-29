@@ -138,6 +138,7 @@ def test_backends_ship_what_they_need() -> None:
         assert "fastapi" in requirements and "pymongo" in requirements
         assert ("wasmtime==" in requirements) == project.runs_code
         assert "framework" not in config  # the project's own "python" preset, like the single deployment
+        assert config["regions"] == ["bom1"]  # next to the Atlas clusters (ap-south-1)
 
 
 def test_the_layout_script_knows_every_project_without_importing_the_app() -> None:

@@ -264,7 +264,8 @@ browser ──> codeleaf (web: CDN, no function)
               │  everything else: /api/auth|admin|analytics/*, /api/v1/auth|users|colleges|room-ids|admin/*,
               │  /j/<room>, /meeting/<id>/<user>, /<student>/submission, /reset-password
               └──────────────> codeleaf-core
-                                    all four ──> one MongoDB (shared state)
+                                    all four (Mumbai, bom1) ──> MongoDB Atlas (Mumbai), each database on
+                                    the cluster "Data placement" names (shared state)
 ```
 
 * **Same app everywhere, traffic split by path.** Every backend runs

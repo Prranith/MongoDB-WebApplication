@@ -44,6 +44,10 @@ DEPLOY_DIR = "deploy"
 PYTHON_VERSION = "3.12"
 #: How long one request may run in a backend (NDJSON runs and queue waits need up to ~40 s).
 MAX_DURATION = 60
+#: Where the backends' functions run: Mumbai, next to the MongoDB Atlas clusters (AWS ap-south-1) and the
+#: students. A request makes several database round trips (and a cold start dozens), so this keeps each one
+#: at a few milliseconds instead of ~200 ms across the world.
+REGION = "bom1"
 
 
 @dataclass(frozen=True)
@@ -165,6 +169,7 @@ def deployment_files(root_files: Iterable[str], requirements: str) -> dict[str, 
             "$schema": SCHEMA_URL,
             "buildCommand": f"python3 ../../scripts/deploy_layout.py stage {project.key}",
             "ignoreCommand": "sh ignore.sh",
+            "regions": [REGION],
             "functions": {"api/index.py": {"includeFiles": includes, "maxDuration": MAX_DURATION}},
             **backend_routing(),
         })
