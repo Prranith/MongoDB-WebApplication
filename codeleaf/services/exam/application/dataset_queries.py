@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from codeleaf.common import progress
 from codeleaf.common.errors import ValidationFailed
 from codeleaf.common.security import Principal
 from codeleaf.contracts.assessment import QuestionType
@@ -44,9 +45,12 @@ class DatasetQueries:
             ids = ids or list(question.query.dataset_ids)
         if not ids:
             raise ValidationFailed("Choose at least one dataset")
+        progress.report(0.03, "Loading the question's datasets", f"{len(ids)} dataset{'s' if len(ids) != 1 else ''}",
+                        "prepare")
         collections = self._loader.collections(viewer.exam, ids)
-        return self._engines.run(query_kind, query, collections,
-                                 limit=max(1, min(limit, MAX_STUDENT_ROWS))).to_view()
+        with progress.span(0.15, 1.0):
+            return self._engines.run(query_kind, query, collections,
+                                     limit=max(1, min(limit, MAX_STUDENT_ROWS))).to_view()
 
 
 def _query_kind(raw: str | None) -> QuestionType:

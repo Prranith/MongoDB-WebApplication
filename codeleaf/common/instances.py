@@ -17,6 +17,7 @@ import platform
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -25,7 +26,8 @@ from pymongo import DESCENDING
 from pymongo.collection import Collection
 
 from codeleaf.common.clock import Clock, SystemClock
-from codeleaf.common.persistence.mongo import LazyIndexes, unacknowledged
+from codeleaf.common.persistence.mongo import LazyIndexes, Outage, unacknowledged
+from codeleaf.common.request_stats import is_server_error
 from codeleaf.common.telemetry import INSTANCE_ID
 
 
@@ -209,19 +211,23 @@ class InstanceMonitor:
     HEARTBEAT_SECONDS = 20.0
     RECENT = timedelta(minutes=10)
     RETENTION = timedelta(hours=1)
+    #: What the "recent" counters cover: whether a server is failing is judged from these.
+    COUNTED_MINUTES = 5
 
     def __init__(self, collection: Collection, clock: Clock | None = None, *, probe: ProcessProbe | None = None,
-                 instance_id: str = INSTANCE_ID, region: str = "") -> None:
+                 instance_id: str = INSTANCE_ID, region: str = "", outage: Outage | None = None) -> None:
         self._collection = collection
         self._fast = unacknowledged(collection)
         self._indexes = LazyIndexes(collection, ttl=True,
                                     indexes=[([("lastSeen", DESCENDING)], {"name": "last_seen"})])
         self._clock = clock or SystemClock()
+        self._outage = outage or Outage(self._clock)
         self._probe = probe or ProcessProbe(self._clock)
         self._instance_id = instance_id
         self._region = region
         self._lock = threading.Lock()
         self._counters = {"requests": 0, "failures": 0, "serverErrors": 0, "totalMs": 0.0}
+        self._minutes: deque[list[int]] = deque(maxlen=self.COUNTED_MINUTES)   # [minute, requests, server errors]
         self._last_beat: float | None = None
 
     @property
@@ -229,13 +235,19 @@ class InstanceMonitor:
         return self._instance_id
 
     # RequestRecorder ----------------------------------------------------------
-    def record(self, *, status: int, duration_ms: float, **_: Any) -> None:
+    def record(self, *, status: int, duration_ms: float, error: str = "", **_: Any) -> None:
+        failed = is_server_error(status, error)
+        minute = int(self._clock.monotonic() // 60)
         with self._lock:
+            if not self._minutes or self._minutes[-1][0] != minute:
+                self._minutes.append([minute, 0, 0])
+            self._minutes[-1][1] += 1
+            self._minutes[-1][2] += failed
             self._counters["requests"] += 1
             self._counters["totalMs"] += float(duration_ms or 0)
             if status >= 400:
                 self._counters["failures"] += 1
-            if status >= 500:
+            if failed:
                 self._counters["serverErrors"] += 1
         self.heartbeat()
 
@@ -244,11 +256,15 @@ class InstanceMonitor:
         """This process, now."""
         with self._lock:
             counters = dict(self._counters)
+            oldest = int(self._clock.monotonic() // 60) - self.COUNTED_MINUTES
+            recent = [counted for counted in self._minutes if counted[0] > oldest]
         served = counters["requests"]
         return {
             "instance": self._instance_id, "region": self._region or "local", **self._probe.snapshot(),
             "requestsServed": served, "failuresServed": counters["failures"],
             "serverErrorsServed": counters["serverErrors"],
+            "recentRequests": sum(counted[1] for counted in recent),
+            "recentServerErrors": sum(counted[2] for counted in recent),
             "avgMs": round(counters["totalMs"] / served, 1) if served else None,
         }
 
@@ -272,11 +288,14 @@ class InstanceMonitor:
             if not force and self._last_beat is not None and now - self._last_beat < self.HEARTBEAT_SECONDS:
                 return
             self._last_beat = now
+        if self._outage.skip():
+            return
         try:
-            self._indexes.ensure()
             seen = self._clock.now()
             doc = {**self.snapshot(), "lastSeen": seen, "expireAt": seen + self.RETENTION}
             doc.pop("instance", None)
-            self._fast.replace_one({"_id": self._instance_id}, doc, upsert=True)
+            with self._outage.watch():
+                self._indexes.ensure()
+                self._fast.replace_one({"_id": self._instance_id}, doc, upsert=True)
         except Exception:  # noqa: BLE001 - heartbeats must never fail a request
             pass

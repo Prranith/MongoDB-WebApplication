@@ -65,6 +65,19 @@ class ExamSettings:
         return self.changed(changes)
 
 
+MAX_DURATION_MINUTES = _NUMBER_RANGES["duration_minutes"][1]
+
+
+def extended(settings: ExamSettings, minutes: int) -> ExamSettings:
+    """More time for a running exam (an administrator's action). Refused rather than cut short at the limit."""
+    total = settings.duration_minutes + minutes
+    if minutes < 1 or total > MAX_DURATION_MINUTES:
+        left = MAX_DURATION_MINUTES - settings.duration_minutes
+        raise ValidationFailed(f"An exam can last {MAX_DURATION_MINUTES} minutes at most; {left} more can be added",
+                               details={"field": "minutes", "maximum": max(0, left)})
+    return replace(settings, duration_minutes=total)
+
+
 def _clamp_number(name: str, value: Any) -> int:
     low, high, default = _NUMBER_RANGES[name]
     if isinstance(value, bool):

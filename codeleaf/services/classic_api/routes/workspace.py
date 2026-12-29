@@ -5,9 +5,9 @@
 | POST /api/sandbox/run         | POST /executions (JSON, or NDJSON progress on request)   |
 | GET  /api/sandbox/health      | GET  /executions/health                                  |
 | GET  /api/jobs/{job_id}       | GET  /jobs/{job_id}                                      |
-| POST /api/query               | POST /mongo/queries?format=extended                      |
+| POST /api/query               | POST /mongo/queries?format=extended (JSON or NDJSON)     |
 | GET  /api/sample/{collection} | GET  /mongo/collections/{name}/sample?format=extended    |
-| POST /api/sql/run             | POST /sql/queries                                        |
+| POST /api/sql/run             | POST /sql/queries (JSON or NDJSON)                       |
 | GET  /api/sql/tables          | GET  /sql/tables                                         |
 
 The classic API answered failed queries and programs with HTTP 200 and
@@ -24,18 +24,25 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import AsyncIterator
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 
-from codeleaf.services.classic_api.gateway import ClassicJSONResponse, V1Gateway, V1Reply, classic_error, classic_json
+from codeleaf.services.classic_api.gateway import (
+    ClassicJSONResponse,
+    V1Gateway,
+    V1Reply,
+    classic_error,
+    classic_json,
+    classic_stream,
+    wants_ndjson,
+)
 from codeleaf.services.classic_api.routes.exam_rooms import exam_job_answer
-from codeleaf.services.classic_api.routes.exam_shapes import split_job
+from codeleaf.services.classic_api.routes.exam_shapes import is_superseded, limit_facts, queue_place, split_job
 
-NDJSON = "application/x-ndjson"
 SAMPLE_PAGE = 50            # v1 sample page size; the classic route allowed up to 100
 MAX_SAMPLE = 100
 MAX_QUERY_RESULTS = 1000
@@ -47,11 +54,11 @@ QUERY_LABEL = "running queries"
 
 # Shaping (pure) -----------------------------------------------------------------------
 def rate_limit_body(error: dict[str, Any], label: str) -> tuple[dict[str, Any], int]:
-    details = error.get("details") if isinstance(error.get("details"), dict) else {}
-    wait = max(1, math.ceil(float(details.get("retryAfter") or 1)))
+    facts = limit_facts(error)
+    wait = max(1, math.ceil(float(facts.get("retryAfter") or 1)))
     message = f"You're {label} too fast. Please wait {wait} second{'s' if wait != 1 else ''} and try again."
-    body = {"status": "error", "code": "RATE_LIMITED", "error": message, "stderr": message, "retryAfter": wait,
-            "limit": {"rule": details.get("rule", "")}}
+    body = {"status": "error", "code": "RATE_LIMITED", "error": message, "stderr": message, **facts,
+            "retryAfter": wait}
     return body, wait
 
 
@@ -88,7 +95,7 @@ def queued(body: dict[str, Any]) -> dict[str, Any]:
     job = body.get("job") or {}
     answer = {"status": "queued", "job": job.get("state", "queued"), "jobId": job.get("id")}
     if job.get("state") != "running":
-        answer["position"] = job.get("position") or 0
+        answer.update({"position": 0, **queue_place(job)})
     return answer
 
 
@@ -178,6 +185,38 @@ def classic_query_error(message: str) -> str:
     return message
 
 
+Answer = tuple[int, dict[str, Any], dict[str, str]]     # status, classic body, extra headers
+
+
+def _query_refusal(status: int, body: Any, failed: Callable[[str], dict[str, Any]], default: str) -> Answer:
+    """A v1 error for a query: too fast (429), a query mistake (200 with ``status: error``) or a server error."""
+    error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    if status == 429 and error.get("code") == "RATE_LIMITED":
+        limited, wait = rate_limit_body(error, QUERY_LABEL)
+        return 429, limited, {"Retry-After": str(wait)}
+    if 400 <= status < 500:
+        return 200, failed(error.get("message") or default), {}
+    details = error.get("details") if isinstance(error.get("details"), dict) else {}
+    return status, {**details, "error": error.get("message") or "Request failed",
+                    "code": error.get("code") or "ERROR", "status": "error"}, {}
+
+
+def query_answer(status: int, body: Any, raw_query: str) -> Answer:
+    """A v1 answer to ``POST /mongo/queries`` in the classic shape."""
+    if 200 <= status < 300:
+        return 200, query_result(body, raw_query), {}
+    return _query_refusal(status, body, lambda message: query_error(classic_query_error(message), raw_query),
+                          "Query failed")
+
+
+def sql_answer(status: int, body: Any, *, sent_tables: bool) -> Answer:
+    """A v1 answer to ``POST /sql/queries`` in the classic shape."""
+    if 200 <= status < 300:
+        return 200, sql_result(body, sent_tables=sent_tables), {}
+    return _query_refusal(status, body, lambda message: {"status": "error", "error": classic_sql_error(message),
+                                                         "duration": 0.0}, "SQL execution failed")
+
+
 def health_report(body: dict[str, Any]) -> dict[str, Any]:
     report = {"status": body.get("status", "degraded"), "languages": body.get("languages", {}),
               "javaSandbox": body.get("javaSandbox"), "environment": {}, "totalMs": body.get("totalMs", 0)}
@@ -215,47 +254,6 @@ def _limited(reply: V1Reply, label: str) -> JSONResponse | None:
     return None
 
 
-# Streaming ------------------------------------------------------------------------------
-def _line(item: dict[str, Any]) -> bytes:
-    return (json.dumps(item, separators=(",", ":"), sort_keys=False) + "\n").encode()
-
-
-#: Languages whose classic runs streamed no progress beyond "Request received".
-SILENT_LANGUAGES = frozenset({"javascript", "js"})
-
-
-async def _classic_stream(chunks: AsyncIterator[bytes], language: str) -> AsyncIterator[bytes]:
-    """v1 NDJSON (``{"type":"result","status","body"}``) -> classic NDJSON (``httpStatus``, ``data``)."""
-    yield _line({"type": "progress", "percent": 2.0, "label": "Request received by the CodeLeaf server",
-                 "detail": "", "stage": "queued", "scope": "", "elapsedMs": 0})
-    buffer = b""
-    async for chunk in chunks:
-        buffer += chunk
-        while b"\n" in buffer:
-            raw, buffer = buffer.split(b"\n", 1)
-            line = _translate_line(raw, language)
-            if line:
-                yield line
-    line = _translate_line(buffer, language)
-    if line:
-        yield line
-
-
-def _translate_line(raw: bytes, language: str) -> bytes | None:
-    if not raw.strip():
-        return None
-    try:
-        item = json.loads(raw)
-    except ValueError:
-        return None
-    if item.get("type") != "result":
-        # The classic runtime reported progress only while preparing a runtime; JavaScript runs in
-        # the built-in QuickJS engine with nothing to prepare, so its bar showed just "received".
-        return None if language in SILENT_LANGUAGES else raw.strip() + b"\n"
-    status, data, _ = run_answer(int(item.get("status") or 200), item.get("body"), language)
-    return _line({"type": "result", "httpStatus": status, "data": data})
-
-
 def build_router() -> APIRouter:
     router = APIRouter(prefix="/api", tags=["classic"])
 
@@ -267,25 +265,9 @@ def build_router() -> APIRouter:
         payload = {"language": language or "python", "source": str(body.get("code") or ""),
                    "stdin": str(body.get("stdin") or ""), "filename": str(body.get("filename") or "")}
         gateway = V1Gateway(request)
-        if NDJSON in request.headers.get("accept", ""):
-            status, headers, chunks = await gateway.stream("POST", "/executions", json_body=payload,
-                                                            headers={"accept": NDJSON})
-            if NDJSON not in headers.get("content-type", ""):
-                raw = b"".join([chunk async for chunk in chunks])
-                try:
-                    v1_body = json.loads(raw) if raw else {}
-                except ValueError:
-                    v1_body = {}
-
-                async def single() -> AsyncIterator[bytes]:
-                    line = json.dumps({"type": "result", "status": status, "body": v1_body}).encode()
-                    async for item in _classic_stream(_once(line), language):
-                        yield item
-                stream = single()
-            else:
-                stream = _classic_stream(chunks, language)
-            return StreamingResponse(stream, media_type=NDJSON,
-                                     headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
+        if wants_ndjson(request):
+            return classic_stream(gateway, "/executions", payload,
+                                  lambda status, reply: run_answer(status, reply, language)[:2])
         reply = await gateway.call("POST", "/executions", json_body=payload)
         status, answer, extra = run_answer(reply.status, reply.body, language)
         return _answer(status, answer, extra)
@@ -321,7 +303,7 @@ def build_router() -> APIRouter:
             return classic_json(queued(reply.body))
         if reply.status == 404:
             return _answer(404, {"status": "error", "error": "Job not found"})
-        if reply.status == 409:
+        if is_superseded(reply.status, reply.body):
             return classic_json({"status": "superseded", "job": "superseded", "jobId": job_id,
                                  "supersededBy": None})
         limited = _limited(reply, RUN_LABEL)
@@ -334,7 +316,7 @@ def build_router() -> APIRouter:
 
     # MongoDB ----------------------------------------------------------------------------
     @router.post("/query")
-    async def query(request: Request) -> JSONResponse:
+    async def query(request: Request) -> Response:
         body = await _json_body(request)
         raw_query = str(body.get("query") or "").strip()
         if not raw_query:
@@ -346,17 +328,12 @@ def build_router() -> APIRouter:
         payload: dict[str, Any] = {"query": raw_query, "limit": _int(body.get("limit", 100), 100, 1, MAX_QUERY_RESULTS)}
         if collections:
             payload["collections"] = collections
-        reply = await V1Gateway(request).call("POST", "/mongo/queries", json_body=payload,
-                                              params={"format": "extended"})
-        if reply.ok:
-            return classic_json(query_result(reply.body, raw_query))
-        limited = _limited(reply, QUERY_LABEL)
-        if limited is not None:
-            return limited
-        if 400 <= reply.status < 500:
-            return classic_json(query_error(classic_query_error(reply.error.get("message") or "Query failed"),
-                                           raw_query))
-        return classic_error(reply, status="error")
+        gateway, params = V1Gateway(request), {"format": "extended"}
+        if wants_ndjson(request):
+            return classic_stream(gateway, "/mongo/queries", payload,
+                                  lambda status, reply: query_answer(status, reply, raw_query)[:2], params=params)
+        reply = await gateway.call("POST", "/mongo/queries", json_body=payload, params=params)
+        return _answer(*query_answer(reply.status, reply.body, raw_query))
 
     @router.get("/sample/{collection}")
     async def sample(collection: str, request: Request) -> JSONResponse:
@@ -380,7 +357,7 @@ def build_router() -> APIRouter:
 
     # SQL --------------------------------------------------------------------------------
     @router.post("/sql/run")
-    async def sql_run(request: Request) -> JSONResponse:
+    async def sql_run(request: Request) -> Response:
         body = await _json_body(request)
         script = str(body.get("query") or "")
         if not script.strip():
@@ -389,17 +366,12 @@ def build_router() -> APIRouter:
         payload: dict[str, Any] = {"query": script, "limit": _int(body.get("limit", 500), 500, 1, 1000)}
         if isinstance(tables, dict):
             payload["tables"] = tables
-        reply = await V1Gateway(request).call("POST", "/sql/queries", json_body=payload)
-        if reply.ok:
-            return classic_json(sql_result(reply.body, sent_tables=isinstance(tables, dict)))
-        limited = _limited(reply, QUERY_LABEL)
-        if limited is not None:
-            return limited
-        if 400 <= reply.status < 500:
-            return classic_json({"status": "error",
-                                 "error": classic_sql_error(reply.error.get("message") or "SQL execution failed"),
-                                 "duration": 0.0})
-        return classic_error(reply, status="error")
+        gateway, sent_tables = V1Gateway(request), isinstance(tables, dict)
+        if wants_ndjson(request):
+            return classic_stream(gateway, "/sql/queries", payload,
+                                  lambda status, reply: sql_answer(status, reply, sent_tables=sent_tables)[:2])
+        reply = await gateway.call("POST", "/sql/queries", json_body=payload)
+        return _answer(*sql_answer(reply.status, reply.body, sent_tables=sent_tables))
 
     @router.get("/sql/tables")
     async def tables(request: Request) -> JSONResponse:
@@ -409,7 +381,3 @@ def build_router() -> APIRouter:
         return classic_json(sql_tables(reply.body))
 
     return router
-
-
-async def _once(item: bytes) -> AsyncIterator[bytes]:
-    yield item

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 
 from codeleaf.app.testing import Harness
-from codeleaf.services.classic_api.routes.exam_rooms import custom_verdict, generated_outputs, python_type_names
+from codeleaf.services.classic_api.routes.exam_rooms import (
+    custom_verdict, generated_outputs, python_type_names, seconds_until)
 from codeleaf.services.classic_api.routes.exam_shapes import classic_question, v1_question
 
 SERVICES = ["room_registry", "jobs", "execution", "datasets", "grading", "media", "notification",
@@ -49,6 +51,20 @@ def test_new_room_id_plain_and_streamed(world) -> None:
     assert lines[-1]["type"] == "result" and lines[-1]["httpStatus"] == 200 and lines[-1]["data"]["roomId"]
     assert h.anonymous().post("/api/exam/new-room-id").json() == {"code": "AUTH_REQUIRED",
                                                                   "error": "Sign in to continue"}
+
+
+def test_new_room_id_says_how_long_to_wait_when_rate_limited() -> None:
+    h = Harness(SERVICES, settings={"rate_limits_enabled": True})
+    m = h.login_as("mentor-1")
+    limited = next(r for r in (m.post("/api/exam/new-room-id") for _ in range(100)) if r.status_code != 200)
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "RATE_LIMITED" and limited.json()["retryAfter"] > 0
+
+
+def test_reservation_time_left_never_goes_negative() -> None:
+    now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    assert seconds_until("2026-01-01T12:30:00Z", now) == 1800
+    assert seconds_until("2026-01-01T11:00:00Z", now) == seconds_until(None, now) == 0
 
 
 def test_create_validates_like_the_classic_api(world) -> None:

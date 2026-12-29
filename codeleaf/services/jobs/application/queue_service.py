@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
+from codeleaf.common import progress
 from codeleaf.common.clock import Clock
 from codeleaf.common.errors import NotFound
 from codeleaf.common.logging import get_logger
@@ -11,6 +13,7 @@ from codeleaf.contracts.jobs import JobSpec, JobState, JobView
 from codeleaf.services.jobs.application.drainer import Drainer
 from codeleaf.services.jobs.application.inline import InlineRunner
 from codeleaf.services.jobs.application.ports import DuplicateJob, JobStore, Sleeper, StoreUnavailable
+from codeleaf.services.jobs.application.pulse import WaitEstimator
 from codeleaf.services.jobs.application.registry import HandlerRegistry
 from codeleaf.services.jobs.application.runner import RunStatus
 from codeleaf.services.jobs.application.settings_service import QueueSettingsService
@@ -34,7 +37,7 @@ class JobQueueService:
 
     def __init__(self, store: JobStore, drainer: Drainer, inline: InlineRunner, settings: QueueSettingsService,
                  registry: HandlerRegistry, ids: JobIdGenerator, clock: Clock, *,
-                 sleeper: Sleeper = time.sleep) -> None:
+                 sleeper: Sleeper = time.sleep, estimator: WaitEstimator | None = None) -> None:
         self._store = store
         self._drainer = drainer
         self._inline = inline
@@ -43,6 +46,7 @@ class JobQueueService:
         self._ids = ids
         self._clock = clock
         self._sleep = sleeper
+        self._estimator = estimator
 
     # JobQueue ---------------------------------------------------------------
     def submit(self, spec: JobSpec, *, wait_seconds: float = 25.0) -> JobView:
@@ -98,6 +102,7 @@ class JobQueueService:
         slept = 0.0
         interval = self.MIN_POLL_SECONDS
         skip: set[str] = set()
+        waiting = _WaitReport(self._view, self._clock)
         while True:
             # Others' jobs are only started while this caller still has time.
             outcome = self._drainer.step(prefer=job.id, allow_others=self._clock.monotonic() < deadline,
@@ -112,6 +117,7 @@ class JobQueueService:
             if job.state.finished or remaining <= 0 or slept >= wait_seconds:
                 return self._view(job)
             if outcome is None or outcome.status is RunStatus.BUSY:
+                waiting.report(job)
                 pause = min(interval, remaining, wait_seconds - slept)
                 self._sleep(pause)
                 slept += pause
@@ -124,5 +130,42 @@ class JobQueueService:
         return job
 
     def _view(self, job: Job) -> JobView:
-        position = self._store.position(job) if job.state is JobState.QUEUED else None
-        return job_view(job, position=position)
+        if job.state is not JobState.QUEUED:
+            return job_view(job)
+        position = self._store.position(job)
+        estimate = self._estimator.seconds(position) if self._estimator else None
+        return job_view(job, position=position, estimated_wait_seconds=estimate)
+
+
+class _WaitReport:
+    """Tells the caller's progress stream where its waiting job stands, once per change.
+
+    Finding the place in the queue is a database query, so it is looked up every
+    ``PLACE_SECONDS`` and not on every pass of the waiting loop.
+    """
+
+    PLACE_SECONDS = 2.5
+
+    def __init__(self, view: Callable[[Job], JobView], clock: Clock) -> None:
+        self._view = view
+        self._clock = clock
+        self._place_due = float("-inf")
+        self._last: tuple[str, int | None] | None = None
+
+    def report(self, job: Job) -> None:
+        if not progress.active():
+            return
+        label, wait = "Running on the server", None
+        if job.state is JobState.QUEUED:
+            now = self._clock.monotonic()
+            if now < self._place_due:
+                return
+            self._place_due = now + self.PLACE_SECONDS
+            view = self._view(job)
+            ahead, wait = view.position or 0, view.estimated_wait_seconds
+            label = (f"Queued: {ahead} job{'' if ahead == 1 else 's'} ahead of yours" if ahead
+                     else "Queued: first in line")
+        if (label, wait) != self._last:
+            self._last = (label, wait)
+            progress.report(0.03, label, f"about {wait} s" if wait is not None else "", stage="queue",
+                            wait_seconds=wait)

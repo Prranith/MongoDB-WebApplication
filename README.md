@@ -8,12 +8,12 @@
 
 ## Features
 
-- **Workspace**: a browser IDE for Python, C, C++, Java, JavaScript, SQL and MongoDB, with files saved in the browser or opened straight from a local folder, previews for images, video, audio, PDF and PowerPoint, drag-and-drop and ZIP import/export, run history, search and a command palette.
+- **Workspace**: a browser IDE for Python, C, C++, Java, JavaScript, SQL and MongoDB, with files saved in the browser or opened straight from a local folder, previews for images, video, audio, PDF and PowerPoint, drag-and-drop and ZIP import/export, run history, search and a command palette. Every run shows the server's real stages as they happen.
 - **Database playgrounds**: MongoDB shell queries and SQL against bundled practice datasets (`elite`, `users`, `orders`, `inventory`, `shipments`), schema explorers, your own uploaded collections, and an SQL notebook.
-- **CodeLeaf AI**: review, explain or optimise the open file, with line notes and a reviewable suggested fix.
+- **CodeLeaf AI**: a coding assistant that answers questions about the open file or proposes changes, shown as a diff in the editor to keep or undo one by one.
 - **Proctored exams**: a paper builder (MCQ, coding with templates and hidden tests, MongoDB/SQL query questions), scheduling, a live monitor with violation tracking, automatic grading, a leaderboard, archives, result e-mails, and a "Your exams" desk for mentors.
-- **Meetings**: WebRTC video calls with screen share, chat, hand raise, host controls and editor-follow; the call stays docked while you work.
-- **Operations console** at `/admin`: server traffic charts, live instances, failure tables, users, exams (paper, media, datasets, jobs), meetings with event logs, jobs and a manual queue drain, live queue and rate-limit settings, request log and audit trail.
+- **Meetings**: WebRTC video calls with gallery and speaker views, screen and editor sharing, chat, reactions, hand raise and host controls; the call stays in a small window while you work.
+- **Operations console** at `/admin`, laid out like an IDE: live overview of servers, clusters and traffic; managing users, exams, students, meetings and the job queue; rate limits, fixed or following the load; feature switches, maintenance mode and announcements; request log, one event stream with the audit trail, and CSV exports.
 
 ## Architecture
 
@@ -31,10 +31,11 @@ codeleaf/            Backend (FastAPI)
   contracts/         Interfaces, DTOs and domain events shared between services
   services/          identity, notification, room_registry, jobs, execution, datasets,
                      mongo_playground, sql_playground, grading, exam, proctoring, media,
-                     meeting, assistant, analytics, admin, classic_api, web
-web/                 Original browser app (classic scripts, no build step)
-  js/                Feature scripts (exam, meeting, auth, workspace, ...)
-  admin.html         Operations console
+                     meeting, assistant, analytics, platform_controls, admin, classic_api, web
+web/                 Browser app (classic scripts, no build step)
+  js/                Feature scripts (exam, meeting, assistant, auth, workspace, ...)
+  css/               Shared IDE look (ide.css) and one stylesheet per screen
+  admin.html, admin/ Operations console
   site-pages/        Content pages
 api/index.py         Vercel entry point of the single-function deployment
 deploy/             One folder per Vercel project of the split deployment (generated)

@@ -27,6 +27,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 BUNDLED_DATA = "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400"
 #: Public data that changes slowly (the colleges list): shared for five minutes, like the server's own cache.
 SLOW_CHANGING = "public, max-age=0, s-maxage=300, stale-while-revalidate=60"
+#: Public data an administrator changes live (platform status): shared for seconds, so many visitors
+#: polling it cost one request while a change still shows quickly.
+LIVE_STATUS = "public, max-age=0, s-maxage=15, stale-while-revalidate=30"
 
 _CACHEABLE_METHODS = frozenset({"GET", "HEAD"})
 

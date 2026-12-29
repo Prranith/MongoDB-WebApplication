@@ -23,6 +23,7 @@ def build_mongo_stores(db: Database) -> ExamStores:
         editor=mongo_exams.MongoExamEditor(exams),
         dataset_links=mongo_exams.MongoDatasetLinks(exams),
         timers=mongo_exams.MongoTimerBookings(exams),
+        settlements=mongo_exams.MongoSettlementBookings(exams),
         seats=mongo_exams.MongoSeatLedger(exams),
         catalog=MongoExamCatalog(exams),
         participants=mongo_participants.MongoParticipantLookup(members),

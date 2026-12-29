@@ -198,3 +198,22 @@ def test_explicit_policy_and_none() -> None:
     executor, _, _ = build(quiet, prewarm="none")
     executor.prewarm()
     assert not quiet.prepared.wait(0.1)
+
+
+def test_the_last_stage_says_how_the_run_ended() -> None:
+    from codeleaf.common import progress
+    from codeleaf.services.execution.application.executor import _ending
+
+    ok, wrong = CaseResult(CaseStatus.OK), CaseResult(CaseStatus.OK, exit_code=1)
+    assert _ending([ok, wrong]) == ("Execution finished", "done")
+    assert _ending([CaseResult(CaseStatus.COMPILE_ERROR)] * 2) == ("Compilation failed", "error")
+    assert _ending([CaseResult(CaseStatus.UNAVAILABLE)]) == ("Execution could not be completed", "error")
+
+    executor, _, _ = build(FakeRunner(Language.PYTHON))
+    events: list[progress.ProgressEvent] = []
+    token = progress.activate(progress.ProgressReporter(sink=events.append))
+    try:
+        executor.execute(request())
+    finally:
+        progress.deactivate(token)
+    assert (events[-1].percent, events[-1].label, events[-1].stage) == (100, "Execution finished", "done")

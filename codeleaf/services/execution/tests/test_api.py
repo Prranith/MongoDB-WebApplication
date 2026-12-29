@@ -10,6 +10,7 @@ from codeleaf.common.cache import TTLCache
 from codeleaf.common.clock import FrozenClock
 from codeleaf.common.config import Env
 from codeleaf.common.errors import RateLimited
+from codeleaf.common.ratelimit import RateLimiter
 from codeleaf.app.testing import Harness
 from codeleaf.contracts.events import CodeExecuted
 from codeleaf.contracts.execution import CaseResult, CaseStatus, CodeExecutor, ExecutionRequest, Language
@@ -135,6 +136,7 @@ def test_ndjson_stream_ends_with_job_errors(harness: Harness, queue: InlineJobQu
 
 def test_runs_are_rate_limited(queue: InlineJobQueue, tmp_path: Path) -> None:
     harness = make(queue, tmp_path, settings={"rate_limits_enabled": True})
+    harness.container.resolve(RateLimiter).update(adaptive={"enabled": False})  # the declared limits, whatever the load
     statuses = [harness.client.post(URL, json=JS).status_code for _ in range(6)]
     assert statuses == [200] * 5 + [429]
 

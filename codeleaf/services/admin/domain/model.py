@@ -70,6 +70,7 @@ class AuditEntry:
     created_at: datetime
     metadata: dict[str, Any] = field(default_factory=dict)
     correlation_id: str = ""
+    id: str = ""   # given by the store
 
 
 @dataclass(frozen=True)

@@ -20,6 +20,7 @@ _ROLL = re.compile(r"^[A-Z0-9-]{3,20}$")
 _SECTION = re.compile(r"^[A-Z0-9-]{1,10}$")
 _STUDENT_ID = re.compile(r"^[0-9a-f]{12}$")
 REMOVED_BY_MENTOR = "Removed by mentor"
+REMOVED_BY_ADMIN = "Removed by an administrator"
 
 
 def is_student_id(value: str) -> bool:
@@ -57,7 +58,7 @@ class Removal:
     reason: str
     at: datetime
     keep_score: bool = False
-    by: str = "mentor"   # "mentor" | "proctoring" | "self"
+    by: str = "mentor"   # "mentor" | "proctoring" | "self" | "admin"
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,7 @@ class Participant:
     def require_active(self) -> None:
         """May still work on the paper (not removed, not finished)."""
         if self.removed is not None:
-            raise ParticipantRemoved(self.removed.reason)
+            raise ParticipantRemoved(self.removed.reason, self.removed.by)
         if self.finished:
             raise AlreadySubmitted()
 
@@ -127,7 +128,7 @@ class AdmissionPolicy:
         for record in matches:
             if record.account_id == account_id:
                 if record.removed is not None:
-                    raise ParticipantRemoved(record.removed.reason)
+                    raise ParticipantRemoved(record.removed.reason, record.removed.by)
                 if record.roll_no != form.roll_no:
                     raise IdentityMismatch("This account is already registered in this exam with another roll number")
                 existing = record

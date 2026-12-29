@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 from codeleaf.app.testing import Harness
-from codeleaf.services.classic_api.routes.workspace import queued, run_answer
+from codeleaf.services.classic_api.routes.exam_participants import error_outcome
+from codeleaf.services.classic_api.routes.exam_shapes import failure_body
+from codeleaf.services.classic_api.routes.workspace import queued, rate_limit_body, run_answer
 
 SERVICES = ["jobs", "execution", "datasets", "mongo_playground", "sql_playground", "analytics", "classic_api"]
 
@@ -126,7 +128,7 @@ def test_run_streams_classic_ndjson(client) -> None:
     assert response.headers["content-type"].startswith("application/x-ndjson")
     lines = [json.loads(line) for line in response.text.splitlines() if line.strip()]
     assert lines[0]["type"] == "progress" and lines[0]["percent"] == 2.0
-    assert len(lines) == 2  # like the classic app: only "received", then the result (no runtime to prepare)
+    assert [line.get("stage") for line in lines[:-1]] == ["queued", "validate", "prepare", "run", "done"]
     assert lines[-1] == {"type": "result", "httpStatus": 200, "data": {
         "status": "ok", "stdout": "5", "stderr": "", "code": 0, "output": "5", "engine": "quickjs"}}
 
@@ -141,11 +143,27 @@ def test_rate_limited_run_has_the_classic_shape(tmp_path: Path) -> None:
     assert "running code too fast" in body["error"] and int(limited.headers["Retry-After"]) == body["retryAfter"]
 
 
+def test_a_limited_answer_says_how_busy_the_platform_is_in_every_route_family() -> None:
+    error = {"code": "RATE_LIMITED", "message": "Wait", "details": {
+        "rule": "exam.run", "limit": {"burst": 3, "every": 10.0}, "retryAfter": 7.31, "level": "busy", "tightened": True}}
+    facts = {"code": "RATE_LIMITED", "status": "error", "level": "busy", "tightened": True,
+             "limit": {"rule": "exam.run", "burst": 3, "every": 10.0}}
+    workspace, wait = rate_limit_body(error, "running code")
+    mentor = failure_body(429, error)[1]
+    student = error_outcome(429, {"error": error})[1]
+
+    assert wait == workspace["retryAfter"] == 8 and mentor["retryAfter"] == student["retryAfter"] == 7.31
+    for body in (workspace, mentor, student):
+        assert {key: body[key] for key in facts} == facts
+
+
 def test_queued_and_error_shapes() -> None:
     assert queued({"job": {"id": "j1", "state": "queued", "position": 2}}) == {
         "status": "queued", "job": "queued", "jobId": "j1", "position": 2}
     assert queued({"job": {"id": "j1", "state": "running", "position": None}}) == {
         "status": "queued", "job": "running", "jobId": "j1"}
+    assert queued({"job": {"id": "j1", "state": "queued", "position": 2, "estimatedWaitSeconds": 9}}) == {
+        "status": "queued", "job": "queued", "jobId": "j1", "position": 2, "estimatedWaitSeconds": 9}
     status, body, _ = run_answer(202, {"job": {"id": "j1", "state": "queued", "position": 0}}, "python")
     assert status == 200 and body["status"] == "queued"
     status, body, _ = run_answer(500, {"error": {"code": "EXECUTION_EMPTY", "message": "none"}}, "python")

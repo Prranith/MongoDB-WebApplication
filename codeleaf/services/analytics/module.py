@@ -43,6 +43,6 @@ def _store(config: AnalyticsConfig, ctx: ServiceContext) -> AnalyticsStore:
         from codeleaf.services.analytics.infrastructure.upstash_store import UpstashAnalyticsStore
 
         return UpstashAnalyticsStore(config.upstash_url, config.upstash_token)
-    from codeleaf.services.analytics.infrastructure.mongo_store import MongoAnalyticsStore, prepare_analytics
+    from codeleaf.services.analytics.infrastructure.mongo_store import MongoAnalyticsStore
 
-    return MongoAnalyticsStore(prepare_analytics(ctx.mongo.database(config.database)))
+    return MongoAnalyticsStore(ctx.mongo.database(config.database))

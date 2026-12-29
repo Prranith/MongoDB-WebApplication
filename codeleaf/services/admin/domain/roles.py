@@ -10,6 +10,7 @@ from types import MappingProxyType
 class Permission(str, Enum):
     VIEW = "view"        # read every console section
     OPERATE = "operate"  # change state: sign users out, end exams, retune limits...
+    ADMINISTER = "administer"  # switch whole features or the platform off, erase records in bulk
 
 
 class Role(str, Enum):
@@ -32,7 +33,7 @@ class Role(str, Enum):
 
 
 _GRANTS: Mapping[Role, frozenset[Permission]] = MappingProxyType({
-    Role.SUPER_ADMIN: frozenset({Permission.VIEW, Permission.OPERATE}),
+    Role.SUPER_ADMIN: frozenset({Permission.VIEW, Permission.OPERATE, Permission.ADMINISTER}),
     Role.OPERATIONS_ADMIN: frozenset({Permission.VIEW, Permission.OPERATE}),
     Role.SUPPORT_ADMIN: frozenset({Permission.VIEW}),
     Role.AUDITOR: frozenset({Permission.VIEW}),

@@ -10,7 +10,10 @@ twice. Outcomes:
 
 Keys are scoped to the caller's session cookie (or trusted IP) plus method
 and path. Server errors, streamed responses, large bodies and responses that
-set a cookie are not stored, so they can be retried for real.
+set a cookie are not stored, so they can be retried for real. When the store
+itself fails (cluster down or full) the write runs without this protection:
+losing a student's answer is worse than running a retry twice. Store calls run
+off the event loop, so a slow cluster never holds up other requests.
 
 The store is a Strategy (:class:`MemoryIdempotencyStore`,
 :class:`MongoIdempotencyStore`) returning a typed :class:`Claim`; the
@@ -20,7 +23,6 @@ middleware dispatches on its :class:`ClaimState` through a handler table.
 from __future__ import annotations
 
 import asyncio
-
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -29,7 +31,8 @@ from enum import Enum
 from typing import Protocol
 
 from pymongo.collection import Collection
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -37,8 +40,11 @@ from codeleaf.common.clock import Clock, SystemClock, as_utc
 from codeleaf.common.config import DEFAULT_SESSION_COOKIE
 from codeleaf.common.http.envelope import error_body_for, is_classic_api, send_json
 from codeleaf.common.ids import sha256_hex
-from codeleaf.common.persistence.mongo import ensure_ttl_index
+from codeleaf.common.logging import get_logger
+from codeleaf.common.persistence.mongo import LazyIndexes, Outage
 from codeleaf.common.security import client_ip_of, session_token_of
+
+log = get_logger(__name__)
 
 _METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 MAX_STORED_BYTES = 512 * 1024
@@ -102,12 +108,18 @@ class MemoryIdempotencyStore:
 
 
 class MongoIdempotencyStore:
-    def __init__(self, collection: Collection, clock: Clock | None = None) -> None:
+    def __init__(self, collection: Collection, clock: Clock | None = None, *, outage: Outage | None = None) -> None:
         self._collection = collection
         self._clock = clock or SystemClock()
-        ensure_ttl_index(collection)
+        self._outage = outage or Outage(self._clock)
+        self._indexes = LazyIndexes(collection, ttl=True)
 
     def claim(self, key: str, fingerprint: str) -> Claim:
+        with self._outage.watch():
+            self._indexes.ensure()
+            return self._claim(key, fingerprint)
+
+    def _claim(self, key: str, fingerprint: str) -> Claim:
         now = self._clock.now()
         try:
             self._collection.insert_one({"_id": key, "state": ClaimState.PENDING.value, "fp": fingerprint,
@@ -117,7 +129,7 @@ class MongoIdempotencyStore:
             pass
         doc = self._collection.find_one({"_id": key})
         if doc is None:  # expired between insert and read
-            return self.claim(key, fingerprint)
+            return self._claim(key, fingerprint)
         if doc.get("fp") != fingerprint:
             return Claim(ClaimState.MISMATCH)
         if doc.get("state") == ClaimState.DONE.value:
@@ -125,16 +137,19 @@ class MongoIdempotencyStore:
                          StoredResponse(doc["status"], [tuple(h) for h in doc["headers"]], bytes(doc["body"])))
         if doc.get("expireAt") and as_utc(doc["expireAt"]) < now:  # abandoned claim
             self._collection.delete_one({"_id": key, "state": ClaimState.PENDING.value})
-            return self.claim(key, fingerprint)
+            return self._claim(key, fingerprint)
         return Claim(ClaimState.PENDING)
 
     def complete(self, key: str, response: StoredResponse) -> None:
-        self._collection.update_one({"_id": key}, {"$set": {
-            "state": ClaimState.DONE.value, "status": response.status, "headers": [list(h) for h in response.headers],
-            "body": response.body, "expireAt": self._clock.now() + DONE_TTL}})
+        with self._outage.watch():
+            self._collection.update_one({"_id": key}, {"$set": {
+                "state": ClaimState.DONE.value, "status": response.status,
+                "headers": [list(h) for h in response.headers], "body": response.body,
+                "expireAt": self._clock.now() + DONE_TTL}})
 
     def release(self, key: str) -> None:
-        self._collection.delete_one({"_id": key, "state": ClaimState.PENDING.value})
+        with self._outage.watch():
+            self._collection.delete_one({"_id": key, "state": ClaimState.PENDING.value})
 
 
 async def _in_progress(send: Send, _: StoredResponse | None, path: str) -> None:
@@ -153,12 +168,15 @@ CLASSIC_POLL_SECONDS = 0.1
 
 
 class IdempotencyMiddleware:
+    """``outage`` is the one the store reports to: while its cluster is out of reach, writes do not wait for it."""
+
     _REPLAY_HEADERS = {"content-type", "location"}
 
     def __init__(self, app: ASGIApp, *, store: IdempotencyStore,
-                 session_cookie: str = DEFAULT_SESSION_COOKIE) -> None:
+                 session_cookie: str = DEFAULT_SESSION_COOKIE, outage: Outage | None = None) -> None:
         self.app = app
         self.store = store
+        self.outage = outage or Outage()
         self.session_cookie = session_cookie
         #: What to answer instead of running the request, per claim outcome (CLAIMED runs it).
         self._answers: dict[ClaimState, Callable[[Send, StoredResponse | None, str], Awaitable[None]]] = {
@@ -170,13 +188,18 @@ class IdempotencyMiddleware:
             return
         headers = Headers(scope=scope)
         client_key = headers.get("idempotency-key", "").strip()
-        if not client_key or len(client_key) > 200:
+        if not client_key or len(client_key) > 200 or self.outage.skip():
             await self.app(scope, receive, send)
             return
 
         body, receive = await _buffer_body(receive)
         key = self._key_for(scope, client_key)
-        claim = self.store.claim(key, sha256_hex(body))
+        try:
+            claim = await run_in_threadpool(self.store.claim, key, sha256_hex(body))
+        except PyMongoError as exc:
+            log.warning("idempotency_store_failed", step="claim", error=str(exc)[:200])
+            await self.app(scope, receive, send)
+            return
         if claim.state is ClaimState.PENDING and is_classic_api(scope["path"]):
             claim = await self._wait_for_first_copy(key, sha256_hex(body))
         answer = self._answers.get(claim.state)
@@ -188,27 +211,38 @@ class IdempotencyMiddleware:
         try:
             await self.app(scope, receive, recorder)
         except Exception:
-            self.store.release(key)
+            await self._settle(key, None)
             raise
-        stored = recorder.storable_response(self._REPLAY_HEADERS)
-        if stored is not None:
-            self.store.complete(key, stored)
-        else:
-            self.store.release(key)
+        await self._settle(key, recorder.storable_response(self._REPLAY_HEADERS))
+
+    async def _settle(self, key: str, stored: StoredResponse | None) -> None:
+        """Keep the response for replays, or free the key. The client already has its answer, so a failure is only logged."""
+        try:
+            if stored is not None:
+                await run_in_threadpool(self.store.complete, key, stored)
+            else:
+                await run_in_threadpool(self.store.release, key)
+        except PyMongoError as exc:
+            log.warning("idempotency_store_failed", step="settle", error=str(exc)[:200])
 
     async def _wait_for_first_copy(self, key: str, fingerprint: str) -> Claim:
         """The classic API answered a concurrent duplicate like the first copy instead of 409.
 
         Waits (briefly) until the first copy is stored (replayed) or released
         (this copy then runs); still pending after the wait -> 409 as usual.
+        A look that fails tells nothing, so the first copy still counts as running.
         """
-        claim = Claim(ClaimState.PENDING)
-        for _ in range(int(CLASSIC_WAIT_SECONDS / CLASSIC_POLL_SECONDS)):
+        deadline = asyncio.get_running_loop().time() + CLASSIC_WAIT_SECONDS
+        while asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(CLASSIC_POLL_SECONDS)
-            claim = self.store.claim(key, fingerprint)
+            try:
+                claim = await run_in_threadpool(self.store.claim, key, fingerprint)
+            except PyMongoError as exc:
+                log.warning("idempotency_store_failed", step="wait", error=str(exc)[:200])
+                continue
             if claim.state is not ClaimState.PENDING:
-                break
-        return claim
+                return claim
+        return Claim(ClaimState.PENDING)
 
     def _key_for(self, scope: Scope, client_key: str) -> str:
         return sha256_hex("|".join([self._scope_of(scope), scope["method"], scope["path"], client_key]))
@@ -251,8 +285,9 @@ class _ResponseRecorder:
         await self._send(message)
 
     def storable_response(self, replay_headers: set[str]) -> StoredResponse | None:
-        """The response to keep for replays, or ``None`` (not storable, or a server error)."""
-        if not self._storable or self._status >= 500:
+        """The response to keep for replays, or ``None`` (not storable, a server error, or a
+        rate-limit refusal: nothing was done, so the same key may run once the wait is over)."""
+        if not self._storable or self._status >= 500 or self._status == 429:
             return None
         kept = [(k, v) for k, v in self._headers if k in replay_headers]
         return StoredResponse(self._status, kept, bytes(self._body))

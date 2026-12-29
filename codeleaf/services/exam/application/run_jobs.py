@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from codeleaf.common import progress
 from codeleaf.contracts.assessment import CodeTemplate, CodingKey, TemplateType
 from codeleaf.contracts.execution import CaseResult, Language
 from codeleaf.contracts.jobs import JobContext, JobRejected
@@ -71,9 +72,14 @@ class RunJobHandler:
         language = Language(payload.language)
         key = coding_key(question.coding)
         stdins = list(payload.stdins)
-        actual = self._grader.run_code(key, language, payload.code, stdins)
         editorial = question.coding.template(language).editorial_code
-        expected = self._grader.expected_outputs(key, language, editorial, stdins) if editorial.strip() else []
+        has_reference = bool(editorial.strip())
+        with progress.span(0.0, 0.5 if has_reference else 1.0, "Your code" if has_reference else ""):
+            actual = self._grader.run_code(key, language, payload.code, stdins)
+        expected = []
+        if has_reference:
+            with progress.span(0.5, 1.0, "Reference solution"):
+                expected = self._grader.expected_outputs(key, language, editorial, stdins)
         results = []
         for index, mine in enumerate(actual):
             reference = expected[index] if index < len(expected) else None

@@ -83,6 +83,11 @@ class SessionManager:
         session = self._sessions.delete(session_id)
         return session.user_id if session else None
 
+    def revoke(self, session_id: str) -> bool:
+        """End one session by its stored id (an operator's action); False when it is already gone."""
+        self._cache.invalidate(session_id)
+        return self._sessions.delete(session_id) is not None
+
     def revoke_user(self, user_id: str, *, keep_token: str | None = None) -> int:
         """End every session of ``user_id`` except the one for ``keep_token``."""
         keep = TokenDigests.session_id(keep_token) if keep_token else None

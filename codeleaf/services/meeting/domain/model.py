@@ -82,6 +82,9 @@ class Meeting:
     version: int = 0
     #: Set when an operator closed the room. A closed room stays visible (read-only) until it expires.
     ended_at: datetime | None = None
+    #: Browsers and accounts an administrator removed; they cannot come back (see ``Roster.expel``).
+    barred_peers: set[str] = field(default_factory=set)
+    barred_accounts: set[str] = field(default_factory=set)
 
     # Queries --------------------------------------------------------------
     @property
@@ -105,6 +108,9 @@ class Meeting:
 
     def is_creator_present(self) -> bool:
         return bool(self.creator_peer_id) and self.creator_peer_id in self.participants
+
+    def is_barred(self, peer: str, account_id: str) -> bool:
+        return peer in self.barred_peers or (bool(account_id) and account_id in self.barred_accounts)
 
     def peers_of_account(self, account_id: str) -> list[Participant]:
         return [p for p in self.participants.values() if p.account_id == account_id]

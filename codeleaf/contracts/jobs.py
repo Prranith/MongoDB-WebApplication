@@ -9,7 +9,7 @@ result inline; otherwise the caller gets a queued job to poll at
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum, IntEnum
 from typing import Any, Callable, Mapping, Protocol
 
@@ -62,6 +62,7 @@ class JobView:
     position: int | None = None
     created_at: datetime | None = None
     finished_at: datetime | None = None
+    estimated_wait_seconds: int | None = None  # while queued: when it should start, from now
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,19 @@ class JobsAdmin(Protocol):
 
     def retry(self, job_id: str, *, actor: str) -> dict[str, Any]: ...
 
+    def cancel(self, job_id: str, *, actor: str) -> dict[str, Any]:
+        """Stop a job that is still waiting: it ends as failed with code ``JOB_CANCELLED``. Raises ``Conflict``
+        once it has started (a running program is never cut off)."""
+
+    def cancel_waiting(self, *, kind: str = "", limit: int, actor: str) -> int:
+        """Cancel up to ``limit`` waiting jobs, oldest first; returns how many."""
+
+    def retry_failed(self, *, kind: str = "", limit: int, actor: str) -> int:
+        """Queue up to ``limit`` failed jobs again, newest first; returns how many."""
+
+    def purge_finished(self, *, older_than: timedelta, states: tuple[str, ...], limit: int, actor: str) -> int:
+        """Delete up to ``limit`` finished jobs (done, failed, superseded) that ended before then."""
+
     def settings(self) -> dict[str, Any]: ...
 
     def update_settings(self, changes: Mapping[str, Any], *, actor: str) -> dict[str, Any]: ...
@@ -136,4 +150,7 @@ def http_outcome(view: JobView) -> tuple[int, Any]:
         return error.status, {"error": {"code": error.code, "message": error.message}}
     if view.state is JobState.SUPERSEDED:
         return 409, {"error": {"code": "JOB_SUPERSEDED", "message": "A newer request replaced this one"}}
-    return 202, {"job": {"id": view.id, "state": view.state.value, "position": view.position}}
+    job: dict[str, Any] = {"id": view.id, "state": view.state.value, "position": view.position}
+    if view.estimated_wait_seconds is not None:
+        job["estimatedWaitSeconds"] = view.estimated_wait_seconds
+    return 202, {"job": job}

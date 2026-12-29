@@ -25,11 +25,15 @@ from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
 from codeleaf.common.persistence.mongo import ensure_index
+from codeleaf.services.identity.application.ports import UserQuestion
 from codeleaf.services.identity.domain.errors import AccountExists
 from codeleaf.services.identity.domain.model import Link, NewUser, Preferences, ProfileVisibility, User, UserStatus
 from codeleaf.services.identity.infrastructure.mongo_support import aware, object_id
 
 _SEARCH_FIELDS = ("name", "college", "bio")
+#: Sort name -> (field, direction). Ids grow with time, so they stand for the creation order.
+_SORTS = {"newest": ("_id", DESCENDING), "oldest": ("_id", ASCENDING), "name": ("name", ASCENDING),
+          "email": ("email", ASCENDING)}
 # Search results never carry secrets or large images beyond the avatar.
 _LIST_PROJECTION = {"passwordHash": 0, "cover": 0}
 
@@ -39,6 +43,8 @@ def prepare_users(collection: Collection) -> Collection:
     # Same key and options as the existing index, so no conflict in production.
     ensure_index(collection, [("email", ASCENDING)], unique=True, sparse=True)
     ensure_index(collection, [("status", ASCENDING)], name="status")
+    ensure_index(collection, [("createdAt", DESCENDING)], name="created_desc")
+    ensure_index(collection, [("name", ASCENDING), ("_id", ASCENDING)], name="name")
     return collection
 
 
@@ -82,6 +88,9 @@ class MongoUserRepository:
         result = self._users.update_one({"_id": oid}, {"$set": {"passwordHash": password_hash, "updatedAt": now}})
         return result.matched_count == 1
 
+    def set_email_verified(self, user_id: str, verified: bool, now: datetime) -> User | None:
+        return self._update(user_id, {"emailVerified": verified, "updatedAt": now})
+
     def set_status(self, user_id: str, status: UserStatus, now: datetime) -> User | None:
         return self._update(user_id, {"status": status.value, "updatedAt": now})
 
@@ -118,6 +127,42 @@ class MongoUserSearch:
         order = DESCENDING if newest_first else ASCENDING
         cursor = self._users.find(query, _LIST_PROJECTION).sort("_id", order).limit(limit)
         return [_to_user(doc) for doc in cursor]
+
+    def find(self, question: UserQuestion, *, after: tuple[str, str] | None, limit: int) -> list[User]:
+        field, order = _SORTS[question.sort]
+        conditions = self._conditions(question)
+        after_id = object_id(after[1]) if after else None
+        if after and after_id is not None:
+            step = "$gt" if order == ASCENDING else "$lt"
+            conditions.append({"_id": {step: after_id}} if field == "_id" else {
+                "$or": [{field: {step: after[0]}}, {field: after[0], "_id": {step: after_id}}]})
+        keys = [("_id", order)] if field == "_id" else [(field, order), ("_id", order)]
+        rows = self._users.find({"$and": conditions} if conditions else {}, _LIST_PROJECTION).sort(keys).limit(limit)
+        return [_to_user(doc) for doc in rows]
+
+    def count_matching(self, question: UserQuestion, *, limit: int) -> int:
+        conditions = self._conditions(question)
+        return self._users.count_documents({"$and": conditions} if conditions else {}, limit=limit)
+
+    @staticmethod
+    def _conditions(question: UserQuestion) -> list[dict[str, Any]]:
+        conditions: list[dict[str, Any]] = []
+        if question.status is not None:
+            conditions.append({"status": question.status.value})
+        if question.verified is not None:
+            conditions.append({"emailVerified": True if question.verified else {"$ne": True}})
+        if question.college:
+            conditions.append({"college": re.compile(f"^{re.escape(question.college)}$", re.IGNORECASE)})
+        if question.created_after:
+            conditions.append({"createdAt": {"$gte": question.created_after}})
+        if question.created_before:
+            conditions.append({"createdAt": {"$lt": question.created_before}})
+        if question.among is not None:
+            conditions.append({"_id": {"$in": [oid for oid in map(object_id, question.among) if oid is not None]}})
+        if question.text:
+            pattern = re.compile(re.escape(question.text), re.IGNORECASE)
+            conditions.append({"$or": [{field: pattern} for field in (*_SEARCH_FIELDS, "email")]})
+        return conditions
 
     def get_many(self, user_ids: list[str]) -> dict[str, User]:
         """List projection, like :meth:`search`: no password hash or cover image."""

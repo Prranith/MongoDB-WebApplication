@@ -16,7 +16,8 @@ def test_the_owner_follows_a_queued_job_until_its_result(jobs: Jobs) -> None:
 
     waiting = client.get(f"/api/v1/jobs/{view.id}")
     assert waiting.status_code == 202
-    assert waiting.json() == {"job": {"id": view.id, "state": "queued", "position": 0}}
+    assert waiting.json() == {"job": {"id": view.id, "state": "queued", "position": 0,
+                                       "estimatedWaitSeconds": 2}}  # one slot, no recent run times to go by
 
     jobs.free_slots()
     done = client.get(f"/api/v1/jobs/{view.id}")  # the poll itself runs the job

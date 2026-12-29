@@ -50,7 +50,7 @@ def test_signed_out_callers_are_still_rate_limited() -> None:
     harness, _ = make(lambda r: groq_reply(json.dumps(REVIEW)), {"GROQ_API_KEY": "k"},
                       settings={"rate_limits_enabled": True})
     client = harness.anonymous()
-    codes = [client.post(URL, json={"code": "x"}).status_code for _ in range(5)]
+    codes = [client.post(URL, json={"code": "x"}).status_code for _ in range(12)]
     assert codes[:3] == [200, 200, 200] and 429 in codes
 
 
@@ -163,5 +163,6 @@ def test_input_limits() -> None:
 
 def test_reviews_are_rate_limited() -> None:
     _, client = make(lambda r: groq_reply("{}"), {"GROQ_API_KEY": "k"}, settings={"rate_limits_enabled": True})
-    statuses = [client.post(URL, json={"code": "print(1)"}).status_code for _ in range(4)]
-    assert statuses == [200, 200, 200, 429]
+    # How many pass depends on the load (see common/load.py): at least the declared burst, never unlimited.
+    statuses = [client.post(URL, json={"code": "print(1)"}).status_code for _ in range(12)]
+    assert statuses[:3] == [200, 200, 200] and statuses[-1] == 429

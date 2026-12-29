@@ -68,7 +68,7 @@ class FaviconResolver:
 
 
 class AdminResolver:
-    """``/admin`` -> the admin console page; ``/admin/<file>`` -> that file of the web root."""
+    """``/admin`` -> the admin console page; ``/admin/<file>`` -> that file of ``admin/`` or the web root."""
 
     def resolve(self, path: RequestPath, files: StaticFiles) -> Resolution | None:
         rest = path.under(ADMIN_PREFIX)
@@ -76,9 +76,10 @@ class AdminResolver:
             return None
         if rest.is_root:
             return Resolution.file(ADMIN_SHELL) if files.find(ADMIN_SHELL) else Resolution.not_built()
-        if rest.segments[0] == "api" or not files.find(rest.relative):
+        if rest.segments[0] == "api":
             return Resolution.not_found()
-        return Resolution.file(rest.relative)
+        found = next((file for file in (ADMIN_PREFIX / rest.relative, rest.relative) if files.find(file)), None)
+        return Resolution.file(found) if found else Resolution.not_found()
 
 
 class AppRouteResolver:
@@ -186,6 +187,6 @@ class ShellFallbackResolver:
 
 def default_chain(kind_of: RoomKindLookup | None = None, site: SiteLookup | None = None) -> tuple[Resolver, ...]:
     # Nested assets come before the nested screens, which would otherwise read ``style.css`` as an id.
-    return (BuiltAssetResolver(site), ContentPageResolver(), FaviconResolver(), AdminResolver(), AppRouteResolver(), ExistingFileResolver(),
-            NestedShellAssetResolver(), SubmissionResolver(), MeetingRoomResolver(), InviteResolver(kind_of),
-            ShellFallbackResolver())
+    return (BuiltAssetResolver(site), ContentPageResolver(), FaviconResolver(), AdminResolver(), AppRouteResolver(),
+            ExistingFileResolver(), NestedShellAssetResolver(), SubmissionResolver(), MeetingRoomResolver(),
+            InviteResolver(kind_of), ShellFallbackResolver())

@@ -1,7 +1,8 @@
 """Authentication and authorization for every console endpoint.
 
 ``Depends(guard.viewer)`` admits any signed-in administrator;
-``Depends(guard.operator)`` additionally needs a role that may change state.
+``Depends(guard.operator)`` additionally needs a role that may change state;
+``Depends(guard.super_admin)`` one that may act on the whole platform.
 Every non-GET request must carry ``X-CSRF-Token`` matching the session.
 """
 
@@ -75,6 +76,9 @@ class AdminGuard:
 
     def operator(self, request: Request) -> AdminActor:
         return self._authorize(request, Permission.OPERATE)
+
+    def super_admin(self, request: Request) -> AdminActor:
+        return self._authorize(request, Permission.ADMINISTER)
 
     def _authorize(self, request: Request, permission: Permission) -> AdminActor:
         actor = self.authenticated(request).actor

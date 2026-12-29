@@ -3,7 +3,8 @@ latency and failure groups. No I/O; :class:`codeleaf.common.telemetry.RequestLog
 feeds these with rows it read from MongoDB.
 
 Rows are dicts with ``at`` (aware datetime), ``status``, ``ms``, ``method``,
-``route``, ``subject`` and optionally ``error``.
+``route``, ``subject`` and optionally ``error``. Refusals by an administrator's
+switch count as failures, not as server errors.
 """
 
 from __future__ import annotations
@@ -36,6 +37,21 @@ def percentile(sorted_values: Sequence[float], fraction: float) -> float | None:
 
 def route_name(row: Mapping[str, Any]) -> str:
     return f"{row.get('method', '')} {row.get('route', '?')}".strip()
+
+
+#: Codes of refusals an administrator asked for. They answer 503, but nothing is wrong with the server.
+DELIBERATE_REFUSALS = ("FEATURE_DISABLED",)
+#: The same rule for a database query on the recorded error.
+REFUSAL_PATTERN = rf"^({'|'.join(DELIBERATE_REFUSALS)})(:|$)"
+
+
+def is_server_error(status: int, error: Any = "") -> bool:
+    """Whether an answer means the server failed; ``error`` is its recorded ``"CODE: message"``."""
+    return status >= 500 and str(error or "").split(":", 1)[0] not in DELIBERATE_REFUSALS
+
+
+def _server_errors(rows: Iterable[Mapping[str, Any]]) -> int:
+    return sum(1 for r in rows if is_server_error(_status(r), r.get("error")))
 
 
 def _aware(moment: Any) -> datetime | None:
@@ -83,7 +99,7 @@ def timeline(rows: Iterable[Mapping[str, Any]], *, since: datetime, until: datet
             "t": iso(datetime.fromtimestamp(start, UTC)),
             "requests": len(members),
             "failures": sum(1 for s in statuses if s >= 400),
-            "serverErrors": sum(1 for s in statuses if s >= 500),
+            "serverErrors": _server_errors(members),
             "avgMs": round(sum(durations) / len(durations), 1) if durations else None,
             "p95Ms": percentile(durations, 0.95),
         })
@@ -127,7 +143,7 @@ def summarize(rows: Sequence[Mapping[str, Any]], *, window_seconds: int, since: 
         "requestsPerMinute": round(total / max(1.0, window_seconds / 60), 2),
         "failures": failures,
         "clientErrors": sum(1 for s in statuses if 400 <= s < 500),
-        "serverErrors": sum(1 for s in statuses if s >= 500),
+        "serverErrors": _server_errors(rows),
         "rateLimited": sum(1 for s in statuses if s == 429),
         "errorRate": round(failures / total * 100, 2) if total else 0.0,
         "avgMs": round(sum(durations) / total, 1) if total else None,
@@ -169,7 +185,7 @@ def failure_groups(rows: Iterable[Mapping[str, Any]], *, limit: int = 50) -> dic
         caller = callers.setdefault(subject, {"subject": subject, "count": 0, "serverErrors": 0,
                                               "clientErrors": 0, "last": at, "lastError": error})
         caller["count"] += 1
-        caller["serverErrors" if status >= 500 else "clientErrors"] += 1
+        caller["serverErrors" if is_server_error(status, error) else "clientErrors"] += 1
         if at >= caller["last"]:
             caller["last"], caller["lastError"] = at, error or caller["lastError"]
         key = (route_name(row), status)

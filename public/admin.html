@@ -4,62 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>CodeLeaf Admin Console</title>
+  <meta name="color-scheme" content="dark">
+  <title>CodeLeaf admin</title>
   <link rel="icon" href="/_b/emblem-512.ef8ffd5c0461.png">
-  <link rel="stylesheet" href="/_b/admin.2c86ae466afa.css">
+  <link rel="stylesheet" href="/_b/ide.cefd41e227d9.css">
+  <link rel="stylesheet" href="/_b/admin.4dec1b4e2c20.css">
 </head>
 <body>
-  <div id="login" class="login hidden">
-    <form id="login-form" class="login-card" autocomplete="on">
-      <div class="brand"><img src="/_b/emblem-512.ef8ffd5c0461.png" alt=""><span>CodeLeaf <b>Admin</b></span></div>
-      <h1>Administrator sign in</h1>
-      <p class="muted">Restricted console. Credentials are verified on the server.</p>
-      <label>Email<input id="login-email" type="email" autocomplete="username" required></label>
-      <label>Password<input id="login-password" type="password" autocomplete="current-password" required></label>
-      <button class="btn primary" type="submit">Sign in</button>
-      <p id="login-error" class="error" role="alert"></p>
-    </form>
-  </div>
-
-  <div id="app" class="app hidden">
-    <aside class="side">
-      <div class="brand"><img src="/_b/emblem-512.ef8ffd5c0461.png" alt=""><span>CodeLeaf <b>Admin</b></span></div>
-      <nav id="nav">
-        <a data-view="overview" href="#overview">Overview</a>
-        <a data-view="users" href="#users">Users</a>
-        <a data-view="exams" href="#exams">Exam rooms</a>
-        <a data-view="meetings" href="#meetings">Meeting rooms</a>
-        <a data-view="queue" href="#queue">Execution queue</a>
-        <a data-view="requests" href="#requests">Requests &amp; failures</a>
-        <a data-view="services" href="#services">Services</a>
-        <a data-view="audit" href="#audit">Audit log</a>
-      </nav>
-      <div class="side-foot">
-        <div id="who" class="muted small"></div>
-        <button id="logout" class="btn ghost small">Sign out</button>
-      </div>
-    </aside>
-    <main class="main">
-      <header class="top">
-        <h1 id="title">Overview</h1>
-        <div class="top-actions">
-          <span id="stamp" class="muted small"></span>
-          <label class="toggle small"><input id="auto" type="checkbox" checked> Live (5s)</label>
-          <button id="refresh" class="btn small">Refresh</button>
-        </div>
-      </header>
-      <section id="view" class="view"></section>
+  <img id="emblem" src="/_b/emblem-512.ef8ffd5c0461.png" alt="" hidden>
+  <noscript><p class="empty">The admin console needs JavaScript.</p></noscript>
+  <div id="app" hidden>
+    <header id="bar"></header>
+    <nav id="rail" aria-label="Areas"></nav>
+    <aside id="side" aria-label="Explorer"></aside>
+    <div id="side-grip" class="grip" role="separator" aria-orientation="vertical" aria-label="Explorer width" tabindex="0"></div>
+    <main id="work">
+      <div id="tabs" role="tablist" aria-label="Open tabs"></div>
+      <div id="panes"></div>
     </main>
+    <div id="panel-grip" class="grip" role="separator" aria-orientation="horizontal" aria-label="Panel height" tabindex="0"></div>
+    <section id="panel" aria-label="Latest activity"></section>
+    <footer id="status"></footer>
+    <div id="scrim"></div>
   </div>
-
-  <div id="drawer" class="drawer hidden" role="dialog" aria-modal="true">
-    <div class="drawer-panel">
-      <header><h2 id="drawer-title"></h2><button id="drawer-close" class="btn ghost small" aria-label="Close">✕</button></header>
-      <div id="drawer-body" class="drawer-body"></div>
-    </div>
-  </div>
-  <div id="tip" class="tip hidden"></div>
-  <div id="toasts" class="toasts" aria-live="polite"></div>
-  <script src="/_b/admin.b587a2030b95.js"></script>
+  <div id="notices" aria-live="polite"></div>
+  <script src="/_b/app.f91a31c3d21a.js"></script>
 </body>
 </html>

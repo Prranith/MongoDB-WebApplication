@@ -96,8 +96,8 @@ def test_create_with_reservation_and_status(harness: Harness) -> None:
 
     status = client.get(f"/api/meeting/status/{body['roomId']}").json()
     assert sorted(status) == ["activeAt", "createdAt", "endedAt", "endedBy", "hostPeerId", "isHost", "isOpen",
-                              "participantCount", "roomId", "roomTitle", "status"]
-    assert status["isOpen"] is True and status["participantCount"] == 0
+                              "participantCount", "participants", "roomId", "roomTitle", "status"]
+    assert status["isOpen"] is True and status["participantCount"] == 0 and status["participants"] == []
 
 
 def test_join_peers_events_and_errors(harness: Harness) -> None:
@@ -113,6 +113,9 @@ def test_join_peers_events_and_errors(harness: Harness) -> None:
 
     status = host.get(f"/api/meeting/status/{room}", params={"peerId": "p-host"}).json()
     assert status["isHost"] is True and status["hostPeerId"] == "p-host" and status["participantCount"] == 2
+    assert [p["peerId"] for p in status["participants"]] == ["p-host", "p-g"] and status["participants"][1]["name"] == "Gus"
+    outside = host.get(f"/api/meeting/status/{room}").json()
+    assert outside["participants"] == [] and outside["participantCount"] == 2   # the roster is for members only
 
     chat = guest.post("/api/meeting/event", json={"roomId": room, "peerId": "p-g", "eventType": "chat",
                                                   "payload": {"from": "Gus", "message": "hi", "targetPeerId": None,
@@ -188,4 +191,4 @@ def test_operator_closed_room_reports_closed_and_refuses_joins(harness: Harness)
     assert status["isOpen"] is False and status["endedAt"] and status["endedBy"] == ""
     joined = guest.post("/api/meeting/join", json={"roomId": room, "participantName": "Gus", "peerId": "p-g"})
     assert joined.status_code == 400
-    assert joined.json() == {"status": "error", "error": "Meeting ended by the host"}
+    assert joined.json() == {"status": "error", "error": "Meeting ended by the host", "code": "MEETING_ENDED"}

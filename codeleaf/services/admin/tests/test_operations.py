@@ -79,6 +79,29 @@ def test_rate_limits_can_be_retuned_live_and_show_blocked_callers() -> None:
     assert admin.write("PATCH", "/api/v1/admin/rate-limits", json={}).status_code == 422
 
 
+def test_the_load_settings_and_reading_are_shown_changed_reset_and_audited() -> None:
+    harness = console(settings={"rate_limits_enabled": True})
+    admin = Console(harness)
+    path = "/api/v1/admin/rate-limits"
+    view = admin.get(path).json()
+
+    assert view["adaptive"]["enabled"] is True and view["adaptive"]["limits"]["floor"] == {"min": 0.25, "max": 1.0}
+    assert set(view["load"]) == {"available", "level", "multiplier", "pressure", "cause", "signals", "measuredAt"}
+    assert view["effective"]["admin.login"] == {"burst": 6, "every": 50.0, "adaptive": False}
+
+    patched = admin.write("PATCH", path, json={"adaptive": {"floor": 0.8, "enabled": False}})
+    assert patched.status_code == 200
+    assert patched.json()["adaptive"]["floor"] == 0.8 and patched.json()["load"]["multiplier"] == 1.0
+    trail = admin.get("/api/v1/admin/audit").json()["admin"]
+    entry = next(row for row in trail if row["action"] == "rate_limits.update")
+    assert entry["metadata"]["adaptive"] == {"floor": 0.8, "enabled": False}
+
+    for bad in ({"floor": 5}, {"nope": 1}, {"busyAbove": 0.1}):
+        assert admin.write("PATCH", path, json={"adaptive": bad}).status_code == 422, bad
+    assert admin.get(path).json()["adaptive"]["floor"] == 0.8
+    assert admin.write("PATCH", path, json={"adaptive": None}).json()["adaptive"]["floor"] == 0.5
+
+
 def test_a_rejected_rate_limit_change_leaves_every_rule_as_it_was() -> None:
     """Regression: a PATCH refused with 422 used to take effect anyway until the cache refreshed."""
     harness = console(settings={"rate_limits_enabled": True})

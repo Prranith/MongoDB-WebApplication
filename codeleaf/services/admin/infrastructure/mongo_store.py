@@ -10,17 +10,22 @@ an adapter does no database work.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
-from pymongo import DESCENDING
+from pymongo import ASCENDING, DESCENDING
 from pymongo.database import Database
 
 from codeleaf.common.persistence.mongo import ensure_index, ensure_ttl_index
 from codeleaf.services.admin.domain.model import AdminSession, AuditEntry, Outcome
 from codeleaf.services.admin.domain.roles import Role
+from codeleaf.services.admin.domain.stream import EventQuestion
 
 AUDIT_RETENTION = timedelta(days=365)
+#: Actions whose metadata has the ``name`` of a person next to their ``accountId``.
+NAMING_PEOPLE = ("meeting.remove_participant", "exam.remove_participant", "exam.reinstate_participant",
+                 "exam.submit_for_participant")
 
 
 def prepare_admin_sessions(db: Database) -> Database:
@@ -33,6 +38,8 @@ def prepare_audit_log(db: Database) -> Database:
     """Create the ``audit_events`` retention index (idempotent) and return the database."""
     ensure_index(db["audit_events"], [("createdAt", DESCENDING)], name="createdAt_ttl",
                  expireAfterSeconds=int(AUDIT_RETENTION.total_seconds()))
+    for name, field in (("admin_time", "adminEmail"), ("action_time", "action"), ("target_time", "target")):
+        ensure_index(db["audit_events"], [(field, ASCENDING), ("createdAt", DESCENDING)], name=name)
     return db
 
 
@@ -79,11 +86,52 @@ class MongoAuditLog:
         })
 
     def recent(self, limit: int) -> list[AuditEntry]:
-        rows = self._events.find({}, {"_id": 0}).sort("createdAt", DESCENDING).limit(limit)
-        return [AuditEntry(admin_email=r.get("adminEmail", ""), role=r.get("role", ""), action=r.get("action", ""),
-                           target=r.get("target", ""), outcome=Outcome(r.get("outcome", Outcome.SUCCESS.value)),
-                           created_at=r["createdAt"], metadata=r.get("metadata") or {},
-                           correlation_id=r.get("correlationId") or "") for r in rows]
+        return [_entry(r) for r in self._events.find({}).sort("createdAt", DESCENDING).limit(limit)]
+
+    def search(self, question: EventQuestion, *, limit: int) -> list[AuditEntry]:
+        query = event_query(question, at="createdAt", actor="adminEmail")
+        if question.outcome:
+            query["outcome"] = question.outcome
+        rows = self._events.find(query).sort([("createdAt", DESCENDING), ("_id", DESCENDING)]).limit(limit)
+        return [_entry(r) for r in rows]
+
+    def forget_account(self, user_id: str, email: str) -> None:
+        profile = {"metadata.before": "", "metadata.after": ""}
+        self._events.update_many({"target": user_id, "action": "user.update"}, {"$unset": profile})
+        if email:   # an account is created by e-mail
+            self._events.update_many({"target": email, "action": "user.create"},
+                                     {"$set": {"target": user_id}, "$unset": profile})
+            address = {"$regex": rf"^\s*{re.escape(email)}\s*$", "$options": "i"}   # an export keeps it as typed
+            for name in ("q", "actor", "target"):
+                asked = f"metadata.filters.{name}"
+                self._events.update_many({"action": {"$regex": r"^export\."}, asked: address}, {"$unset": {asked: ""}})
+        # The reason of a removal is free text, which often names the person.
+        self._events.update_many({"action": {"$in": list(NAMING_PEOPLE)}, "metadata.accountId": user_id},
+                                 {"$unset": {"metadata.name": "", "metadata.before.removed.reason": "",
+                                             "metadata.after.removed.reason": ""}})
+
+
+def event_query(question: EventQuestion, *, at: str, actor: str) -> dict[str, Any]:
+    """The part of a question both event collections answer the same way (each filter has an index)."""
+    query: dict[str, Any] = {}
+    window = {op: moment for op, moment in (("$lte", question.until), ("$gte", question.since)) if moment}
+    if window:
+        query[at] = window
+    if question.actor:
+        query[actor] = question.actor
+    if question.action:
+        group = question.action.endswith(".")
+        query["action"] = {"$regex": f"^{re.escape(question.action)}"} if group else question.action
+    if question.target:
+        query["target"] = question.target
+    return query
+
+
+def _entry(r: dict[str, Any]) -> AuditEntry:
+    return AuditEntry(admin_email=r.get("adminEmail", ""), role=r.get("role", ""), action=r.get("action", ""),
+                      target=r.get("target", ""), outcome=Outcome(r.get("outcome", Outcome.SUCCESS.value)),
+                      created_at=r["createdAt"], metadata=r.get("metadata") or {},
+                      correlation_id=r.get("correlationId") or "", id=str(r.get("_id") or ""))
 
 
 def _storable(value: Any, depth: int = 0) -> Any:

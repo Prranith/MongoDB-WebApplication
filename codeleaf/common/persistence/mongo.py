@@ -15,22 +15,26 @@ start) every service shares one in-memory ``mongomock`` client, so the app
 behaves like a single cluster, and routes are ignored.
 
 Shared persistence policies live here too, so every store applies them the
-same way: :func:`unacknowledged` for fire-and-forget writes and
+same way: :func:`unacknowledged` for fire-and-forget writes,
 :class:`LazyIndexes` (a thread-safe once-guard) for indexes created on first
-use instead of at start-up.
+use instead of at start-up, and :class:`Outage` for stores the platform can
+do without while their cluster is out of reach.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 from pymongo import ASCENDING, WriteConcern
 from pymongo.collection import Collection
 from pymongo.database import Database
-from pymongo.errors import OperationFailure
+from pymongo.errors import OperationFailure, PyMongoError, ServerSelectionTimeoutError
 
+from codeleaf.common.clock import Clock, SystemClock
 from codeleaf.common.logging import get_logger
 
 log = get_logger(__name__)
@@ -150,7 +154,8 @@ class LazyIndexes:
     """Creates a collection's indexes once, on first use (thread-safe once-guard).
 
     Stores whose constructor must not touch the database (serverless cold
-    starts) call :meth:`ensure` before their first write.
+    starts) call :meth:`ensure` before their first write. A failure is raised
+    and the next write tries again.
     """
 
     def __init__(self, collection: Collection, *, ttl: bool = False, indexes: Sequence[IndexSpec] = ()) -> None:
@@ -158,6 +163,7 @@ class LazyIndexes:
         self._ttl = ttl
         self._indexes = tuple(indexes)
         self._done = False
+        self._failed_at = float("-inf")
         self._lock = threading.Lock()
 
     @property
@@ -167,11 +173,64 @@ class LazyIndexes:
     def ensure(self) -> None:
         if self._done:
             return
+        asked = time.monotonic()
         with self._lock:
-            if self._done:
+            if self._done or asked <= self._failed_at:   # tried while this caller waited: never queue up timeouts
                 return
-            if self._ttl:
-                ensure_ttl_index(self._collection)
-            for keys, options in self._indexes:
-                ensure_index(self._collection, keys, **options)
+            try:
+                if self._ttl:
+                    ensure_ttl_index(self._collection)
+                for keys, options in self._indexes:
+                    ensure_index(self._collection, keys, **options)
+            except PyMongoError:
+                self._failed_at = time.monotonic()
+                raise
             self._done = True
+
+
+class Outage:
+    """Whether a cluster is out of reach, so stores the platform can do without are not waited for each time.
+
+    A call to an unreachable cluster costs the driver's whole server selection
+    timeout (5 s). Stores run their calls inside :meth:`watch`; after one such
+    timeout :meth:`skip` tells callers to go on without the store. Every
+    ``RETRY_SECONDS`` one of them tries it again. One object serves all stores
+    of a cluster. Other failures (a full cluster, a dropped connection) answer
+    at once and pause nothing.
+    """
+
+    RETRY_SECONDS = 30.0
+
+    def __init__(self, clock: Clock | None = None) -> None:
+        self._clock = clock or SystemClock()
+        self._retry_at: float | None = None   # None: reachable, as far as this process knows
+        self._lock = threading.Lock()
+
+    def skip(self) -> bool:
+        """True while the store should not be used. A caller told False during an outage is the one that tries it."""
+        if self._retry_at is None:
+            return False
+        now = self._clock.monotonic()
+        with self._lock:
+            if self._retry_at is None:
+                return False
+            if now < self._retry_at:
+                return True
+            self._retry_at = now + self.RETRY_SECONDS
+            return False
+
+    @contextmanager
+    def watch(self) -> Iterator[None]:
+        try:
+            yield
+        except ServerSelectionTimeoutError:
+            with self._lock:
+                started = self._retry_at is None
+                self._retry_at = self._clock.monotonic() + self.RETRY_SECONDS
+            if started:
+                log.warning("cluster_unreachable", retry_seconds=self.RETRY_SECONDS)
+            raise
+        except OperationFailure:   # it answered
+            self._retry_at = None
+            raise
+        self._retry_at = None

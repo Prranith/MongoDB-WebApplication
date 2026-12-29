@@ -8,7 +8,7 @@ from typing import Any
 
 from codeleaf.common.clock import Clock
 from codeleaf.common.errors import NotFound, ValidationFailed
-from codeleaf.contracts.identity import AccountActivity, UserDetail, UserSummary
+from codeleaf.contracts.identity import AccountActivity, UserDetail, UserFilter, UserSummary
 from codeleaf.services.admin.application.audit import Auditor
 from codeleaf.services.admin.application.best_effort import best_effort
 from codeleaf.services.admin.application.collaborators import Collaborators
@@ -44,6 +44,7 @@ class UserRows:
     items: list[UserRow]
     next_cursor: str | None
     total: int | None = None
+    matched: int | None = None
 
 
 @dataclass(frozen=True)
@@ -72,12 +73,14 @@ class UserAdministration:
         self._auditor = auditor
         self._clock = clock
 
-    def list(self, *, query: str = "", status: str = "", cursor: str | None = None, limit: int = 50) -> UserRows:
+    def list(self, *, query: str = "", status: str = "", cursor: str | None = None, limit: int = 50,
+             filters: UserFilter | None = None, sort: str = "newest") -> UserRows:
         """A page of accounts with avatar, provider, verification, sessions, presence and 7-day traffic."""
         if status and status not in USER_STATUSES:
             raise ValidationFailed("status must be active or suspended")
         identity = self._c.identity.require()
-        page = identity.list_users(query=query[:80], status=status, cursor=cursor, limit=limit)
+        page = identity.list_users(query=query[:80], status=status, cursor=cursor, limit=limit, filters=filters,
+                                   sort=sort)
         ids = [u.id for u in page.items]
         activity = self._c.identity.query(lambda found: found.account_activity(ids), {}) if ids else {}
         now = self._clock.now()
@@ -89,7 +92,7 @@ class UserAdministration:
                           failures_7d=int(stats.get("failures", 0)), last_request_at=parse_moment(stats.get("last")))
             seen = row.last_seen_at
             rows.append(replace(row, online=bool(seen and now - seen <= ONLINE_WINDOW)))
-        return UserRows(items=rows, next_cursor=page.next_cursor, total=page.total)
+        return UserRows(items=rows, next_cursor=page.next_cursor, total=page.total, matched=page.matched)
 
     def dossier(self, user_id: str) -> UserDossier:
         detail = self._c.identity.require().user_detail(user_id)
@@ -117,8 +120,10 @@ class UserAdministration:
             raise ValidationFailed("status must be active or suspended")
         identity = self._c.identity.require()
         # Identity owns "a suspended account is signed out everywhere": no second revoke here.
-        return self._auditor.perform(actor, "user.set_status", user_id, lambda: identity.set_status(user_id, status),
-                                     metadata={"status": status})
+        before = identity.user_detail(user_id)
+        return self._auditor.perform(
+            actor, "user.set_status", user_id, lambda: identity.set_status(user_id, status),
+            metadata={"status": status, **({"before": {"status": before.user.status}} if before else {})})
 
     def delete(self, actor: AdminActor, user_id: str) -> None:
         identity = self._c.identity.require()

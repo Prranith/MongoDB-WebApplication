@@ -158,14 +158,14 @@ class TeaVMEngine:
         request = {"teavmDir": str(self._dir), "files": prepared.files, "launcher": shims.LAUNCHER,
                    "stdins": [stdins[i] for i in pending], "outputLimit": limits.output_limit,
                    "exitMarker": shims.EXIT_MARKER, "unsupportedMarker": shims.UNSUPPORTED_MARKER}
-        progress.report(0.08, "Starting the Java compiler", "javac + TeaVM (WebAssembly)", "prepare")
+        progress.report(0.08, "Preparing the Java compiler", "javac and TeaVM (WebAssembly)", "prepare")
         child = _Child(request, self._dir)
         cases: dict[int, CaseResult] = {}
         try:
             diagnostics = self._await_compiled(child, prepared, limits)
             if diagnostics is not None:
                 return BatchStep(compile_error=diagnostics)
-            progress.report(0.5, "Compiled to WebAssembly", f"{len(pending)} test case(s) to run", "load")
+            progress.report(0.5, "Loading the compiled program", "WebAssembly", "load")
             for index in pending:
                 progress.report(0.52 + 0.43 * index / len(stdins), f"Running {case_text(index, len(stdins))}",
                                 f"java {shims.LAUNCHER}", "run")

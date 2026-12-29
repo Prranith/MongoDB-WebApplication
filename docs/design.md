@@ -44,7 +44,7 @@ every path to `api/index.py`).
 | Student | workspace, playgrounds, joining and taking proctored exams, meetings |
 | Mentor | creating exams (paper, datasets, schedule), live monitor, results, result e-mails |
 | Meeting participant | WebRTC calls with chat, reactions and editor-follow |
-| Operator | the operations console at `/admin` (own sign-in, roles, audit trail) |
+| Operator | the operations console at `/admin` (own sign-in, roles, audit trail): accounts, exams, meetings, queue, limits, feature switches |
 
 ```mermaid
 flowchart LR
@@ -110,7 +110,7 @@ contract types. The table is read from those declarations.
 
 | Service | Provides | Requires | Optional | Database |
 |---|---|---|---|---|
-| `identity` | `PrincipalResolver`, `UserDirectory`, `IdentityAdmin` | `Mailer` | | `codeleaf_auth` |
+| `identity` | `PrincipalResolver`, `UserDirectory`, `IdentityAdmin`, `AccountAdmin` | `Mailer` | | `codeleaf_auth` |
 | `notification` | `Mailer` | | `ExamDirectory`, `UserDirectory` | `codeleaf_notification` |
 | `room_registry` | `RoomIdRegistry` | | | `codeleaf_room_registry` |
 | `jobs` | `JobQueue`, `JobHandlerRegistry`, `JobsAdmin` | | | `codeleaf_jobs` |
@@ -119,15 +119,16 @@ contract types. The table is read from those declarations.
 | `mongo_playground` | `MongoQueryEngine` | `DatasetCatalog` | | none (fresh mongomock per query) |
 | `sql_playground` | `SqlQueryEngine` | `DatasetCatalog` | | none (private in-memory SQLite per run) |
 | `grading` | `Grader` | `CodeExecutor` | `MongoQueryEngine`, `SqlQueryEngine` | none (stateless, no HTTP routes) |
-| `exam` | `ExamDirectory`, `ExamAdmin` | `RoomIdRegistry`, `Grader`, `JobQueue`, `JobHandlerRegistry` | `MongoQueryEngine`, `SqlQueryEngine`, `CodeExecutor`, `ProctoringLedger`, `MediaScopes`, `MediaLibrary` | `codeleaf_exam` |
+| `exam` | `ExamDirectory`, `ExamAdmin`, `ExamOperations` | `RoomIdRegistry`, `Grader`, `JobQueue`, `JobHandlerRegistry` | `MongoQueryEngine`, `SqlQueryEngine`, `CodeExecutor`, `ProctoringLedger`, `MediaScopes`, `MediaLibrary` | `codeleaf_exam` |
 | `proctoring` | `ProctoringLedger` | `ExamDirectory` | | `codeleaf_proctoring` |
 | `media` | `MediaScopes`, `MediaLibrary` | | | `codeleaf_media` (GridFS on a real cluster) |
 | `meeting` | `MeetingAdmin` | `RoomIdRegistry` | | `codeleaf_meeting` |
 | `assistant` | | | `httpx.BaseTransport` (egress proxy or test double) | none |
 | `analytics` | | | | `codeleaf_analytics` or Upstash |
-| `admin` | | | `IdentityAdmin`, `ExamAdmin`, `MeetingAdmin`, `JobsAdmin`, `MediaLibrary` | `codeleaf_admin` |
+| `platform_controls` | `PlatformControls`, `RequestGate` | | `PrincipalResolver`, `ExamDirectory`, `MeetingAdmin` | one document in `codeleaf_platform.live_settings` |
+| `admin` | | | `IdentityAdmin`, `AccountAdmin`, `ExamAdmin`, `ExamOperations`, `MeetingAdmin`, `JobsAdmin`, `MediaLibrary`, `PlatformControls` | `codeleaf_admin` |
 | `classic_api` | | | | none (adapter: original `/api/...` routes onto `/api/v1`) |
-| `web` | | | | none (serves files under `web/`) |
+| `web` | | | `RoomIdRegistry` | none (serves files under `web/`) |
 
 The platform itself (not a service) owns `codeleaf_platform`
 (`rate_buckets`, `live_settings`, `request_log`, `instances`,
@@ -170,9 +171,13 @@ flowchart LR
     admin -.-> meeting
     admin -.-> jobs
     admin -.-> media
+    admin -.-> platform_controls
+    platform_controls -.-> identity
+    platform_controls -.-> exam
+    platform_controls -.-> meeting
+    web -.-> room_registry
     assistant
     analytics
-    web
 ```
 
 `ModuleLoader.order` (`codeleaf/common/kernel/loader.py`) sorts the enabled
@@ -181,8 +186,8 @@ only break ties, so the mutual optional use between `exam` and `proctoring`
 (and between `notification` and `identity`) is legal. With every service
 enabled and no `CODELEAF_SERVICES`, the current registration order is:
 `room_registry, jobs, execution, datasets, mongo_playground, sql_playground,
-grading, media, meeting, assistant, analytics, web, notification, identity,
-exam, proctoring, admin`. Routers are mounted in that order except that
+grading, media, meeting, assistant, analytics, classic_api, web, notification,
+identity, exam, proctoring, platform_controls, admin`. Routers are mounted in that order except that
 `web` (the SPA catch-all) is always mounted last.
 
 ## 3. Communication
@@ -216,8 +221,8 @@ idempotent.
 
 | Event | Publisher (file) | Subscribers (module.py wiring) |
 |---|---|---|
-| `UserRegistered` | identity, `codeleaf/services/identity/application/signup.py` | none today |
-| `UserDeleted` | identity, `codeleaf/services/identity/application/deletion.py` | exam (`removal.on_user_deleted`: purge hosted exams, unlink the account); meeting (`roster.on_user_deleted`) |
+| `UserRegistered` | identity, `codeleaf/services/identity/application/signup.py`, `account_admin.py` | admin |
+| `UserDeleted` | identity, `codeleaf/services/identity/application/deletion.py` | exam (`removal.on_user_deleted`: purge hosted exams, unlink the account); meeting (`roster.on_user_deleted`); admin (erases the name and e-mail from the audit trail) |
 | `ExamScheduled` | exam, `codeleaf/services/exam/application/authoring.py` | notification (`on_scheduled`) |
 | `ExamStarted` | exam, `codeleaf/services/exam/application/lifecycle.py` | notification (`on_started`) |
 | `ExamEnded` | exam, `codeleaf/services/exam/application/lifecycle.py` | notification (`on_ended`: results e-mails) |
@@ -225,10 +230,15 @@ idempotent.
 | `ExamPurged` | exam, `codeleaf/services/exam/application/removal.py` | media (`on_exam_purged`); proctoring (`on_exam_purged`) |
 | `ParticipantReinstated` | exam, `codeleaf/services/exam/application/moderation.py` | proctoring (`on_participant_reinstated`: reset counts) |
 | `ViolationLimitReached` | proctoring, `codeleaf/services/proctoring/application/reporting.py` | exam (`moderation.on_violation_limit`: remove the student) |
-| `MeetingClosed` | meeting, `codeleaf/services/meeting/application/mutations.py` | none today |
+| `MeetingClosed` | meeting, `codeleaf/services/meeting/application/mutations.py` | admin |
 | `MongoQueryExecuted` | mongo_playground, `codeleaf/services/mongo_playground/application/service.py` | analytics (`on_query_executed`) |
 | `CollectionSchemaViewed` | mongo_playground, `codeleaf/services/mongo_playground/application/service.py` | analytics (`on_schema_viewed`) |
 | `CodeExecuted` | execution, `codeleaf/services/execution/application/executor.py` | none today |
+
+The admin service also keeps the account, exam and meeting events above (all
+but `ExamEmailRequested`) for the console's event stream, without names or
+e-mail addresses
+(`codeleaf/services/admin/application/event_recorder.py`).
 
 ```mermaid
 flowchart LR
@@ -272,6 +282,11 @@ Key properties:
   (`codeleaf/services/jobs/domain/policies.py`).
 * **Fallback.** When the queue is switched off in live settings, or its store
   is unreachable, `InlineRunner` runs the handler directly.
+* **Waiting time.** A queued job carries `estimatedWaitSeconds`, worked out from
+  the waiting and running jobs, the slots and the recent average run time
+  (`codeleaf/services/jobs/application/pulse.py`, `domain/estimate.py`). A free
+  slot goes to whichever waiting caller asks first, so it is an average, not
+  a promise.
 * **HTTP mapping.** `http_outcome(view)`: done 200, queued/running 202
   `{"job": ...}`, failed its error status, superseded 409.
 
@@ -299,15 +314,24 @@ flowchart TB
     cors["CORSMiddleware<br/>only when CORS_ORIGINS is set"] --> corr
     corr["CorrelationMiddleware<br/>X-Correlation-ID on every response"] --> origin
     origin["OriginGuardMiddleware<br/>CSRF: SameOriginOrAllowList on unsafe /api/ calls"] --> tele
-    tele["RequestTelemetryMiddleware<br/>access log, request_log, instance stats"] --> idem
-    idem["IdempotencyMiddleware<br/>Idempotency-Key claim or replay"] --> routers
+    tele["RequestTelemetryMiddleware<br/>access log, request_log, instance stats"] --> gate
+    gate["RequestGateMiddleware<br/>paused features and maintenance: 503"] --> idem
+    idem["IdempotencyMiddleware<br/>Idempotency-Key claim or replay"] --> edge
+    edge["EdgeCacheMiddleware<br/>CDN cache headers on public reads"] --> routers
     routers["Service routers<br/>in module order, web last"] --> handlers
     handlers["Exception handlers<br/>codeleaf/common/http/errors.py"]
 ```
 
-* Middlewares live in `codeleaf/common/http/middleware.py` and
-  `codeleaf/common/http/idempotency.py`. Telemetry skips
+* Middlewares live in `codeleaf/common/http/` (`middleware.py`,
+  `request_gate.py`, `idempotency.py`, `edge_cache.py`). Telemetry skips
   `/api/v1/admin/` (the console's own polling).
+* **Request gate.** `PlatformGate`
+  (`codeleaf/services/platform_controls/api/gate.py`) refuses a call to a
+  paused feature, or any call that maintenance closes, with 503
+  `FEATURE_DISABLED`. The switches come from memory (refreshed every 10 s).
+  People already in an exam or meeting can still come back while joining is
+  paused, and maintenance leaves running rooms and signing in open unless the
+  administrator includes them. The console, health check, status and webhooks always stay open.
 * Routers are thin: parse, check (`Depends(require_user)`,
   `Depends(rate_limited(limiter, "rule"))`), call a use case, map the result.
 * **Error envelope.** Every failure becomes
@@ -326,9 +350,15 @@ flowchart TB
 `respond(request, work)` in `codeleaf/common/http/streaming.py` runs the
 blocking work in a thread. With `Accept: application/x-ndjson` it streams
 `progress` lines (reported from deep code via `codeleaf/common/progress.py`),
-`heartbeat` lines every 5 s and a final
+`heartbeat` lines after 5 s of silence and a final
 `{"type":"result","status":...,"body":...}` with the same status and body the
-JSON path would return. Job-backed endpoints wrap `http_outcome`, so a queued
+JSON path would return. The engines report each stage as they reach it
+(validate, prepare, compile, link, load, run), for every language, SQL and
+MongoDB; while an answer is graded, query stages come without their figures. On the
+original routes `classic_stream` (`codeleaf/services/classic_api/gateway.py`)
+first says the request was received, then passes the lines on one by one and
+ends with `{"type":"result","httpStatus":...,"data":...}`; the browser shows
+them with `web/js/ui/exec_progress.js`. Job-backed endpoints wrap `http_outcome`, so a queued
 job arrives as a result line with status 202, and the client follows it through
 `GET /api/v1/jobs/{id}` (the original frontend uses `/api/jobs/{id}` on the adapter).
 
@@ -415,18 +445,36 @@ sequenceDiagram
 
 Autosaves (`autosave: true`) skip the queue and are stored inline as drafts.
 
+### 4.5 An assistant turn
+
+`POST /api/v1/assistant/turns` (`/api/ai/chat` on the adapter) takes a message,
+the open file, an optional selection, recent history and a mode: `ask` only
+answers, `edit` may change the file. `TurnService`
+(`codeleaf/services/assistant/application/turns.py`) streams the model's words
+as progress lines. In edit mode the model writes search/replace blocks;
+`apply_edits` (`domain/edits.py`) applies a block only where its lines are found
+exactly once, and the answer lists every block left out with the reason.
+The browser compares the returned file with the user's own and draws the changes in
+the editor (`web/js/features/assistant/review.js`). The document changes only
+when the user keeps a change. When the client leaves, the model call stops.
+
 ## 5. Frontend architecture
 
-The browser app is the original CodeLeaf frontend, kept exactly as it was:
-classic scripts (no modules, no build step) that call the original `/api/...`
-endpoints.
+The browser app is made of classic scripts (no modules, no build step to run
+it) that call the original `/api/...` endpoints. Scripts that belong together
+share one global object and load in the order the page lists them.
 
 ```
 web/
   index.html          App shell (workspace, playgrounds, exams, meetings)
   style.css           App styles
-  js/                 Classic scripts: core/, features/ (exam.js, meeting, auth, ...)
+  css/                ide.css (shared dark tokens and controls), then one file per screen:
+                      auth, exam-create, assistant, meeting, progress, platform
+  js/                 Classic scripts: core/, ui/, utils/, features/ (exam.js, auth.js, ...)
+    features/assistant/   Parts of ai_assistant.js: diff, in-editor review, diff view, Markdown, request, chats
+    features/meeting/     Parts of meeting.js: ui, media, stage, panels, lobby
   admin.html, admin.js, admin.css   Operations console at /admin
+  admin/              Parts of the console: core, ui, parts, shell and views-*.js
   site-pages/         Content pages (/about, /faq, /guides/...)
   assets/, image*.png, robots.txt, sitemap.xml
 ```
@@ -434,24 +482,28 @@ web/
 * **classic_api service (anti-corruption layer).** The frontend is not aware
   of `/api/v1`. `codeleaf/services/classic_api` keeps every original
   `/api/...` route and answers it by calling the matching `/api/v1` endpoint
-  in-process (`gateway.py`: `V1Gateway` over `httpx.ASGITransport`). It then
+  in-process (`gateway.py`: `V1Gateway`). It then
   turns the reply back into the original response shape: flat
   `{"error", "code"}` errors, sorted keys and the original field names
-  (`routes/exam_shapes.py`, for example). There is one route module per
+  (`routes/exam_shapes.py`, for example). NDJSON answers go through
+  `classic_stream`, whose `StreamingASGITransport` hands each line on as v1
+  sends it. There is one route module per
   area (`routes/playground.py`, `auth_misc.py`, `workspace.py`,
-  `exam_rooms.py`, `exam_participants.py`, `meeting.py`, `admin.py`). The
+  `exam_rooms.py`, `exam_participants.py`, `meeting.py`, `assistant.py`,
+  `platform.py`, `admin.py`, `admin_control.py`). The
   services hold all business rules, and the adapter only translates.
 * **Serving.** The `web` service serves the files and resolves the original
   page routes (`/j/<id>`, `/meeting/<id>/<user>`, `/<student>/submission`,
   site pages, `/admin`) through a chain of resolvers in
   `codeleaf/services/web/application/resolvers.py`.
-* **Static delivery (CDN).** `web/` is never edited. The build
+* **Static delivery (CDN).** The build never changes `web/`. It
   (`scripts/build_web.py build`, run by the Vercel build) writes `public/`,
   which Vercel serves from its CDN without starting the function. That folder
   holds every file of `web/`, plus pages rewritten by
   `codeleaf/services/web/domain/optimize.py`:
   * back-to-back local scripts become one bundle, in the same order and at
-    the same place in the page (3 script files for the app shell instead of 21);
+    the same place in the page (3 script files for the app shell instead of 35),
+    so a script must not have `"use strict"` at file level: the build refuses it;
   * bundles and stylesheets are copied to `_b/<name>.<hash>.<ext>` and cached
     for a year; images get `?v=<hash>`, so each image has one URL;
   * the 1280 px emblem is replaced by a 512 px copy (`derived/`, made by
@@ -467,7 +519,8 @@ web/
   (`SiteCache`), so both paths serve identical HTML. A test checks this.
 * **Edge-cached reads.** Public GETs that are the same for every caller are
   shared by the CDN: bundled datasets, snippets, samples, SQL tables (1 day,
-  and a new deployment starts with an empty cache) and colleges (5 minutes).
+  and a new deployment starts with an empty cache), colleges (5 minutes) and
+  the platform status (15 seconds).
   A service declares them in `ServiceModule.edge_cache()`, and
   `codeleaf/common/http/edge_cache.py` marks only 200 responses that set no
   cookie. Schema views are left out because analytics counts each one.
@@ -507,19 +560,32 @@ web/
   * Writes: idempotency keys (pending 120 s, done 24 h).
 * **Rate limits.** Token buckets in `rate_buckets` with optimistic versioning
   (`codeleaf/common/ratelimit.py`). Each module defines its rules in
-  `register()`; there are 23 today (for example `execution.run` 5 per 6 s,
-  `exam.submit` 3 per 10 s, `jobs.poll` 60 per 0.5 s, `admin.login` 6 per 50 s).
-  A 429 carries `Retry-After`; the browser shows `ui/rate-limit-notice.js`.
+  `register()`; there are 23 today. For example, `execution.run` allows 5 at once,
+  then one every 6 s; `exam.submit` 3, then one every 10 s; `jobs.poll` 60, then
+  one every 0.5 s; `admin.login` 6, then one every 50 s.
+  A 429 carries `Retry-After`; the browser counts it down (`RateLimitNotice` in
+  `web/js/core/api.js`).
+* **Limits that follow the load.** Seven rules (`ADAPTIVE_RULES` in
+  `codeleaf/app/factory.py`: runs, queries, exam submissions, the assistant)
+  are multiplied by 0.5 to 1.5: more room while the platform is quiet, less
+  while it is busy (`codeleaf/common/load.py`). The load is the job queue or
+  the requests per minute, whichever is under more pressure. Both are read
+  from MongoDB, so all instances measure the same platform. Load
+  never spaces a caller's requests more than 45 s apart. These numbers are
+  defaults the console can change. The security rules (sign-in, codes,
+  passwords) never follow the load.
 * **Live settings.** `LiveSettings` (`codeleaf/common/live_settings.py`)
   keeps operator overrides in MongoDB, cached per instance for a few seconds:
-  rate-limit rules (`codeleaf_platform.live_settings`) and queue settings
+  rate-limit rules and the numbers behind the adaptive ones
+  (`codeleaf_platform.live_settings`), the platform switches (same collection)
+  and queue settings
   (`enabled`, `slots`, `leaseSeconds`, `maxAttempts` in `codeleaf_jobs.settings`).
-  Operators change both from the console without a redeploy.
+  Administrators change them from the console without a redeploy.
 * **Retention and TTL.** Expiry is by MongoDB TTL indexes on `expireAt`
   fields: exam data slides 24 h after last use (`ROOM_RETENTION_SECONDS`,
   `RetentionPolicy` in `codeleaf/services/exam/domain/retention.py`), jobs
   3 days after finishing, request log 7 days, instance heartbeats 1 hour,
-  admin audit 365 days, media 30 days, proctoring ledgers 7 days, meetings
+  admin audit 365 days, the console's platform events 30 days, media 30 days, proctoring ledgers 7 days, meetings
   24 h, plus OTP, reset and session expiry in identity.
 
 ## 7. Security model
@@ -541,9 +607,12 @@ web/
   `ADMIN_PASSWORD_HASH` and `ADMIN_ROLE`
   (`codeleaf/services/admin/infrastructure/accounts.py`), its own
   `codeleaf_admin` cookie (path `/api/v1/admin`, SameSite=Strict), an
-  `X-CSRF-Token` on every non-GET, roles with `view` or `operate` permissions
-  (`codeleaf/services/admin/domain/roles.py`) checked by `AdminGuard`
+  `X-CSRF-Token` on every non-GET, roles with `view`, `operate` or `administer`
+  permissions (`codeleaf/services/admin/domain/roles.py`) checked by `AdminGuard`
   (`codeleaf/services/admin/api/guard.py`), and an audit trail of every action.
+  Only a super admin has `administer`: feature switches, maintenance and
+  deleting finished jobs. Changes to accounts, exams and meetings go through the owning
+  service's contract, so its rules hold for administrators too.
 * **Sandboxing code.** All code runs in the execution service: CPython and
   Clang programs as WASI modules under wasmtime
   (`codeleaf/services/execution/infrastructure/sandbox/wasi.py`), JavaScript
@@ -801,7 +870,9 @@ sees it only through the `Grader` contract.
 Contract adapters going out: `ExamDirectoryAdapter`
 (`codeleaf/services/exam/application/directory.py`) implements
 `ExamDirectory`; `ExamAdminAdapter` (`codeleaf/services/exam/application/admin.py`)
-implements `ExamAdmin`.
+implements `ExamAdmin`; `ExamOperatorDesk`
+(`codeleaf/services/exam/application/operator_desk.py`) implements
+`ExamOperations` through the mentor's own use cases.
 
 ## 10. State machines
 
@@ -848,6 +919,7 @@ stateDiagram-v2
     [*] --> failed : unknown kind (stored already failed)
     queued --> running : claim (availableAt reached, slot free)
     queued --> superseded : newer job in the same supersede scope
+    queued --> failed : operator cancel (JOB_CANCELLED)
     running --> running : lease renewed, or re-claimed after the lease expired
     running --> done : handler returned
     running --> failed : JobRejected or AppError, attempts exhausted, result too large
@@ -863,7 +935,7 @@ stateDiagram-v2
 
 | Pattern | Where (real paths) | Why |
 |---|---|---|
-| Strategy / Registry | `codeleaf/services/execution/application/registry.py` (`RunnerRegistry` of `LanguageRunner`), `codeleaf/services/execution/application/prechecks.py`, `codeleaf/services/grading/application/registry.py` with `codeleaf/services/grading/application/strategies/`, `codeleaf/services/mongo_playground/application/operations/registry.py`, `codeleaf/services/assistant/application/providers.py`, `codeleaf/services/identity/infrastructure/password_hashing.py` | A new language, question type, query method, AI provider, hash scheme, file source or renderer is one registration; callers never branch. |
+| Strategy / Registry | `codeleaf/services/execution/application/registry.py` (`RunnerRegistry` of `LanguageRunner`), `codeleaf/services/execution/application/prechecks.py`, `codeleaf/services/grading/application/registry.py` with `codeleaf/services/grading/application/strategies/`, `codeleaf/services/mongo_playground/application/operations/registry.py`, `codeleaf/services/assistant/application/providers.py`, `codeleaf/services/identity/infrastructure/password_hashing.py`, `codeleaf/common/load.py` (`LoadPolicy`) | A new language, question type, query method, AI provider, hash scheme, file source or renderer is one registration; callers never branch. |
 | Chain of Responsibility | `codeleaf/services/assistant/application/fallback.py` (`FallbackChain`), `codeleaf/services/mongo_playground/domain/policies.py` (`PolicyChain`), `codeleaf/services/sql_playground/domain/validation.py` (`StatementRule`), `codeleaf/services/execution/infrastructure/sandbox/java/runner.py` (OpenJDK then TeaVM), `codeleaf/services/web/application/resolvers.py` | Ordered handlers that may answer, pass or veto; new rules are new links. |
 | State | `codeleaf/services/exam/domain/lifecycle.py` | Status rules live in one table instead of scattered checks. |
 | Observer | `codeleaf/common/events.py`, `codeleaf/contracts/events.py` | Publishers do not know subscribers; services and features stay decoupled. |
@@ -944,8 +1016,9 @@ stylesheet loader.
 
 1. The original page calls an `/api/...` route. Add or extend the route in the
    matching `codeleaf/services/classic_api/routes/<area>.py`.
-2. Call the `/api/v1` endpoint with `V1Gateway(request).call(...)` (or
-   `.stream(...)`), and rebuild the original response shape with
-   `classic_json` / `classic_error`. Do not put business rules here.
+2. Call the `/api/v1` endpoint with `V1Gateway(request).call(...)`, and rebuild
+   the original response shape with `classic_json` / `classic_error`. A route
+   that streams stages uses `classic_stream(...)`. Do not put business rules here.
 3. If `/api/v1` lacks what the page needs, add it to the owning service first.
-4. Add a test under `codeleaf/services/classic_api/tests/`. Never edit `web/`.
+4. Add a test under `codeleaf/services/classic_api/tests/`. After a change in
+   `web/`, rebuild `public/` with `python scripts/build_web.py build`.

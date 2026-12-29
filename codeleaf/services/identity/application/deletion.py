@@ -34,4 +34,4 @@ class AccountDeletion:
         self._pending.delete(user.email)
         self._resets.delete_for(user.email)
         self._audit.record(AuthEventKind.ACCOUNT_DELETED, client, user_id=user.id, reason=reason)
-        self._events.publish(UserDeleted(user_id=user.id))
+        self._events.publish(UserDeleted(user_id=user.id, email=user.email))

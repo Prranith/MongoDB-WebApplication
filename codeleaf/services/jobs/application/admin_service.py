@@ -10,7 +10,7 @@ from codeleaf.common.clock import Clock
 from codeleaf.common.errors import Conflict, NotFound, ValidationFailed
 from codeleaf.common.logging import get_logger
 from codeleaf.common.pagination import clamp_limit
-from codeleaf.contracts.jobs import JobState
+from codeleaf.contracts.jobs import JobError, JobState
 from codeleaf.services.jobs.application.drainer import Drainer
 from codeleaf.services.jobs.application.ports import JobAdminStore, JobStatsReader, JobStore
 from codeleaf.services.jobs.application.registry import HandlerRegistry
@@ -22,6 +22,10 @@ log = get_logger(__name__)
 MAX_WINDOW_SECONDS = 7 * 24 * 3600
 MAX_RECENT = 500
 MAX_DRAIN_SECONDS = 30.0
+#: Most jobs one bulk retry or cancel changes, and one purge deletes.
+MAX_BULK = 500
+MAX_PURGE = 10_000
+CANCELLED = JobError("JOB_CANCELLED", "An administrator cancelled this job. Please try again.", 409)
 
 
 class JobsAdminService:
@@ -93,6 +97,41 @@ class JobsAdminService:
         log.info("job_retried_by_operator", job_id=job_id, kind=job.kind, actor=actor)
         return detail_dict(job)
 
+    def cancel(self, job_id: str, *, actor: str) -> dict[str, Any]:
+        job = self._admin_store.cancel(job_id, now=self._clock.now(), actor=actor, error=CANCELLED)
+        if job is None:
+            if self._store.find(job_id) is None:
+                raise NotFound("Job not found")
+            raise Conflict("Only waiting jobs can be cancelled", code="JOB_NOT_CANCELLABLE")
+        log.info("job_cancelled_by_operator", job_id=job_id, kind=job.kind, actor=actor)
+        return detail_dict(job)
+
+    def cancel_waiting(self, *, kind: str = "", limit: int, actor: str) -> int:
+        ids = self._admin_store.ids_in_state(JobState.QUEUED.value, kind=kind or None, limit=_bulk(limit),
+                                             newest_first=False)
+        now = self._clock.now()
+        count = sum(self._admin_store.cancel(job_id, now=now, actor=actor, error=CANCELLED) is not None
+                    for job_id in ids)
+        log.info("jobs_cancelled_by_operator", count=count, kind=kind, actor=actor)
+        return count
+
+    def retry_failed(self, *, kind: str = "", limit: int, actor: str) -> int:
+        ids = self._admin_store.ids_in_state(JobState.FAILED.value, kind=kind or None, limit=_bulk(limit),
+                                             newest_first=True)
+        now = self._clock.now()
+        count = sum(self._admin_store.requeue(job_id, now=now, actor=actor) is not None for job_id in ids)
+        log.info("jobs_retried_by_operator", count=count, kind=kind, actor=actor)
+        return count
+
+    def purge_finished(self, *, older_than: timedelta, states: tuple[str, ...], limit: int, actor: str) -> int:
+        finished = {state.value for state in JobState if state.finished}
+        if not states or not set(states) <= finished:
+            raise ValidationFailed(f"states must be among {', '.join(sorted(finished))}", details={"field": "states"})
+        count = self._admin_store.delete_finished(before=self._clock.now() - max(older_than, timedelta(0)),
+                                                  states=states, limit=max(1, min(limit, MAX_PURGE)))
+        log.info("jobs_purged_by_operator", count=count, actor=actor)
+        return count
+
     def drain(self, *, seconds: float, actor: str) -> dict[str, Any]:
         """Run waiting jobs on this instance now, for up to ``seconds`` (an operator's nudge)."""
         if self._drainer is None:
@@ -111,6 +150,10 @@ class JobsAdminService:
         updated = self._settings.update(changes, actor=actor)
         log.info("job_queue_settings_changed", actor=actor, changes=dict(changes))
         return updated
+
+
+def _bulk(limit: int) -> int:
+    return max(1, min(int(limit), MAX_BULK))
 
 
 def _weighted(rows, attribute: str) -> int:

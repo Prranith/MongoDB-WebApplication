@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from codeleaf.contracts.events import ParticipantReinstated, UserDeleted, ViolationLimitReached
 from codeleaf.contracts.proctoring import ViolationCounts
-from codeleaf.services.exam.tests.conftest import MCQ, ExamWorld
+from codeleaf.services.exam.tests.conftest import ECHO, MCQ, RIGHT, ExamWorld
 
 JOIN = {"name": "Asha Rao", "rollNo": "21cs001", "branch": "cse"}
 
@@ -100,13 +100,13 @@ def test_students_see_a_public_roster_without_scores(world: ExamWorld) -> None:
 
 
 def test_removal_hides_the_paper_and_blocks_work_until_reinstated(world: ExamWorld) -> None:
-    world.live_exam(MCQ)
+    world.live_exam(ECHO)
     student, sid = world.join()
-    student.post(world.url("/submissions"), json={"questionId": "q1", "answer": {"selectedOptions": [1]}})
+    student.post(world.url("/submissions"), json={"questionId": "q1", "answer": RIGHT})
     assert world.mentor.delete(world.url(f"/participants/{sid}")).status_code == 204
     view = student.get(world.url()).json()
     assert view["questions"] == [] and view["me"]["removed"]["reason"] == "Removed by mentor"
-    blocked = student.post(world.url("/submissions"), json={"questionId": "q1", "answer": {"selectedOptions": [1]}})
+    blocked = student.post(world.url("/submissions"), json={"questionId": "q1", "answer": RIGHT})
     assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "PARTICIPANT_REMOVED"
     rejoin = student.post(world.url("/participants"), json={"name": "Student A", "rollNo": "21A1", "branch": "cse"})
     assert rejoin.status_code == 403 and rejoin.json()["error"]["details"]["reason"] == "Removed by mentor"
@@ -118,9 +118,9 @@ def test_removal_hides_the_paper_and_blocks_work_until_reinstated(world: ExamWor
 
 
 def test_remove_with_keep_score_keeps_the_score_visible(world: ExamWorld) -> None:
-    world.live_exam(MCQ)
+    world.live_exam(ECHO)
     student, sid = world.join()
-    student.post(world.url("/submissions"), json={"questionId": "q1", "answer": {"selectedOptions": [1]}})
+    student.post(world.url("/submissions"), json={"questionId": "q1", "answer": RIGHT})
     world.mentor.delete(world.url(f"/participants/{sid}?keepScore=true"))
     row = world.mentor.get(world.url("/participants")).json()["items"][0]
     assert row["score"] == 2 and row["removed"]["keepScore"] is True

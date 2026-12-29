@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from codeleaf.app.testing import Harness
+from codeleaf.common.ratelimit import RateLimiter
 from codeleaf.contracts.room_ids import RoomIdRegistry
 from codeleaf.services.classic_api.tests.test_meeting import FakeRoomIdRegistry, _room
 
@@ -63,8 +64,10 @@ def test_unavailable_runtime_text_uses_the_classic_wording() -> None:
 
 
 def test_mongo_and_sql_queries_share_one_rate_limit_budget_like_the_classic_workspace() -> None:
-    client = Harness(["datasets", "mongo_playground", "sql_playground", "classic_api"],
-                     settings={"rate_limits_enabled": True}).client
+    harness = Harness(["datasets", "mongo_playground", "sql_playground", "classic_api"],
+                      settings={"rate_limits_enabled": True})
+    harness.container.resolve(RateLimiter).update(adaptive={"enabled": False})  # the declared limits, whatever the load
+    client = harness.client
     for _ in range(8):  # the shared burst
         assert client.post("/api/query", json={"query": "db.users.find({}).limit(1)"}).status_code == 200
     limited = client.post("/api/sql/run", json={"query": "SELECT 1"})

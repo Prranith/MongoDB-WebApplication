@@ -1,21 +1,27 @@
 """Answer submission: autosave inline, grading through the job queue.
 
+A multiple-choice answer is only ever saved: its mark (even a dry run's) would
+tell a student who is still writing which option is right. It is graded by
+:class:`~.settlement.ChoiceSettlement` when the exam is handed in or ends, and
+the student sees the mark once the exam has ended.
 The question's type and marks always come from the stored paper, never from
 the client. The ``exam.grade`` job is handled by :class:`~.grading.GradingJob`.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from codeleaf.common.clock import Clock
+from codeleaf.common.errors import ValidationFailed
 from codeleaf.common.security import Principal
+from codeleaf.contracts.assessment import QuestionType
 from codeleaf.contracts.jobs import JobQueue, JobSpec, JobView, Priority
 from codeleaf.services.exam.application.access import ExamAccess
 from codeleaf.services.exam.application.payloads import GradeJobPayload, answer_to_payload
 from codeleaf.services.exam.application.ports import SubmissionRepository
 from codeleaf.services.exam.application.retention import RetentionKeeper
-from codeleaf.services.exam.domain.lifecycle import Operation
+from codeleaf.services.exam.domain.lifecycle import ExamStatus, Operation
 from codeleaf.services.exam.domain.submission import SubmissionRecord, SubmittedAnswer
 
 GRADE_JOB = "exam.grade"
@@ -55,17 +61,20 @@ class Submissions:
         exam.require(Operation.SUBMIT)
         question = exam.paper.question(command.question_id)
         answer = command.answer.checked_for(question)
-        if command.autosave:
+        choice = question.type is QuestionType.MCQ
+        if choice and command.dry_run:
+            raise ValidationFailed("A multiple-choice answer cannot be tried out")
+        if command.autosave or choice:
             self._submissions.save_draft(exam.room_id, participant.student_id, question.id, question.type.value,
                                          answer, at=self._clock.now(), expire_at=self._retention.expire_at(exam))
-            previous = self._submissions.get(exam.room_id, participant.student_id, question.id)
+            previous = None if choice else self._submissions.get(exam.room_id, participant.student_id, question.id)
             score = previous.graded.score if previous and previous.graded else 0.0
             return AutosaveResult(question.id, score, question.marks)
         scope = f"{exam.room_id}|{participant.student_id}"
         spec = JobSpec(
             kind=GRADE_JOB,
             payload=GradeJobPayload(exam.room_id, participant.student_id, question.id, answer_to_payload(answer),
-                                    command.dry_run).to_payload(),
+                                    command.dry_run, self._clock.now()).to_payload(),
             owner=principal.subject,
             priority=Priority.INTERACTIVE if command.dry_run else Priority.BACKGROUND,
             serial_key=scope,
@@ -78,4 +87,8 @@ class Submissions:
 
     def history(self, room_id: str, principal: Principal, student_id: str) -> list[SubmissionRecord]:
         viewer, participant = self._access.own_or_mentor(room_id, principal, student_id)
-        return self._submissions.for_student(viewer.exam.room_id, participant.student_id)
+        records = self._submissions.for_student(viewer.exam.room_id, participant.student_id)
+        if viewer.is_mentor or viewer.exam.status is ExamStatus.ENDED:
+            return records
+        return [replace(r, graded=None, submitted_at=None) if r.question_type == QuestionType.MCQ.value else r
+                for r in records]

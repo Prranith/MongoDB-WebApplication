@@ -10,7 +10,7 @@ from codeleaf.contracts.events import UserDeleted
 from codeleaf.services.meeting.application.mutations import MeetingMutator
 from codeleaf.services.meeting.application.ports import AccountMeetings, MeetingReader
 from codeleaf.services.meeting.application.rooms import canonical_room_id, load_meeting
-from codeleaf.services.meeting.domain.errors import MeetingNotFound
+from codeleaf.services.meeting.domain.errors import MeetingNotFound, RemovedFromMeeting
 from codeleaf.services.meeting.domain.model import DisplayName, Meeting, Participant, peer_id
 from codeleaf.services.meeting.domain.roster import JoinRequest, Roster
 
@@ -76,6 +76,8 @@ class RosterService:
     # Queries ----------------------------------------------------------------
     def status(self, room_id: str, *, peer: str | None, account_id: str) -> MeetingView:
         meeting = load_meeting(self._meetings, room_id)
+        if meeting.is_barred(peer or "", account_id):
+            raise RemovedFromMeeting()
         return MeetingView(meeting, meeting.member_or_none(peer, account_id))
 
     def peers(self, room_id: str, *, peer: str, account_id: str) -> list[str]:

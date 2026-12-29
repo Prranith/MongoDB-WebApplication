@@ -43,12 +43,10 @@ function stopWorkspaceExecution() {
   if (!execution) return false;
   execution.stopped = true;
   execution.controller.abort();
-  stopExecutionProgress();
+  if (execution.progress) execution.progress.finish('stopped', { label: 'Stopped' });
   setWorkspaceRunButton(false);
-  const status = document.getElementById('console-status');
-  if (status) status.textContent = '■ Execution stopped';
   const output = document.getElementById('output-text');
-  if (output) output.innerHTML = '<span class="out-info">[stopped] Execution cancelled by the user.</span>';
+  if (output) output.innerHTML = '<span class="out-info">You stopped this run.</span>';
   activeWorkspaceExecution = null;
   return true;
 }
@@ -73,6 +71,24 @@ function isSqlNotebookFile() {
 function setSqlNotebookMode(active) {
   const panel = document.getElementById('ide-panel');
   if (panel) panel.classList.toggle('sql-notebook-mode', !!active);
+}
+
+// A cell keeps the line heights measured for the width it had, and measures 0 while the notebook is hidden:
+// measure again whenever the width changes.
+let sqlNotebookWidth = 0;
+let sqlNotebookMeasure = null;
+function watchSqlNotebookSize() {
+  const notebook = document.getElementById('sql-notebook');
+  if (!notebook || notebook.dataset.watched || typeof ResizeObserver !== 'function') return;
+  notebook.dataset.watched = 'true';
+  new ResizeObserver(() => {
+    const before = sqlNotebookWidth;
+    sqlNotebookWidth = notebook.offsetWidth;
+    if (!sqlNotebookWidth || sqlNotebookWidth === before) return;
+    // Measuring many cells is slow: while the sidebar is dragged, wait until it rests.
+    clearTimeout(sqlNotebookMeasure);
+    sqlNotebookMeasure = setTimeout(() => SQL_NOTEBOOK_EDITORS.forEach(cell => cell.refresh()), before ? 100 : 0);
+  }).observe(notebook);
 }
 
 function splitSqlNotebookCells(source) {
@@ -174,6 +190,7 @@ function renderSqlResultTable(result, extraClass = '') {
 }
 
 function renderSqlNotebook(source) {
+  watchSqlNotebookSize();
   const notebook = document.getElementById('sql-notebook');
   if (!notebook) return;
   if (!notebook.dataset.actionsBound) {
@@ -210,8 +227,10 @@ function renderSqlNotebook(source) {
   runAll.onclick = async () => {
     const execution = beginWorkspaceExecution();
     try {
-      for (let index = 0; index < document.querySelectorAll('.sql-notebook-cell').length; index++) {
-        if (workspaceExecutionStopped(execution)) break;
+      // From where the last cell is now: a cell added above it has moved it down.
+      for (let index = 0; index < document.querySelectorAll('.sql-notebook-cell').length; index = execution.sqlCell.index + 1) {
+        // In another tab the next cell would be saved into that tab's file.
+        if (workspaceExecutionStopped(execution) || sqlSandboxKey() !== runtimeKey) break;
         await runSqlNotebookCell(index);
       }
     } finally {
@@ -237,7 +256,7 @@ function renderSqlNotebook(source) {
     cell.dataset.cellIndex = String(index);
     const cellHeader = document.createElement('div');
     cellHeader.className = 'sql-notebook-cell-header';
-    cellHeader.innerHTML = `<strong>Cell ${index + 1}</strong><span>SQL</span>`;
+    cellHeader.innerHTML = `<strong>Cell ${index + 1}</strong><span>SQL</span><div class="sql-cell-status"></div>`;
     const run = document.createElement('button');
     run.type = 'button';
     run.className = 'sql-notebook-icon';
@@ -251,10 +270,12 @@ function renderSqlNotebook(source) {
     clear.className = 'sql-notebook-icon';
     clear.title = 'Clear cell output';
     clear.setAttribute('aria-label', 'Clear cell output');
-    clear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+    clear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h9M4 18h9m4-5 4 4m0-4-4 4"/></svg>';
     clear.onclick = () => {
       output.textContent = '';
       output.classList.remove('has-result', 'error');
+      cell.querySelector('.sql-cell-status').textContent = '';
+      showSqlCellLog(cell, null);
       const outputs = SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {};
       delete outputs[index];
       SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, outputs);
@@ -274,13 +295,8 @@ function renderSqlNotebook(source) {
     input.spellcheck = false;
     const output = document.createElement('pre');
     output.className = 'sql-cell-output';
-    if (saved[index]) {
-      if (saved[index].html) output.innerHTML = saved[index].html;
-      else output.textContent = saved[index].text || '';
-      output.classList.add('has-result');
-      if (saved[index].error) output.classList.add('error');
-    }
     cell.append(cellHeader, input, output);
+    if (saved[index]) showSqlCellResult(cell, saved[index]);
     notebook.appendChild(cell);
     const editorInstance = CodeMirror.fromTextArea(input, {
       mode: 'text/x-sql',
@@ -313,7 +329,15 @@ function renderSqlNotebook(source) {
 function insertSqlNotebookCell(index) {
   syncSqlNotebookToFile();
   const values = getSqlNotebookCellValues();
-  values.splice(Math.max(0, Math.min(index, values.length)), 0, '');
+  index = Math.max(0, Math.min(index, values.length));
+  values.splice(index, 0, '');
+  // Results are kept by cell number: those below the new cell move down with their cells, and so does a running one.
+  const runtimeKey = sqlSandboxKey();
+  const moved = cell => (Number(cell) >= index ? Number(cell) + 1 : Number(cell));
+  SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, Object.fromEntries(
+    Object.entries(SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {}).map(([cell, saved]) => [moved(cell), saved])));
+  const running = activeWorkspaceExecution?.sqlCell;
+  if (running && running.runtimeKey === runtimeKey) running.index = moved(running.index);
   const source = values.map((value, cellIndex) => `${cellIndex ? '-- %%\n' : ''}${value}`).join('\n\n');
   if (editor) editor.setValue(source);
   initializeSqlNotebook(source);
@@ -337,9 +361,33 @@ function initializeSqlNotebook(source) {
   renderSqlNotebook(source);
 }
 
+function showSqlCellResult(cell, saved) {
+  const output = cell.querySelector('.sql-cell-output');
+  if (saved.html) output.innerHTML = saved.html;
+  else output.textContent = saved.text || '';
+  output.classList.add('has-result');
+  output.classList.toggle('error', Boolean(saved.error));
+  showSqlCellLog(cell, saved.log);
+}
+
+// The run's log under a cell's result, folded until asked for.
+function showSqlCellLog(cell, lines) {
+  let fold = cell.querySelector('.run-log-fold');
+  if (!lines || !lines.length) { if (fold) fold.remove(); return; }
+  if (!fold) {
+    fold = document.createElement('details');
+    fold.className = 'run-log-fold';
+    fold.innerHTML = '<summary>Run log</summary><div class="run-log-lines"></div>';
+    cell.appendChild(fold);
+  }
+  fold.querySelector('.run-log-lines').innerHTML = ExecProgress.logHtml(lines);
+}
+
 async function runSqlNotebookCell(index) {
   const ownsExecution = !activeWorkspaceExecution;
   const execution = beginWorkspaceExecution();
+  const runtimeKey = sqlSandboxKey();
+  const running = execution.sqlCell = { runtimeKey, index };
   syncSqlNotebookToFile();
   const cell = document.querySelector(`.sql-notebook-cell[data-cell-index="${index}"]`);
   if (!cell) { if (ownsExecution) finishWorkspaceExecution(execution); return; }
@@ -347,29 +395,40 @@ async function runSqlNotebookCell(index) {
   const output = cell.querySelector('.sql-cell-output');
   const query = (SQL_NOTEBOOK_EDITORS[index]?.getValue() || input.value).trim();
   if (!query) { if (ownsExecution) finishWorkspaceExecution(execution); return; }
-  output.classList.add('has-result');
-  output.classList.remove('error');
-  output.textContent = 'Running…';
-  const runtimeKey = S.activeFile || '__workspace_editor__';
+  output.classList.remove('error', 'has-result');
+  // The console is hidden for notebooks, so the cell itself shows the progress and keeps the log.
+  const log = [];
+  resetExecutionCli();
+  const progress = execution.progress = ExecProgress.begin({
+    host: cell.querySelector('.sql-cell-status'), noun: 'query',
+    log: line => { log.push(line); appendExecutionCli(line); }
+  });
+  const remember = result => {
+    const saved = { ...result, log };
+    SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, { ...(SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {}), [running.index]: saved });
+    // The notebook may have been drawn again during the run, or show another file now.
+    const shown = runtimeKey === sqlSandboxKey() && document.querySelector(`.sql-notebook-cell[data-cell-index="${running.index}"]`);
+    if (shown) showSqlCellResult(shown, saved);
+  };
   try {
     const requestBody = { query, limit: S.settings ? S.settings.maxResults : 500 };
     if (SQL_SANDBOXES.has(runtimeKey)) requestBody.tables = SQL_SANDBOXES.get(runtimeKey);
-    const result = await fetchAPI('/api/sql/run', { method: 'POST', body: JSON.stringify(requestBody), signal: execution.controller.signal });
+    const { data: result } = await progress.stream('/api/sql/run', requestBody, { signal: execution.controller.signal });
     if (workspaceExecutionStopped(execution)) return;
-    if (result.status !== 'ok') throw new Error(result.error || 'SQL execution failed');
-    if (result.tables) SQL_SANDBOXES.set(runtimeKey, result.tables);
-    const html = renderSqlResultTable(result, 'sql-notebook-result');
-    output.innerHTML = html;
-    SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, { ...(SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {}), [index]: { html } });
-  } catch (error) {
-    if (workspaceExecutionStopped(execution)) {
-      output.classList.remove('error');
-      output.textContent = '[stopped] Execution cancelled by the user.';
+    if (result.status !== 'ok') {
+      const limited = rateLimitedLabel(result);
+      const message = result.error || 'SQL execution failed';
+      progress.finish(limited ? 'limited' : 'error', { label: limited || 'Failed', error: message });
+      remember({ text: message, error: !limited });
       return;
     }
-    output.classList.add('error');
-    output.textContent = `[error] ${error.message}`;
-    SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, { ...(SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {}), [index]: { text: output.textContent, error: true } });
+    if (result.tables) SQL_SANDBOXES.set(runtimeKey, result.tables);
+    progress.finish('done', { label: 'Finished', engine: ExecProgress.engineName('sql') });
+    remember({ html: renderSqlResultTable(result, 'sql-notebook-result') });
+  } catch (error) {
+    if (workspaceExecutionStopped(execution)) return;
+    progress.finish('error', { label: 'Failed', error: error.message });
+    remember({ text: error.message, error: true });
   } finally {
     if (ownsExecution) finishWorkspaceExecution(execution);
   }
@@ -411,29 +470,23 @@ async function runQuery() {
     const q = source.trim();
     if (!q) return;
     const execution = beginWorkspaceExecution();
-    const statEl = document.getElementById('console-status');
-    if (statEl) statEl.textContent = '⟳ Running SQL...';
+    const progress = beginRunProgress(execution, 'query');
     try {
       const sandboxKey = sqlSandboxKey();
       const requestBody = { query: q, limit: S.settings ? S.settings.maxResults : 500 };
       if (SQL_SANDBOXES.has(sandboxKey)) requestBody.tables = SQL_SANDBOXES.get(sandboxKey);
-      const d = await fetchAPI('/api/sql/run', { method: 'POST', body: JSON.stringify(requestBody), signal: execution.controller.signal });
+      const { data: d } = await progress.stream('/api/sql/run', requestBody, { signal: execution.controller.signal });
       if (workspaceExecutionStopped(execution)) return;
-      if (d.status !== 'ok') throw new Error(d.error || 'SQL execution failed');
+      if (d.status !== 'ok') {
+        showQueryFailure(progress, d, 'SQL execution failed');
+        return;
+      }
       if (d.tables) SQL_SANDBOXES.set(sandboxKey, d.tables);
       S.lastData = d.rows; S.lastRaw = JSON.stringify(d, null, 2);
-      const resultCount = d.operation && d.operation !== 'select' ? (d.affectedRows || 0) : d.rowCount;
-      if (statEl) statEl.textContent = d.operation && d.operation !== 'select'
-        ? `✓ ${d.operation.toUpperCase()} completed · ${resultCount} row(s) affected`
-        : `✓ ${d.rowCount} row(s) returned`;
-      if (document.getElementById('console-time')) document.getElementById('console-time').textContent = `${d.duration || 0}ms`;
-      if (document.getElementById('console-count')) document.getElementById('console-count').textContent = `${resultCount} ${d.operation && d.operation !== 'select' ? 'affected' : 'rows'}`;
+      progress.finish('done', { label: sqlResultLabel(d), engine: ExecProgress.engineName('sql') });
       renderTreeView(d.rows); renderRawJsonView(d); renderSqlTable(d);
     } catch (e) {
-      if (!workspaceExecutionStopped(execution)) {
-        if (statEl) statEl.textContent = `✕ ${e.message}`;
-        logOutput(`<span class="out-error">[error] ${e.message}</span>`);
-      }
+      if (!workspaceExecutionStopped(execution)) showQueryFailure(progress, { error: e.message }, 'SQL execution failed');
     } finally {
       finishWorkspaceExecution(execution);
     }
@@ -455,18 +508,7 @@ async function runQuery() {
   const q = editor.getValue().trim();
   if (!q) return;
   const execution = beginWorkspaceExecution();
-
-  const statEl = document.getElementById('console-status');
-  if (statEl) statEl.innerHTML = `⟳ Running query...`;
-  
-  const timeEl = document.getElementById('console-time');
-  const countEl = document.getElementById('console-count');
-  if (timeEl) timeEl.textContent = '0ms';
-  if (countEl) countEl.textContent = '0 docs';
-
-  logOutput(`<span class="out-info">[info] Executing MongoDB command...</span>`);
-  
-  setWorkspaceRunButton(true);
+  const progress = beginRunProgress(execution, 'query');
 
   try {
     const limitVal = S.settings ? S.settings.maxResults : 10000;
@@ -482,62 +524,55 @@ async function runQuery() {
       });
     } catch(e) {}
 
-    const d = await fetchAPI('/api/query', {
-      method: 'POST',
-      body: JSON.stringify({ 
-        query: q, 
-        limit: limitVal,
-        custom_collections: customCollsMap
-      }),
-      signal: execution.controller.signal
-    });
+    const { data: d } = await progress.stream('/api/query', {
+      query: q,
+      limit: limitVal,
+      custom_collections: customCollsMap
+    }, { signal: execution.controller.signal });
     if (workspaceExecutionStopped(execution)) return;
-    
+
+    if (d.status !== 'ok' && d.status !== 'empty') {
+      showQueryFailure(progress, d, 'The query failed');
+      if (!rateLimitedLabel(d)) saveToHistory(q, 'error', 0, 0);
+      return;
+    }
     S.lastData = d.data;
     S.lastRaw = JSON.stringify(d.data, null, 2);
-    
-    setWorkspaceRunButton(false);
-
     const ms = (d.timing_ms || 0).toFixed(2);
     const count = d.docs_returned || 0;
+    progress.finish('done', { label: `${count} document${count === 1 ? '' : 's'}`, engine: ExecProgress.engineName('mongodb') });
+    document.getElementById('sb-timing').textContent = `${ms}ms`;
+    document.getElementById('sb-docs').textContent = `${count} docs`;
 
-    if (d.status === 'ok' || d.status === 'empty') {
-      if (statEl) statEl.innerHTML = `✓ ${count} document(s) returned`;
-      if (timeEl) timeEl.textContent = `${ms}ms`;
-      if (countEl) countEl.textContent = `${count} docs`;
+    const arr = Array.isArray(d.data) ? d.data : (d.data !== null ? [d.data] : []);
+    renderTreeView(arr);
+    renderRawJsonView(arr);
 
-      document.getElementById('sb-timing').textContent = `${ms}ms`;
-      document.getElementById('sb-docs').textContent = `${count} docs`;
-      
-      logOutput(`<span class="out-ok">[success] Evaluated ${count} document(s) in ${ms}ms.</span>`);
-      
-      const arr = Array.isArray(d.data) ? d.data : (d.data !== null ? [d.data] : []);
-      renderTreeView(arr);
-      renderRawJsonView(arr);
-      
-      // Save query execution to history state
-      saveToHistory(q, d.status, count, d.timing_ms);
-    } else {
-      if (statEl) statEl.innerHTML = `— Query Error`;
-      if (timeEl) timeEl.textContent = `0ms`;
-      if (countEl) countEl.textContent = `0 docs`;
-      logOutput(`<span class="out-err">[error] ${esc(d.error || 'Unknown evaluation error')}</span>`);
-      if (d.traceback_str) {
-        logOutput(`<span class="out-info">${esc(d.traceback_str)}</span>`);
-      }
-      renderTreeView([]);
-      renderRawJsonView(null);
-      saveToHistory(q, 'error', 0, 0);
-    }
+    // Save query execution to history state
+    saveToHistory(q, d.status, count, d.timing_ms);
   } catch(e) {
-    if (!workspaceExecutionStopped(execution)) {
-      setWorkspaceRunButton(false);
-      if (statEl) statEl.innerHTML = `— Network Error`;
-      logOutput(`<span class="out-err">[network error] ${esc(e.message)}</span>`);
-    }
+    if (!workspaceExecutionStopped(execution)) showQueryFailure(progress, { error: e.message }, 'The query failed');
   } finally {
     finishWorkspaceExecution(execution);
   }
+}
+
+function sqlResultLabel(d) {
+  const changed = d.operation && d.operation !== 'select';
+  const count = changed ? (d.affectedRows || 0) : (d.rowCount || 0);
+  return `${count} row${count === 1 ? '' : 's'}${changed ? ' changed' : ''}`;
+}
+
+// A failed query: the message fills whichever result view is open.
+function showQueryFailure(progress, d, fallback) {
+  const limited = rateLimitedLabel(d);
+  const message = d.error || fallback;
+  progress.finish(limited ? 'limited' : 'error', { label: limited || fallback, error: message });
+  const html = `<div class="run-error">${esc(message)}</div>`;
+  ['tree-rows', 'raw-view', 'output-text'].forEach(id => {
+    const view = document.getElementById(id);
+    if (view) view.innerHTML = html;
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -760,6 +795,7 @@ function setConTab(tab) {
       if (terminalView) terminalView.style.display = 'none';
     }
   }
+  if (tab === 'logs' && logsView) logsView.scrollTop = logsView.scrollHeight;
 }
 
 function setResultView(mode) {
@@ -779,7 +815,7 @@ function clearConsole() {
   document.getElementById('raw-view').innerHTML = `<div style="padding:12px 14px;color:var(--text3);font-family:'JetBrains Mono',monospace">// Cleared</div>`;
   document.getElementById('output-text').innerHTML = `<span class="out-info">// Console cleared</span>`;
   const executionLog = document.getElementById('execution-log-output');
-  if (executionLog) executionLog.innerHTML = `<span class="out-info">// Execution diagnostics cleared</span>`;
+  if (executionLog) resetExecutionCli();
   setConsoleStatus('— Ready');
 }
 
@@ -897,22 +933,19 @@ function toggleFavHistory(id, event) {
   }
 }
 
-let executionProgressTimer = null;
 let executionCliLines = [];
 
 function resetExecutionCli() {
   executionCliLines = [];
+  renderExecutionCli();
 }
 
 function renderExecutionCli() {
   const logView = document.getElementById('execution-log-output');
   if (!logView) return;
-  logView.innerHTML = executionCliMarkup() || '<span class="out-info">// Execution diagnostics will appear here.</span>';
-  logView.scrollTop = logView.scrollHeight;
-}
-
-function executionCliMarkup() {
-  return executionCliLines.map(line => `<div class="execution-cli-line">${esc(line)}</div>`).join('');
+  logView.innerHTML = ExecProgress.logHtml(executionCliLines) || '<span class="out-info">Run something to see its stages here.</span>';
+  const scroller = document.getElementById('logs-view');
+  if (scroller) scroller.scrollTop = scroller.scrollHeight;
 }
 
 function appendExecutionCli(detail) {
@@ -920,54 +953,6 @@ function appendExecutionCli(detail) {
   if (!text || executionCliLines[executionCliLines.length - 1] === text) return;
   executionCliLines.push(text);
   renderExecutionCli();
-}
-
-function stopExecutionProgress() {
-  if (executionProgressTimer) {
-    clearInterval(executionProgressTimer);
-    executionProgressTimer = null;
-  }
-}
-
-function setExecutionOrigin(origin, language, running, detail) {
-  stopExecutionProgress();
-  const isLocal = origin === 'local';
-  const label = isLocal ? 'Local execution' : 'Remote execution';
-  const message = detail || (isLocal
-    ? 'CodeLeaf is executing this program on your device.'
-    : 'CodeLeaf is executing this program on the CodeLeaf server.');
-  const statEl = document.getElementById('console-status');
-  const stateClass = isLocal ? 'execution-origin-local' : 'execution-origin-remote';
-
-  const phases = isLocal ? `Preparing ${language} runtime…` : 'Connecting to the execution service…';
-  const current = detail || phases;
-  if (statEl) {
-    statEl.innerHTML = `<span class="execution-origin ${stateClass}"><span class="execution-origin-dot"></span>${label}</span>${running ? ` <span class="execution-phase">· ${esc(current)}</span>` : ''}`;
-  }
-  appendExecutionCli(`[codeleaf] ${current}`);
-}
-
-function updateExecutionProgress(progress) {
-  const detail = progress && progress.detail ? progress.detail : '';
-  if (!detail) return;
-  appendExecutionCli(`[codeleaf] ${detail}`);
-  const statEl = document.getElementById('console-status');
-  const phase = statEl && statEl.querySelector('.execution-phase');
-  if (phase) phase.textContent = `· ${detail}`;
-}
-
-function executionOriginBanner(origin, fallbackNotice) {
-  const isLocal = origin === 'local';
-  const label = isLocal ? 'Local execution' : 'Remote execution';
-  const notice = fallbackNotice ? `<div class="execution-origin-cli execution-origin-note">[fallback] ${esc(fallbackNotice)}</div>` : '';
-  return notice;
-}
-
-function executionOriginInline(origin) {
-  const isLocal = origin === 'local';
-  const stateClass = isLocal ? 'execution-origin-local' : 'execution-origin-remote';
-  const label = isLocal ? 'device' : 'execution service';
-  return `<span class="execution-origin-inline ${stateClass}"><span class="execution-origin-dot"></span>${label}</span>`;
 }
 
 const READS_INPUT = /\binput\s*\(|sys\.stdin|\bcin\s*>>|\bscanf\s*\(|\bgetline\s*\(|\bgets\s*\(|\bgetchar\s*\(|\bScanner\b|BufferedReader|System\.in\b|\breadline\s*\(|\bprompt\s*\(/;
@@ -985,132 +970,91 @@ function runCommandFor(language, path) {
   })[language] || file;
 }
 
+// Every workspace run (program, SQL, MongoDB) starts here: a fresh log and a
+// progress line in the console header. Stop ends it through `execution.progress`.
+function beginRunProgress(execution, noun) {
+  resetExecutionCli();
+  execution.progress = ExecProgress.begin({ host: document.getElementById('console-status'), log: appendExecutionCli, noun });
+  return execution.progress;
+}
+
+// How a run that never started ended ('' when it did start): the rate limit is not a failure of the code.
+function rateLimitedLabel(result) {
+  return result && result.code === 'RATE_LIMITED' ? 'Not run: too many runs in a short time' : '';
+}
+
 async function runPlaygroundCode(language, code, stdin) {
   const allowed = ['c', 'cpp', 'java', 'python', 'javascript', 'mongodb'];
   if (!allowed.includes(language)) {
     const message = `${language || 'This'} format is not allowed to run by the app.`;
     logOutput(`<span class="out-error">[error] ${message}</span>`);
     const status = document.getElementById('console-status');
-    if (status) status.textContent = `✕ ${message}`;
+    if (status) status.textContent = message;
     return;
   }
-  const statEl = document.getElementById('console-status');
   const execution = activeWorkspaceExecution || beginWorkspaceExecution();
-
-  const timeEl = document.getElementById('console-time');
-  const countEl = document.getElementById('console-count');
-  if (timeEl) timeEl.textContent = '0ms';
-  if (countEl) countEl.textContent = 'Playground';
-
+  const history = `${language.toUpperCase()} Code Run`;
   setConTab('output');
-  resetExecutionCli();
   const outView = document.getElementById('output-text');
   if (outView) outView.innerHTML = '';
-  const logView = document.getElementById('execution-log-output');
-  if (logView) logView.innerHTML = '';
-  appendExecutionCli('[codeleaf] Sending the program to the CodeLeaf execution service…');
-
-  const runBtn = workspaceRunButton();
   setWorkspaceRunButton(true);
-
-  const handleOutput = (d, duration, fallbackNotice) => {
-    if (workspaceExecutionStopped(execution)) return;
-    stopExecutionProgress();
-    if (runBtn) {
-      runBtn.classList.remove('running');
-      runBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run`;
-    }
-
-    const origin = d.executionOrigin || 'remote';
-    if (d.status === 'ok') {
-      const exitCode = d.code !== undefined ? d.code : 0;
-      const stderr = (d.stderr || '').trim();
-      const stdout = (d.stdout || '').trim();
-      const isError = exitCode !== 0 || stderr.length > 0;
-
-      if (statEl) {
-        statEl.innerHTML = isError
-          ? `<span style="color:var(--red)">✗ Execution Failed</span> ${executionOriginInline(origin)}`
-          : `<span style="color:var(--green3)">✓ Success</span> ${executionOriginInline(origin)}`;
-      }
-      if (timeEl) timeEl.textContent = `${duration}ms`;
-
-      if (outView) {
-        let outputHTML = `<div class="out-cmd">$ ${esc(runCommandFor(language, S.activeFile))}</div>`;
-        if (stdout) {
-          outputHTML += `<pre style="margin: 0; font-family: inherit; color: #d4d4d4; white-space: pre-wrap; word-break: break-all;">${esc(stdout)}</pre>`;
-        }
-        if (stderr) {
-          outputHTML += `<div class="out-err" style="margin-top: 8px; color: var(--red); white-space: pre-wrap; word-break: break-all;"><b>Errors:</b>\n${esc(stderr)}</div>`;
-        }
-        if (isError && !String(stdin || '').trim() && READS_INPUT.test(code || '')) {
-          outputHTML += `<div class="out-hint">This program reads input, but the Input tab is empty. Type all of its input there (one value per line), then run again.</div>`;
-        }
-        outputHTML += `<div class="out-exit ${isError ? 'bad' : ''}">[Process exited with code ${exitCode} in ${(duration / 1000).toFixed(2)} s]</div>`;
-        outView.innerHTML = outputHTML;
-        outView.scrollTop = outView.scrollHeight;
-      }
-      if (fallbackNotice) appendExecutionCli(`[codeleaf] [fallback] ${fallbackNotice}`);
-      const engineLabels = { 'codeleaf-vercel': 'CodeLeaf built-in runtime', quickjs: 'CodeLeaf JavaScript sandbox' };
-      if (d.engine && engineLabels[d.engine]) appendExecutionCli(`[codeleaf] Executed by: ${engineLabels[d.engine]}`);
-
-      saveToHistory(`${language.toUpperCase()} Code Run`, isError ? 'error' : 'ok', 0, duration);
-    } else if (d && d.code === 'RATE_LIMITED') {
-      // Not an execution failure: the program never ran.
-      const wait = Math.max(1, Number(d.retryAfter) || 1);
-      if (statEl) statEl.innerHTML = '<span class="rl-status">⏳ Rate limited</span>';
-      if (outView) outView.innerHTML = `<div class="out-rl">Too many runs in a short time. Your code was not run — try again in <b>${wait}s</b>.</div>`;
-    } else {
-      if (statEl) statEl.innerHTML = `<span style="color:var(--red)">✗ ${origin === 'local' ? 'Local runtime error' : 'Remote execution error'}</span> ${executionOriginInline(origin)}`;
-      if (outView) {
-        outView.innerHTML = `<div class="out-err"><b>[Error] Failed to execute code:</b> ${esc(d.error || 'Execution error')}</div>`;
-      }
-      saveToHistory(`${language.toUpperCase()} Code Run`, 'error', 0, 0);
-    }
-  };
 
   // All languages run on the CodeLeaf server, in its built-in runtime;
   // nothing is sent to an external code-execution service.
-  let progressBar = null;
+  const progress = beginRunProgress(execution, 'program');
+  const start = performance.now();
   try {
-    stopExecutionProgress();
-    progressBar = ExecProgress.create(statEl);
-    const connecting = { percent: 0, label: 'Connecting to the CodeLeaf execution service', stage: 'connect' };
-    if (progressBar) progressBar.update(connecting);
-    appendExecutionCli(`[codeleaf] ${ExecProgress.logLine(connecting)}`);
-    const start = performance.now();
-    const { data: d } = await ExecProgress.stream('/api/sandbox/run', {
-      language: language,
-      code: code,
-      stdin: stdin,
-      filename: S.activeFile || ''
-    }, {
-      signal: execution.controller.signal,
-      onProgress: event => {
-        if (workspaceExecutionStopped(execution)) return;
-        if (progressBar) progressBar.update(event);
-        appendExecutionCli(`[codeleaf] ${ExecProgress.logLine(event)}`);
-      }
-    });
+    const { data } = await progress.stream('/api/sandbox/run', {
+      language, code, stdin, filename: S.activeFile || ''
+    }, { signal: execution.controller.signal });
     if (workspaceExecutionStopped(execution)) return;
-    const duration = (performance.now() - start).toFixed(2);
-    if (progressBar) progressBar.finish(d.status === 'ok' ? 'done' : 'error');
-    d.executionOrigin = 'remote';
-    handleOutput(d, duration);
+    setWorkspaceRunButton(false);
+    showProgramResult(progress, data, { language, code, stdin, outView, history, duration: performance.now() - start });
   } catch (err) {
     if (workspaceExecutionStopped(execution)) return;
-    if (progressBar) progressBar.finish('error', 'Request failed');
-    appendExecutionCli(`[codeleaf] [error] ${err.message || err}`);
-    if (runBtn) {
-      runBtn.classList.remove('running');
-      runBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run`;
-    }
-    if (statEl) statEl.innerHTML = `<span style="color:var(--red)">✗ Remote request failed</span>`;
-    if (outView) {
-      outView.innerHTML = `${executionOriginBanner('remote')}<div class="out-err"><b>[Error] Request failed:</b> ${esc(err.message || err)}</div>`;
-    }
-    saveToHistory(`${language.toUpperCase()} Code Run`, 'error', 0, 0);
+    const message = String((err && err.message) || err);
+    progress.finish('error', { label: 'The run could not be completed', error: message });
+    setWorkspaceRunButton(false);
+    if (outView) outView.innerHTML = `<div class="out-err">${esc(message)}</div>`;
+    saveToHistory(history, 'error', 0, 0);
   }
+}
+
+function showProgramResult(progress, d, { language, code, stdin, outView, history, duration }) {
+  if (d.status !== 'ok') {
+    const limited = rateLimitedLabel(d);
+    const message = d.error || 'Execution error';
+    progress.finish(limited ? 'limited' : 'error', { label: limited || 'The run could not be completed', error: message });
+    if (outView) {
+      outView.innerHTML = limited ? '<div class="out-rl">This run was not started.</div>' : `<div class="out-err">${esc(message)}</div>`;
+    }
+    if (!limited) saveToHistory(history, 'error', 0, 0);
+    return;
+  }
+  const exitCode = d.code !== undefined ? d.code : 0;
+  const stderr = (d.stderr || '').trim();
+  const stdout = (d.stdout || '').trim();
+  const isError = exitCode !== 0 || stderr.length > 0;
+  progress.finish(isError ? 'error' : 'done', {
+    label: exitCode !== 0 ? progress.failure || `Failed with exit code ${exitCode}` : isError ? 'Finished with errors' : 'Finished',
+    engine: ExecProgress.engineName(d.engine)
+  });
+  if (outView) {
+    let outputHTML = `<div class="out-cmd">$ ${esc(runCommandFor(language, S.activeFile))}</div>`;
+    if (stdout) {
+      outputHTML += `<pre style="margin: 0; font-family: inherit; color: #d4d4d4; white-space: pre-wrap; word-break: break-all;">${esc(stdout)}</pre>`;
+    }
+    if (stderr) {
+      outputHTML += `<div class="out-err" style="margin-top: 8px; color: var(--red); white-space: pre-wrap; word-break: break-all;"><b>Errors:</b>\n${esc(stderr)}</div>`;
+    }
+    if (isError && !String(stdin || '').trim() && READS_INPUT.test(code || '')) {
+      outputHTML += `<div class="out-hint">This program reads input, but the Input tab is empty. Type all of its input there (one value per line), then run again.</div>`;
+    }
+    outputHTML += `<div class="out-exit ${isError ? 'bad' : ''}">[Process exited with code ${exitCode} in ${(duration / 1000).toFixed(2)} s]</div>`;
+    outView.innerHTML = outputHTML;
+    outView.scrollTop = outView.scrollHeight;
+  }
+  saveToHistory(history, isError ? 'error' : 'ok', 0, duration);
 }
 
 // Only these files can run; any other file opens as a plain editor (no Run, no console).

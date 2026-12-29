@@ -113,3 +113,138 @@ def test_classic_duplicate_waits_for_the_first_copy_and_gets_its_answer() -> Non
 def test_v1_duplicate_still_answers_409_in_progress() -> None:
     statuses = sorted(status for status, _ in _concurrent_duplicates("/api/v1/room-ids"))
     assert statuses == [200, 409]
+
+
+@pytest.mark.parametrize("broken", ["claim", "complete"])
+def test_a_failing_store_never_fails_the_write(broken: str) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pymongo.errors import OperationFailure
+
+    class Broken(MemoryIdempotencyStore):
+        pass
+
+    def full(*_args: object) -> None:
+        raise OperationFailure("you are over your space quota")
+
+    setattr(Broken, broken, full)
+    app = FastAPI()
+    runs: list[int] = []
+
+    @app.post("/api/v1/answers")
+    def save() -> dict:
+        runs.append(1)
+        return {"saved": True}
+
+    app.add_middleware(IdempotencyMiddleware, store=Broken())
+    reply = TestClient(app).post("/api/v1/answers", headers={"Idempotency-Key": "k"}, json={})
+    assert (reply.status_code, reply.json(), len(runs)) == (200, {"saved": True}, 1)
+
+
+def _two_copies(store, path: str = "/api/exam/new-room-id", *, work: float = 0.3) -> tuple[list[tuple[int, str]], int]:
+    """A write and its duplicate shortly after, over ``store``: (their answers, how often the work ran)."""
+    import asyncio
+
+    import httpx
+    from fastapi import FastAPI
+
+    app = FastAPI()
+    runs: list[int] = []
+
+    @app.post(path)
+    async def slow() -> dict:
+        runs.append(1)
+        await asyncio.sleep(work)
+        return {"run": len(runs)}
+
+    app.add_middleware(IdempotencyMiddleware, store=store)
+
+    async def both() -> list[httpx.Response]:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            async def send(after: float) -> httpx.Response:
+                await asyncio.sleep(after)
+                return await client.post(path, headers={"Idempotency-Key": "k1"}, json={})
+            return list(await asyncio.gather(send(0), send(0.05)))
+
+    return [(r.status_code, r.text) for r in asyncio.run(both())], len(runs)
+
+
+def test_a_waiting_duplicate_survives_a_failed_look_and_never_runs_the_work_again() -> None:
+    from pymongo.errors import AutoReconnect
+
+    class Flaky(MemoryIdempotencyStore):
+        claims = 0
+
+        def claim(self, key: str, fingerprint: str) -> Claim:
+            self.claims += 1
+            if self.claims == 3:   # the duplicate's first look while it waits
+                raise AutoReconnect("primary stepped down")
+            return super().claim(key, fingerprint)
+
+    answers, runs = _two_copies(Flaky())
+    assert answers == [(200, '{"run":1}')] * 2 and runs == 1
+
+
+def test_store_calls_run_off_the_event_loop() -> None:
+    import threading
+
+    threads = set()
+
+    class Watched(MemoryIdempotencyStore):
+        def claim(self, key: str, fingerprint: str) -> Claim:
+            threads.add(threading.current_thread())
+            return super().claim(key, fingerprint)
+
+        def complete(self, key: str, response: StoredResponse) -> None:
+            threads.add(threading.current_thread())
+            super().complete(key, response)
+
+    _two_copies(Watched())
+    assert threads and threading.current_thread() not in threads
+
+
+def test_writes_do_not_wait_for_a_store_known_to_be_out_of_reach() -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pymongo.errors import ServerSelectionTimeoutError
+
+    from codeleaf.common.persistence.mongo import Outage
+
+    outage, claims = Outage(FrozenClock()), []
+
+    class Down(MemoryIdempotencyStore):
+        def claim(self, key: str, fingerprint: str) -> Claim:
+            claims.append(key)
+            with outage.watch():
+                raise ServerSelectionTimeoutError("no servers")
+
+    app = FastAPI()
+    app.post("/api/v1/answers")(lambda: {"saved": True})
+    app.add_middleware(IdempotencyMiddleware, store=Down(), outage=outage)
+    client = TestClient(app)
+    statuses = [client.post("/api/v1/answers", headers={"Idempotency-Key": f"k{i}"}).status_code for i in range(4)]
+    assert statuses == [200] * 4 and len(claims) == 1
+
+
+def test_the_ttl_index_comes_with_the_first_claim() -> None:
+    store = _mongo_store()
+    assert not store._collection.index_information()
+    store.claim("k", "fp")
+    assert "expireAt_ttl" in store._collection.index_information()
+
+
+def test_a_rate_limit_refusal_is_not_replayed_after_the_wait() -> None:
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    statuses = iter((429, 200))
+
+    @app.post("/api/v1/answers")
+    def save() -> JSONResponse:
+        return JSONResponse({}, status_code=next(statuses))
+
+    app.add_middleware(IdempotencyMiddleware, store=MemoryIdempotencyStore())
+    client = TestClient(app)
+    assert [client.post("/api/v1/answers", headers={"Idempotency-Key": "k"}).status_code for _ in range(2)] == [429, 200]

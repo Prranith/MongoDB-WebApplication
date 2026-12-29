@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import mongomock
 import pytest
+from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 
 from codeleaf.common.clock import FrozenClock
-from codeleaf.common.errors import RateLimited, ValidationFailed
+from codeleaf.common.errors import RateLimited, ServiceUnavailable, ValidationFailed
 from codeleaf.common.live_settings import LiveSettings
+from codeleaf.common.persistence.mongo import Outage
 from codeleaf.common.ratelimit import (
     Bucket,
     MemoryBucketStore,
+    MongoBucketStore,
     RateLimiter,
     RateRule,
     RateRuleCatalog,
@@ -125,6 +128,15 @@ def test_token_bucket_exhausts_then_refills() -> None:
     bucket.take("r", rule, "u1")
 
 
+def test_mongo_buckets_keep_the_pace_and_read_ones_stored_without_it() -> None:
+    collection = mongomock.MongoClient(tz_aware=True).db.rate_buckets
+    store = MongoBucketStore(collection, FrozenClock())
+    assert store.save("k", Bucket(0.5, 1.0, 0, 2.0), expected_version=None, ttl=60)
+    assert store.load("k") == Bucket(0.5, 1.0, 0, 2.0)
+    collection.update_one({"_id": "k"}, {"$unset": {"stretch": ""}})
+    assert store.load("k") == Bucket(0.5, 1.0, 0, 1.0)
+
+
 def test_token_bucket_fails_open_under_contention() -> None:
     class AlwaysConflicts(MemoryBucketStore):
         def save(self, *args, **kwargs) -> bool:
@@ -168,3 +180,90 @@ def test_check_enforces_skips_when_disabled_and_rejects_unknown_rules() -> None:
     disabled = _limiter(None, enabled=False)
     for _ in range(10):
         disabled.check("b", "u1")
+
+
+# A failing store --------------------------------------------------------------------------
+class _FailingStore(MemoryBucketStore):
+    """Buckets on a cluster that fails with ``error``, reporting to ``outage`` as the real store does."""
+
+    def __init__(self, outage: Outage, error: Exception | None = None) -> None:
+        super().__init__()
+        self.outage, self.error, self.calls = outage, error, 0
+
+    def save(self, *args, **kwargs) -> bool:
+        self.calls += 1
+        with self.outage.watch():
+            if self.error is not None:
+                raise self.error
+            return super().save(*args, **kwargs)
+
+
+def _limiter_on(store: _FailingStore, clock: FrozenClock) -> RateLimiter:
+    limiter = RateLimiter(store, clock=clock, adaptive_rules={"exam.submit"}, capacity_rules={"jobs.poll"},
+                          outage=store.outage)
+    for name in ("exam.submit", "jobs.poll", "auth.login"):
+        limiter.define(name, RateRule(2, 10.0))
+    return limiter
+
+
+@pytest.mark.parametrize("error", [OperationFailure("over your space quota", 8000),
+                                   ServerSelectionTimeoutError("no servers")])
+def test_a_failing_store_lets_work_through_but_never_unlimited_sign_ins(error: Exception) -> None:
+    clock = FrozenClock()
+    limiter = _limiter_on(_FailingStore(Outage(clock), error), clock)
+    for _ in range(5):
+        limiter.check("exam.submit", "u")
+        limiter.check("jobs.poll", "u")
+        with pytest.raises(ServiceUnavailable):
+            limiter.check("auth.login", "u")
+
+
+def test_an_unreachable_store_is_not_waited_for_by_every_request_and_limits_return_with_it() -> None:
+    clock = FrozenClock()
+    store = _FailingStore(Outage(clock), ServerSelectionTimeoutError("no servers"))
+    limiter = _limiter_on(store, clock)
+    for _ in range(5):
+        limiter.check("exam.submit", "u")
+    assert store.calls == 1
+
+    store.error = None
+    clock.advance(Outage.RETRY_SECONDS)
+    limiter.check("exam.submit", "u")
+    limiter.check("exam.submit", "u")
+    with pytest.raises(RateLimited):
+        limiter.check("exam.submit", "u")
+
+
+def test_buckets_create_their_ttl_index_with_the_first_write_only() -> None:
+    collection = mongomock.MongoClient(tz_aware=True).db.rate_buckets
+    created = []
+    original = collection.create_index
+    collection.create_index = lambda *a, **k: created.append(k["name"]) or original(*a, **k)  # type: ignore[method-assign]
+    store = MongoBucketStore(collection, FrozenClock())
+    assert created == []
+    for key in ("a", "b", "c"):
+        store.save(key, Bucket(1.0, 0.0), expected_version=None, ttl=60)
+    assert created == ["expireAt_ttl"]
+
+
+def test_the_rules_that_refuse_without_their_store_are_the_account_and_mail_ones() -> None:
+    from codeleaf.app.factory import CAPACITY_RULES, create_platform
+
+    limiter = create_platform().container.resolve(RateLimiter)
+    assert set(limiter.rules()) >= CAPACITY_RULES
+    assert set(limiter.rules()) - CAPACITY_RULES == {
+        "admin.login", "auth.login", "auth.signup", "auth.verify", "auth.password_reset", "auth.password_change",
+        "exam.email", "notification.resend"}
+
+
+def test_racing_callers_are_never_uncounted_under_a_security_rule() -> None:
+    class AlwaysLate(MemoryBucketStore):
+        def save(self, *_args: object, **_kwargs: object) -> bool:
+            return False
+
+    limiter = RateLimiter(AlwaysLate(), clock=FrozenClock(), capacity_rules={"run"})
+    limiter.define("run", RateRule(3, 5))
+    limiter.define("signin", RateRule(3, 5))
+    limiter.check("run", "a")
+    with pytest.raises(RateLimited):
+        limiter.check("signin", "a")

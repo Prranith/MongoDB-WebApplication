@@ -7,7 +7,7 @@ from typing import Any
 import mongomock
 
 from codeleaf.app.placement import CLUSTER_VARIABLES, PLACEMENT, PLATFORM_DB, database_routes
-from codeleaf.app.factory import create_platform
+from codeleaf.app.factory import create_app, create_platform
 from codeleaf.common.config import AppSettings, Env
 from codeleaf.common.persistence.mongo import MongoProvider
 
@@ -85,6 +85,27 @@ def test_without_a_connection_string_everything_shares_one_in_memory_client() ->
 
     assert provider.is_memory
     assert provider.database("codeleaf_jobs").client is provider.client
+
+
+def test_an_instance_starts_and_answers_while_the_platform_cluster_is_unreachable() -> None:
+    from fastapi.testclient import TestClient
+    from pymongo import MongoClient
+
+    class PlatformDown(MongoProvider):
+        memory = mongomock.MongoClient(tz_aware=True)
+        down = MongoClient("mongodb://127.0.0.1:9", serverSelectionTimeoutMS=50, connect=False)
+
+        def database(self, name: str) -> Any:
+            return (self.down if name in (PLATFORM_DB, "codeleaf_analytics") else self.memory)[name]
+
+    settings = AppSettings(environment="test", secret_key="x" * 32, prewarm_runtimes=False, log_level="CRITICAL")
+    platform = create_platform(settings, env=Env({}), mongo=PlatformDown(client=PlatformDown.memory))
+    client = TestClient(create_app(platform=platform))
+    assert client.get("/api/v1/colleges").status_code == 200
+    assert platform.outage.skip()   # found out once; nothing waits for the cluster again until it is time to retry
+    refused = client.post("/api/v1/auth/sessions", json={"email": "a@example.com", "password": "Wrong-Pass-1!"},
+                          headers={"Idempotency-Key": "k"})
+    assert (refused.status_code, refused.json()["error"]["code"]) == (503, "SERVICE_UNAVAILABLE")
 
 
 def test_every_placed_database_is_one_a_service_really_uses() -> None:

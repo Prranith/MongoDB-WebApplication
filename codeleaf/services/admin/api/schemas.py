@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import ConfigDict, Field
 
 from codeleaf.common.http.schema import ApiModel, PageOut
+from codeleaf.common.load import ADAPTIVE_FIELDS
 from codeleaf.contracts.identity import UserSummary
 from codeleaf.services.admin.api.wire import next_cursor, to_wire
 from codeleaf.services.admin.application.users import UserDossier, UserRow
@@ -111,7 +112,8 @@ class RevokedOut(ApiModel):
     revoked: int
 
 
-UserPageOut = PageOut[UserRowOut]
+class UserPageOut(PageOut[UserRowOut]):
+    matched: int | None = None   # accounts that fit the search and filters (counted up to a bound)
 
 
 # Generic pages and documents -------------------------------------------------
@@ -136,11 +138,21 @@ class RateLimitsPatchIn(ApiModel):
     enabled: bool | None = None
     rules: dict[str, RuleIn | None] | None = Field(
         default=None, description="Rule name to new values; null resets that rule to its default.")
+    adaptive: dict[str, bool | float | None] | None = Field(
+        default=None, description="How limits follow the load: enabled, floor, ceiling, quietBelow, busyAbove, "
+                                  "veryBusyAbove, queueWaitSeconds, requestsPerMinute, maxWaitSeconds. "
+                                  "null resets one setting, or all of them.")
 
     def rule_changes(self) -> dict[str, dict[str, Any] | None] | None:
         if self.rules is None:
             return None
         return {name: (rule.model_dump() if rule is not None else None) for name, rule in self.rules.items()}
+
+    def adaptive_changes(self) -> dict[str, Any] | None:
+        """The settings to change; ``"adaptive": null`` resets every one. None when the body has no ``adaptive``."""
+        if "adaptive" not in self.model_fields_set:
+            return None
+        return dict.fromkeys(ADAPTIVE_FIELDS) if self.adaptive is None else self.adaptive
 
 
 # Audit -----------------------------------------------------------------------

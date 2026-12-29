@@ -15,12 +15,14 @@ through untouched.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
 from collections.abc import Iterable
 from typing import Protocol
 
+import anyio
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -118,22 +120,48 @@ class OriginGuardMiddleware:
 
 
 # Telemetry ------------------------------------------------------------------------
+#: Recorded (never sent) for a request whose caller left before it was answered.
+CLIENT_CLOSED_REQUEST = 499
+
+
+#: How the final line of a v1 progress stream begins (common/http/streaming.py).
+_STREAM_RESULT = b'{"type":"result","status":'
+
+
 class _ResponseObserver:
     """Wraps ``send``: remembers the status and the first error body."""
 
     def __init__(self, send: Send) -> None:
         self._send = send
         self.status = 500
+        self.answered = False
         self._error = ""
         self._error_seen = False
 
     async def __call__(self, message: Message) -> None:
         if message["type"] == "http.response.start":
             self.status = message["status"]
+            self.answered = True
+        elif message.get("body", b"").startswith(_STREAM_RESULT):
+            self._read_stream_result(message["body"])
         elif message["type"] == "http.response.body" and self.status >= 400 and not self._error_seen:
             self._error_seen = True
             self._error = error_summary(message.get("body", b""))
         await self._send(message)
+
+    def _read_stream_result(self, line: bytes) -> None:
+        """A progress stream starts with 200; how the work ended is in its last line."""
+        status = line[len(_STREAM_RESULT):len(_STREAM_RESULT) + 3]
+        if status.isdigit() and int(status) >= 400:
+            self.status = int(status)
+            self._error_seen = True
+            self._error = error_summary(line)
+
+    def abandoned(self) -> None:
+        """The caller left (pressed Stop, closed the page). Before an answer that is a 499, not a server error."""
+        if not self.answered:
+            self.status = CLIENT_CLOSED_REQUEST
+            self._error = "CLIENT_CLOSED: The caller left before the answer"
 
     def error_code(self) -> str:
         """The error envelope's code; ``INTERNAL`` for a server error that sent no body."""
@@ -147,8 +175,11 @@ class RequestTelemetryMiddleware:
 
     Only paths under ``tracked_prefix`` are recorded; ``untracked_prefixes``
     are paths under it whose traffic is not user load (e.g. the admin
-    console's own polling).
+    console's own polling). Recording runs on a few threads of its own: it
+    writes to the database, and the event loop serves everybody else.
     """
+
+    RECORDING_THREADS = 4
 
     def __init__(self, app: ASGIApp, *, recorder: RequestRecorder, untracked_prefixes: Iterable[str] = (),
                  tracked_prefix: str = "/api/") -> None:
@@ -156,6 +187,7 @@ class RequestTelemetryMiddleware:
         self.recorder = recorder
         self.untracked_prefixes = tuple(untracked_prefixes)
         self.tracked_prefix = tracked_prefix
+        self._threads = anyio.CapacityLimiter(self.RECORDING_THREADS)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -166,9 +198,14 @@ class RequestTelemetryMiddleware:
         observer = _ResponseObserver(send)
         try:
             await self.app(scope, receive, observer)
+        except asyncio.CancelledError:
+            observer.abandoned()
+            raise
         finally:
             if path.startswith(self.tracked_prefix) and not path.startswith(self.untracked_prefixes):
-                self._record(scope, observer, (time.perf_counter() - started) * 1000)
+                elapsed_ms = (time.perf_counter() - started) * 1000
+                with anyio.CancelScope(shield=True):   # an abandoned request is recorded too
+                    await anyio.to_thread.run_sync(self._record, scope, observer, elapsed_ms, limiter=self._threads)
 
     def _record(self, scope: Scope, observer: _ResponseObserver, elapsed_ms: float) -> None:
         path = scope["path"]
@@ -185,12 +222,14 @@ def error_summary(body: bytes, limit: int = 300) -> str:
     if not body or len(body) > 8192:
         return ""
     try:
-        error = json.loads(body).get("error")
+        parsed = json.loads(body)
+        if parsed.get("type") == "result":
+            parsed = parsed.get("body") or {}
+        error = parsed.get("error")
     except (ValueError, AttributeError, UnicodeDecodeError):
         return ""
     if isinstance(error, dict):
         code, message = str(error.get("code") or ""), str(error.get("message") or "")
-        text = f"{code}: {message}" if code and message else code or message
-    else:
-        text = str(error or "")
-    return text[:limit]
+    else:   # the classic envelope: the message under "error", the code beside it
+        code, message = str(parsed.get("code") or "") if error else "", str(error or "")
+    return (f"{code}: {message}" if code and message else code or message)[:limit]

@@ -30,6 +30,7 @@ def web_root(tmp_path: Path) -> Path:
         "index.html": SHELL,
         "admin.html": "<html>admin console</html>",
         "admin.js": "console.log('admin')",
+        "admin/core.js": "console.log('core')",
         "assets/branding/logo.png": b"\x89PNG fake",
         "assets/.hidden": "hidden",
         "js/app.js": "export const app = 1;",
@@ -160,6 +161,7 @@ def test_admin_console_routes(web_root: Path) -> None:
     _assert_html(client.get("/admin"), "<html>admin console</html>")
     assert client.get("/admin.js").text == "console.log('admin')"
     assert client.get("/admin/admin.js").text == "console.log('admin')"
+    assert client.get("/admin/core.js").text == "console.log('core')"
     assert client.get("/admin/missing.js").status_code == 404
     assert client.get("/admin/api/x").status_code == 404
 

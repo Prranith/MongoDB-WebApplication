@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 from typing import Any
 
 from codeleaf.common.cache import TTLCache
@@ -11,6 +12,7 @@ from codeleaf.common.errors import Forbidden, ValidationFailed
 from codeleaf.common.ids import constant_time_equals, hmac_hex
 from codeleaf.common.pagination import clamp_limit, decode_cursor, trim_overfetch
 from codeleaf.common.security import Principal
+from codeleaf.contracts.assessment import QuestionType
 from codeleaf.services.exam.application.access import ExamAccess
 from codeleaf.services.exam.application.ports import (
     AnswerKeyRepository,
@@ -29,7 +31,9 @@ from codeleaf.services.exam.application.projections import (
 )
 from codeleaf.services.exam.application.queries import MediaResolver
 from codeleaf.services.exam.domain.exam import Exam
+from codeleaf.services.exam.domain.lifecycle import ExamStatus
 from codeleaf.services.exam.domain.ranking import RankedParticipant, RankingPolicy
+from codeleaf.services.exam.domain.submission import ScorePolicy, SubmissionRecord
 
 MAX_PAGE = 1000
 SORTS = ("score", "roll")
@@ -47,12 +51,26 @@ class LeaderboardQuery:
 class Standings:
     """The ranked list of one room, built once per room per ``ttl`` and shared by all pages and pollers."""
 
-    def __init__(self, roster: RoomRoster, clock: Clock, *, ttl_seconds: float) -> None:
+    def __init__(self, roster: RoomRoster, submissions: SubmissionRepository, clock: Clock, *,
+                 ttl_seconds: float) -> None:
         self._roster = roster
+        self._submissions = submissions
         self._cache: TTLCache[list[RankedParticipant]] = TTLCache(ttl_seconds, max_entries=256, clock=clock)
 
     def ranked(self, room_id: str) -> list[RankedParticipant]:
         return self._cache.get_or_load(room_id, lambda: RankingPolicy.rank(self._roster.all(room_id)))
+
+    def without_choices(self, room_id: str) -> list[RankedParticipant]:
+        """What a student may see before the end: a finished student's total would tell which choices are right."""
+        return self._cache.get_or_load(f"{room_id}|student", lambda: self._rank_without_choices(room_id))
+
+    def _rank_without_choices(self, room_id: str) -> list[RankedParticipant]:
+        work: dict[str, list[SubmissionRecord]] = defaultdict(list)
+        for record in self._submissions.outcomes(room_id):
+            if record.question_type != QuestionType.MCQ.value:
+                work[record.student_id].append(record)
+        return RankingPolicy.rank([replace(p, standing=ScorePolicy.standing(work[p.student_id]))
+                                   for p in self._roster.all(room_id)])
 
     def fresh(self, room_id: str) -> list[RankedParticipant]:
         self._cache.invalidate(room_id)
@@ -72,7 +90,8 @@ class Leaderboard:
         exam = viewer.exam
         if query.sort not in SORTS:
             raise ValidationFailed("sort must be 'score' or 'roll'")
-        rows = self._standings.ranked(exam.room_id)
+        complete = viewer.is_mentor or exam.status is ExamStatus.ENDED
+        rows = self._standings.ranked(exam.room_id) if complete else self._standings.without_choices(exam.room_id)
         needle = query.q.strip().lower()
         if needle:
             rows = [r for r in rows if r.participant.matches(needle)]

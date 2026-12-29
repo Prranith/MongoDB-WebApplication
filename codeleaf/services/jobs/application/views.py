@@ -10,7 +10,7 @@ from codeleaf.services.jobs.domain.model import Job
 from codeleaf.services.jobs.domain.policies import ResultCodec
 
 
-def job_view(job: Job, *, position: int | None = None) -> JobView:
+def job_view(job: Job, *, position: int | None = None, estimated_wait_seconds: int | None = None) -> JobView:
     """The caller-facing view. Never includes the payload or operator detail."""
     return JobView(
         id=job.id,
@@ -19,6 +19,7 @@ def job_view(job: Job, *, position: int | None = None) -> JobView:
         result=ResultCodec.decode(job.result_json) if job.state is JobState.DONE else None,
         error=job.error if job.state is JobState.FAILED else None,
         position=position if job.state is JobState.QUEUED else None,
+        estimated_wait_seconds=estimated_wait_seconds if job.state is JobState.QUEUED else None,
         created_at=job.created_at,
         finished_at=job.finished_at,
     )

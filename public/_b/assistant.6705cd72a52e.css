@@ -1,0 +1,246 @@
+/* assistant.css: CodeLeaf AI panel and inline code review. Uses the tokens in ide.css. */
+
+/* Small parts used by the panel, the review and the diff view */
+.asst-icon { display: inline-grid; place-items: center; }
+.asst-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.asst-iconbtn {
+  display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: var(--ide-r); background: transparent; color: var(--ide-fg-2); cursor: pointer;
+}
+.asst-iconbtn:hover:not(:disabled), .asst-iconbtn[aria-expanded="true"] { background: var(--ide-hover); color: var(--ide-fg-strong); }
+.asst-iconbtn:disabled { opacity: .45; cursor: default; }
+.asst-link { padding: 2px 4px; border: 0; border-radius: 3px; background: transparent; color: var(--ide-fg-2); font: 400 12px/1.3 var(--ide-ui); cursor: pointer; }
+.asst-link:hover:not(:disabled) { color: var(--ide-fg-strong); text-decoration: underline; }
+.asst-link:disabled { cursor: default; font-variant-numeric: tabular-nums; }
+.asst-space { flex: 1; }
+.asst-add { color: var(--ide-accent-fg); }
+.asst-del { color: var(--ide-danger); }
+.asst-seg { display: inline-flex; border: 1px solid var(--ide-line-2); border-radius: var(--ide-r); overflow: hidden; }
+.asst-seg-btn { min-height: 22px; padding: 0 9px; border: 0; background: transparent; color: var(--ide-fg-2); font: 400 12px/1 var(--ide-ui); cursor: pointer; }
+.asst-seg-btn + .asst-seg-btn { border-left: 1px solid var(--ide-line-2); }
+.asst-seg-btn:hover:not(:disabled) { color: var(--ide-fg-strong); }
+.asst-seg-btn[aria-pressed="true"] { background: var(--ide-active); color: var(--ide-fg-strong); }
+.asst-seg-btn:disabled { opacity: .5; cursor: default; }
+.asst-mini {
+  min-height: 20px; padding: 0 8px; border: 1px solid var(--ide-line-2); border-radius: 3px;
+  background: var(--ide-raised); color: var(--ide-fg); font: 500 11.5px/1 var(--ide-ui); white-space: nowrap; cursor: pointer;
+}
+.asst-mini:hover { background: var(--ide-active); color: var(--ide-fg-strong); }
+.asst-mini-keep { border-color: var(--ide-accent); background: var(--ide-accent); color: #fff; }
+.asst-mini-keep:hover { border-color: var(--ide-accent-hover); background: var(--ide-accent-hover); color: #fff; }
+:where(.asst, .asst-diff, .asst-bar, .asst-added) :is(button, a, pre, [tabindex]):focus-visible { outline: 1px solid var(--ide-accent-2); outline-offset: -1px; }
+
+/* Launcher: a quiet button above the status bar; it can be dragged elsewhere */
+.asst-launcher {
+  position: fixed; right: 14px; bottom: 34px; z-index: 4200;
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--ide-line-2); border-radius: var(--ide-r-lg); background: var(--ide-raised);
+  cursor: pointer; opacity: .9; touch-action: none; user-select: none; transition: opacity var(--ide-fast), background var(--ide-fast);
+}
+.asst-launcher[hidden] { display: none; }
+.asst-launcher:hover, .asst-launcher:focus-visible { background: var(--ide-active); opacity: 1; }
+.asst-launcher:focus-visible { outline: 1px solid var(--ide-accent-2); outline-offset: 1px; }
+.asst-launcher img { pointer-events: none; }
+.asst-launcher img, .asst-emblem { filter: brightness(1.7); }      /* the emblem is too dark on these surfaces */
+
+/* Panel. The id keeps the exam rule in style.css working; .asst outranks the old look there. */
+#workspace-ai-panel.asst {
+  position: relative; z-index: 4; display: flex; flex-direction: column; gap: 0;
+  flex: 0 0 var(--asst-width, 380px); width: var(--asst-width, 380px); min-width: 0; padding: 0;
+  border: 0; border-left: 1px solid var(--ide-line); background: var(--ide-side); box-shadow: none;
+  color: var(--ide-fg); font: 400 13px/1.55 var(--ide-ui);
+}
+#workspace-ai-panel.asst[hidden] { display: none; }
+#workspace-ai-resizer.asst-resizer { flex: 0 0 4px; width: 4px; margin-right: -4px; border: 0; background: transparent; z-index: 5; }
+#workspace-ai-resizer.asst-resizer:hover, #workspace-ai-resizer.asst-resizer:focus-visible,
+body.workspace-ai-resizing #workspace-ai-resizer.asst-resizer { outline: 0; background: var(--ide-accent-2); }
+
+.asst-head { display: flex; align-items: center; gap: 2px; flex: none; height: 35px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--ide-line); }
+.asst-emblem { flex: none; margin-right: 6px; object-fit: contain; }
+.asst-title { flex: 1; min-width: 0; overflow: hidden; color: var(--ide-fg-strong); font: 500 12.5px/1.4 var(--ide-ui); text-overflow: ellipsis; white-space: nowrap; }
+
+/* Menus: recent chats and slash commands */
+.asst-menu { position: absolute; z-index: 6; overflow-y: auto; padding: 4px; border: 1px solid var(--ide-line-2); border-radius: var(--ide-r); background: var(--ide-raised); box-shadow: var(--ide-shadow); }
+.asst-menu[hidden] { display: none; }
+.asst-history { top: 34px; right: 6px; width: min(320px, calc(100% - 12px)); max-height: min(360px, calc(100% - 44px)); }
+.asst-menu-empty { padding: 8px; color: var(--ide-fg-2); font-size: 12.5px; }
+.asst-menu-row { display: flex; align-items: center; border-radius: 3px; }
+.asst-menu-row:hover { background: var(--ide-hover); }
+.asst-menu-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 28px; padding: 0 8px; border: 0; border-radius: 3px; background: transparent; color: var(--ide-fg); font: 400 12.5px/1.3 var(--ide-ui); text-align: left; cursor: pointer; }
+.asst-menu-main[aria-current] { color: var(--ide-fg-strong); font-weight: 600; }
+.asst-menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asst-menu-note { flex: none; color: var(--ide-fg-2); font-size: 12px; font-weight: 400; }
+.asst-commands { right: 10px; bottom: calc(100% - 6px); left: 10px; }
+.asst-command { display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 0 8px; border-radius: 3px; cursor: pointer; }
+.asst-command:hover, .asst-command[aria-selected="true"] { background: var(--ide-active); }
+.asst-command-name { min-width: 66px; color: var(--ide-fg-strong); font-size: 12.5px; }
+
+/* Conversation */
+.asst-log { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; overflow-wrap: anywhere; }
+.asst-turn + .asst-turn { margin-top: 18px; }
+.asst-user { padding: 7px 10px; border: 1px solid var(--ide-line); border-radius: var(--ide-r-lg); background: var(--ide-raised); }
+.asst-user-text { max-height: 210px; overflow-y: auto; color: var(--ide-fg-strong); white-space: pre-wrap; }
+.asst-user-file { display: block; margin-top: 2px; color: var(--ide-fg-2); font-size: 12px; }
+.asst-step { position: relative; display: flex; align-items: baseline; gap: 8px; margin-top: 10px; padding-left: 16px; color: var(--ide-fg-2); font-size: 12.5px; }
+.asst-step::before { content: ''; position: absolute; top: .5em; left: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--ide-fg-3); }
+.asst-step + .asst-step { margin-top: 4px; }
+.asst-step.is-working { color: var(--ide-fg); }
+.asst-step.is-working::before { background: var(--ide-accent-2); animation: asst-pulse 1.2s ease-in-out infinite; }
+@keyframes asst-pulse { 50% { opacity: .25; } }
+.asst-step-text { min-width: 0; }
+.asst-step-detail { margin-left: 8px; color: var(--ide-fg-3); }
+.asst-elapsed { color: var(--ide-fg-3); font-variant-numeric: tabular-nums; }
+.asst-note { margin-top: 8px; color: var(--ide-fg-2); font-size: 12.5px; }
+.asst-error { display: flex; align-items: baseline; gap: 8px; margin-top: 10px; padding: 6px 10px; border-radius: var(--ide-r); background: var(--ide-danger-bg); color: #f5a99c; font-size: 12.5px; }
+.asst-error-text { flex: 1; }
+.asst-error .asst-link { flex: none; color: var(--ide-fg-strong); text-decoration: underline; }
+.asst-error .asst-link:disabled { color: var(--ide-fg-2); text-decoration: none; }
+.asst-actions { display: flex; gap: 2px; margin: 4px 0 0 -5px; }
+
+/* Answer text */
+.asst-answer { margin-top: 10px; }
+.asst-answer > * + *, .asst-answer blockquote > * + *, .asst-answer li > * + * { margin-top: 8px; }
+.asst-answer p { white-space: pre-line; }
+.asst-answer strong { color: var(--ide-fg-strong); font-weight: 600; }
+.asst-answer h4 { margin-top: 14px; color: var(--ide-fg-strong); font: 600 13px/1.4 var(--ide-ui); }
+.asst-answer h4:first-child { margin-top: 0; }
+.asst-answer ul, .asst-answer ol { padding-left: 20px; }
+.asst-answer li + li { margin-top: 4px; }
+.asst-answer li::marker { color: var(--ide-fg-3); }
+.asst-answer a { color: var(--ide-info); }
+.asst-answer hr { height: 1px; border: 0; background: var(--ide-line); }
+.asst-answer blockquote { padding-left: 10px; border-left: 2px solid var(--ide-line-2); color: var(--ide-fg-2); }
+.asst-code { padding: 1px 4px; border-radius: 3px; background: var(--ide-hover); color: var(--ide-fg-strong); font: 12px/1.4 var(--ide-mono); }
+.asst-codeblock { overflow: hidden; border: 1px solid var(--ide-line); border-radius: var(--ide-r); background: var(--ide-canvas); }
+.asst-codeblock-head { display: flex; align-items: center; justify-content: space-between; min-height: 26px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--ide-line); color: var(--ide-fg-2); font-size: 12px; }
+.asst-codeblock pre { overflow-x: auto; padding: 8px 10px; font: 12px/1.55 var(--ide-mono); overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
+.asst-codeblock code { font: inherit; }
+.asst-table { overflow-x: auto; }
+.asst-table table { border-collapse: collapse; font-size: 12.5px; }
+.asst-table th, .asst-table td { padding: 4px 8px; border: 1px solid var(--ide-line); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.asst-table th { color: var(--ide-fg-strong); font-weight: 600; }
+
+/* A proposed change */
+.asst-change { margin-top: 10px; border: 1px solid var(--ide-line); border-radius: var(--ide-r); }
+.asst-change.is-waiting { border-color: var(--ide-line-2); }
+.asst-change-line, .asst-change-foot { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 4px 0 10px; }
+.asst-change-foot { min-height: 34px; padding-right: 6px; border-top: 1px solid var(--ide-line); color: var(--ide-fg-2); font-size: 12.5px; }
+.asst-change-foot .ide-btn { min-height: 24px; padding: 0 10px; font-size: 12px; }
+.asst-change-open { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--ide-fg-2); font: 400 12.5px/1.6 var(--ide-ui); text-align: left; cursor: pointer; }
+.asst-change-file { min-width: 0; overflow: hidden; color: var(--ide-fg-strong); text-overflow: ellipsis; white-space: nowrap; }
+.asst-change-open:hover .asst-change-file { text-decoration: underline; }
+
+/* Before the first message */
+.asst-empty { padding: 4px 0; }
+.asst-empty h3 { color: var(--ide-fg-strong); font: 600 13px/1.4 var(--ide-ui); }
+.asst-empty p { margin-top: 4px; color: var(--ide-fg-2); font-size: 12.5px; }
+.asst-starters { margin: 12px -8px 0; }
+.asst-starter { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 28px; padding: 4px 8px; border: 0; border-radius: var(--ide-r); background: transparent; color: var(--ide-fg-strong); font: 400 13px/1.5 var(--ide-ui); text-align: left; cursor: pointer; }
+.asst-starter:hover:not(:disabled) { background: var(--ide-hover); }
+.asst-starter:disabled { opacity: .5; cursor: default; }
+.asst-starter-name { flex: 0 0 64px; }
+.asst-starter-hint { color: var(--ide-fg-2); font-size: 12.5px; }
+
+/* Composer */
+.asst-composer { position: relative; flex: none; padding: 0 10px 10px; }
+.asst-box { border: 1px solid var(--ide-line-2); border-radius: var(--ide-r-lg); background: var(--ide-raised); }
+.asst-box:focus-within { border-color: var(--ide-accent-2); }
+.asst-context { display: flex; min-width: 0; padding: 7px 8px 0; }
+.asst-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-height: 20px; padding: 0 7px; border: 1px solid var(--ide-line-2); border-radius: 3px; background: transparent; color: var(--ide-fg); font: 400 12px/1.4 var(--ide-ui); }
+.asst-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asst-chip.is-none { border-color: transparent; padding-left: 0; color: var(--ide-fg-3); }
+.asst-chip.is-add { border-style: dashed; color: var(--ide-fg-2); cursor: pointer; }
+.asst-chip.is-add:hover { color: var(--ide-fg-strong); }
+.asst-chip-x { display: grid; place-items: center; width: 18px; height: 18px; margin-right: -6px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--ide-fg-2); cursor: pointer; }
+.asst-chip-x:hover { background: var(--ide-active); color: var(--ide-fg-strong); }
+.asst-chip-x svg { width: 12px; height: 12px; }
+.asst-input { display: block; width: 100%; min-height: 34px; max-height: 200px; padding: 7px 10px; resize: none; border: 0; outline: 0; background: transparent; color: var(--ide-fg-strong); font: 400 13px/1.5 var(--ide-ui); scrollbar-width: thin; }
+.asst-input::placeholder { color: var(--ide-fg-3); }
+.asst-foot { display: flex; align-items: center; gap: 4px; padding: 2px 6px 6px 8px; }
+.asst-send { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--ide-r); background: var(--ide-accent); color: #fff; cursor: pointer; }
+.asst-send:hover:not(:disabled) { background: var(--ide-accent-hover); }
+.asst-send:disabled { background: var(--ide-active); color: var(--ide-fg-3); cursor: default; }
+.asst-send[data-busy="true"] { background: var(--ide-active); color: var(--ide-fg-strong); }
+.asst-send[data-busy="true"]:hover { background: var(--ide-line-2); }
+.asst-send[data-busy="true"] svg { fill: currentColor; }
+.asst-status:empty { display: none; }
+.asst-status.is-quiet { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.asst-status { padding: 4px 2px 0; overflow: hidden; color: var(--ide-fg-2); font-size: 11.5px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Review inside the editor: removed lines are coloured, added lines are drawn below them */
+.CodeMirror .asst-line-del { background: var(--ide-del-bg); }
+/* The cursor line has its own colour with !important; on a removed line the red matters more. */
+.CodeMirror.CodeMirror .asst-line-del.CodeMirror-activeline-background { background: var(--ide-del-bg) !important; }
+.CodeMirror .asst-word-del, .asst-diff .asst-word-del { background: rgba(240, 128, 110, .3); border-radius: 2px; }
+.asst-word-add { background: rgba(55, 160, 71, .38); border-radius: 2px; }
+.asst-reviewing .CodeMirror-lines { padding-bottom: 60px; }
+/* The colour of a removed line also covers the widgets below it, so the added lines need a solid ground. */
+.asst-added { position: relative; padding: 0 0 0 var(--asst-gutter, 60px); background: linear-gradient(var(--ide-add-bg), var(--ide-add-bg)) var(--asst-editor-bg, #1d1c1a); color: #e3ddd3; font-family: inherit; white-space: pre-wrap; overflow-wrap: anywhere; cursor: default; }
+.asst-added.is-empty { min-height: 24px; background-image: none; }
+.asst-added-line { position: relative; padding: 0 12px 0 4px; }
+.asst-added-line::before { content: '+'; position: absolute; left: -16px; color: var(--ide-accent-fg); }
+.asst-added.is-current { box-shadow: inset 2px 0 0 var(--ide-accent-2); }
+.asst-added.is-current.is-empty { box-shadow: inset 2px 0 0 var(--ide-danger); }
+.asst-hunk-actions { position: relative; z-index: 1; float: right; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin: 2px 20px 2px 12px; }
+
+.asst-bar {
+  position: absolute; bottom: 14px; left: 50%; z-index: 12; display: flex; align-items: center; gap: 4px; max-width: calc(100% - 16px); padding: 4px;
+  border: 1px solid var(--ide-line-2); border-radius: var(--ide-r-lg); background: var(--ide-raised); box-shadow: var(--ide-shadow);
+  color: var(--ide-fg); font: 400 12.5px/1 var(--ide-ui); transform: translateX(-50%); white-space: nowrap;
+}
+.asst-bar[hidden], .asst-bar.is-single .asst-bar-move { display: none; }
+.asst-bar .ide-btn { min-height: 26px; padding: 0 10px; }
+.asst-bar-count { padding: 0 10px 0 4px; font-variant-numeric: tabular-nums; }
+.asst-bar.is-single .asst-bar-count { padding-left: 10px; }
+
+/* The whole diff, over the editor */
+.asst-diff { position: absolute; inset: 0; z-index: 11; display: flex; flex-direction: column; background: var(--ide-editor); color: var(--ide-fg); }
+.asst-diff[hidden] { display: none; }
+.asst-diff-head { display: flex; align-items: center; gap: 8px; flex: none; min-height: 34px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--ide-line); font: 400 12.5px/1.4 var(--ide-ui); }
+.asst-diff-name { overflow: hidden; color: var(--ide-fg-strong); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.asst-diff-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 64px; line-height: 1.6; scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
+/* It takes the focus when the view opens, to scroll with the arrow keys; a ring around it all would say nothing. */
+.asst-diff .asst-diff-body:focus-visible { outline: 0; }
+.asst-diff-titles { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--ide-line); background: var(--ide-side); color: var(--ide-fg-2); font: 400 12px/24px var(--ide-ui); }
+.asst-diff-titles span { padding-left: 12px; }
+.asst-diff-titles span + span { border-left: 1px solid var(--ide-line); }
+.asst-diff-row { display: grid; white-space: pre-wrap; overflow-wrap: anywhere; }
+.is-split > .asst-diff-row { grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr); }
+.is-split > .asst-diff-row > :nth-child(3) { border-left: 1px solid var(--ide-line); }
+.is-unified > .asst-diff-row { grid-template-columns: 40px 40px 18px minmax(0, 1fr); }
+.asst-diff-no { padding-right: 10px; color: var(--ide-fg-3); text-align: right; user-select: none; }
+.asst-diff-sign { text-align: center; user-select: none; }
+.asst-diff-code { padding: 0 10px 0 4px; }
+.asst-diff-row .is-del { background: var(--ide-del-bg); }
+.asst-diff-row .is-add { background: var(--ide-add-bg); }
+.asst-diff-sign.is-del { color: var(--ide-danger); }
+.asst-diff-sign.is-add { color: var(--ide-accent-fg); }
+.asst-diff-none { background: var(--ide-side); }
+.asst-diff-hunk { display: flex; align-items: center; gap: 4px; min-height: 28px; margin-top: 4px; padding: 0 10px 0 12px; border-top: 1px solid var(--ide-line); color: var(--ide-fg-2); font: 400 12px/1.4 var(--ide-ui); }
+.asst-diff-more { display: block; width: 100%; min-height: 24px; padding: 0 12px; border: 0; background: var(--ide-side); color: var(--ide-fg-2); font: 400 12px/24px var(--ide-ui); text-align: left; cursor: pointer; }
+.asst-diff-more:hover { background: var(--ide-hover); color: var(--ide-fg-strong); }
+
+/* Narrow windows: the panel lies over the editor; on a phone it fills the screen */
+@media (max-width: 900px) {
+  #workspace-ai-panel.asst { position: absolute; inset: 0 0 0 auto; z-index: 12; width: min(380px, 100%); }
+  .workspace-ai-open .asst-bar { display: none; }      /* it would lie over the panel, whose card has the same buttons */
+  #workspace-ai-resizer.asst-resizer { display: none; }
+}
+@media (max-width: 640px) {
+  #workspace-ai-panel.asst { position: fixed; inset: 0; z-index: 4300; width: auto; border-left: 0; }
+  .asst-head { height: 42px; }
+  .asst-iconbtn, .asst-send { width: 34px; height: 34px; }
+  .asst-input { font-size: 16px; }              /* smaller text makes iOS zoom in */
+  .asst-seg-btn, .asst-mini { min-height: 30px; }
+  .asst-hunk-actions { margin-right: 8px; }
+  .asst-bar .ide-btn { min-height: 32px; }
+  .asst-bar { right: 8px; left: 8px; container-type: inline-size; flex-wrap: wrap; justify-content: center; max-width: none; transform: none; }
+  @container (max-width: 240px) {               /* the Explorer is open: room for the two buttons only */
+    .asst-bar-move, .asst-bar-count { display: none; }
+  }
+  body:has(.asst-bar:not([hidden])) .asst-launcher { bottom: 124px; }      /* clear of the review bar */
+}
+@media (prefers-reduced-motion: reduce) {
+  .asst-step.is-working::before { animation: none; }
+  .asst-launcher { transition: none; }
+}

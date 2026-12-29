@@ -1,3796 +1,1363 @@
 /*
  * meeting.js
- * Real-time video call, screen sharing, and in-meeting chat
- * using PeerJS (WebRTC P2P) + lightweight REST room management.
+ * Video meetings: a WebRTC mesh over PeerJS (every participant is connected to
+ * every other one) with a small room API for the roster and the host role.
  *
- * Designed as an IDE collaboration dock — dark-mode, glassmorphism controls,
- * emerald-green active indicators, and a presentation mode layout.
+ * This file owns the call: joining, the connections and their recovery, the
+ * messages between participants, sharing, host actions and shortcuts. What is
+ * drawn lives next to it: meeting/ui.js, media.js, stage.js, panels.js, lobby.js.
  */
 
 const MeetingRoom = (() => {
   "use strict";
 
-  // ─── State ────────────────────────────────────────────────────────────
-  const state = {
-    roomId: "",
-  roomTitle: "CodeLeaf Meeting",
-    peerId: "",
-    peer: null,
-  userName: "CodeLeaf User",
-    localStream: null,       // camera+audio
-    screenStream: null,      // screen share
-    screenCalls: {},         // peerId -> dedicated screen-share MediaConnection (no-camera fallback)
-    isMicOn: true,
-    isCamOn: true,
-    isScreenSharing: false,
-    isEditorSharing: false,
-    editorPeerId: "",
-    editorSyncTimer: null,
-    editorSyncHandlers: [],
-    editorSendTimer: null,
-    editorSnapshotSignature: "",
-    editorShareSeq: 0,
-    editorFollowMuted: false,
-    editorScreenStream: null, // dedicated capture of the sharer's CodeLeaf tab
-    editorScreenCalls: {},     // peerId -> editor presentation MediaConnection
-    screenPeerId: "",          // peerId whose stream is in the screen stage
-    isConnected: false,
-    participants: {},        // peerId -> { name, stream, dataConnection }
-    dataConnections: {},     // peerId -> PeerJS data connection (independent of video)
-    editorConnections: {},   // peerId -> dedicated reliable editor channel
-    callActive: false,
-    chatOpen: false,
-    chatTargetPeerId: "",
-    chatTargetName: "Everyone",
-    participantSearch: "",
-    participantsOpen: false,
-    handRaised: false,
-    spotlightId: null,     // "self" | peerId | null — user pinned as MY main stage
-    localTileMoved: false, // true if the last PiP gesture was a drag
-    layoutMode: "gallery",
-    meetingMinimized: false,
-    localViewHidden: false,
-    joining: false,        // true while a join/create call is starting
-    isHost: false,
-    _prevPeers: 0,
-    hostToken: "",
-  };
-
-  // ─── DOM refs ──────────────────────────────────────────────────────────
+  const { el, icon, setIcon, copyText, openMenu, closeMenu, dialog, notices } = MeetingParts.ui;
   const $ = (id) => document.getElementById(id);
-  const els = {
-    joinBtn:      $("btn-join-meeting"),
-    modal:        $("meeting-modal"),
-    choiceScreen: $("meeting-screen-choice"),
-    createScreen: $("meeting-screen-create"),
-    joinScreen:   $("meeting-screen-join"),
-    createNameInput: $("meeting-create-name"),
-    createTitleInput: $("meeting-create-title"),
-    createRoomInput: $("meeting-create-room"),
-    container:    $("meeting-container"),
-    videoArea:    $("meeting-video-area"),
-    localTile:    $("meeting-local-video"),
-    localVideo:   $("local-video-el"),
-    localInitials:$("local-initials"),
-    localInitialsText: $("local-initials-text"),
-    localUserLabel: $("local-user-label"),
-    remoteGrid:   $("meeting-remote-grid"),
-    roomLabel:    $("meeting-room-label"),
-    roomTitle:    $("meeting-room-title"),
-    participantCount: $("meeting-participant-count"),
-    micBtn:       $("meeting-mic-btn"),
-    camBtn:       $("meeting-cam-btn"),
-    shareBtn:     $("meeting-share-btn"),
-    editorShareBtn: $("meeting-editor-share-btn"),
-    chatBtn:      $("meeting-chat-btn"),
-    endBtn:       $("meeting-end-btn"),
-    chatDrawer:   $("meeting-chat-drawer"),
-    chatMessages:$("meeting-chat-messages"),
-    chatInput:    $("meeting-chat-input"),
-    userNameInput:$("meeting-user-name"),
-    roomIdInput:  $("meeting-room-id"),
-    statusMsg:    $("meeting-status-msg"),
-    topbar:       document.querySelector(".meeting-topbar"),
-    handBtn:      $("meeting-hand-btn"),
-    moreBtn:      $("meeting-more-btn"),
-    moreMenu:     $("meeting-more-menu"),
-    leaveMenu:    $("meeting-leave-menu"),
-    participantsBtn: $("meeting-participants-btn"),
-    participantsPanel: $("meeting-participants-panel"),
-    participantList: $("meeting-participant-list"),
-    panelSectionTitle: $("meeting-panel-section-title"),
-    inviteInput:  $("meeting-invite-input"),
-    participantSearch: $("meeting-participant-search"),
-    chatRecipient: $("meeting-chat-recipient"),
-    timerEl:      $("meeting-timer"),
-    localHandBadge: $("local-hand-badge"),
-    localTileMic: $("local-tile-mic"),
-    screenStage: $("meeting-screen-stage"),
-    screenVideo: $("meeting-screen-video"),
-    screenLabel: $("meeting-screen-label"),
-    editorStage: $("meeting-editor-stage"),
-    editorShareTitle: $("meeting-editor-share-title"),
-    editorShareMeta: $("meeting-editor-share-meta"),
-    editorShareTabs: $("meeting-editor-share-tabs"),
-    editorShareCode: $("meeting-editor-share-code"),
-    editorShareStatus: $("meeting-editor-share-status"),
-    editorFollowBanner: $("meeting-editor-follow-banner"),
-    editorFollowLabel: $("meeting-editor-follow-label"),
-    editorFollowFile: $("meeting-editor-follow-file"),
-    editorFollowAction: $("meeting-editor-follow-action"),
-    fullscreenBtn: $("meeting-fullscreen-btn"),
-    endHostItem: $("meeting-end-host-item"),
-    exitScreen: $("meeting-exit-screen"),
-    exitTitle: $("meeting-exit-title"),
-    exitMessage: $("meeting-exit-message"),
-    exitReturnBtn: $("meeting-exit-return-btn"),
-    othersOverlay: $("meeting-others-overlay"),
-    othersGrid: $("meeting-others-grid"),
-    othersTitle: $("meeting-others-title"),
-    othersPageEl: $("meeting-others-page"),
-    othersPrev: $("meeting-others-prev"),
-    othersNext: $("meeting-others-next"),
-    createSubmit: $("meeting-create-submit"),
-    joinSubmit:   $("meeting-join-submit"),
+  const container = $("meeting-container");
+  const notice = notices($("meeting-notices"));
+
+  const REACTIONS = [["👍", "Like"], ["❤️", "Love"], ["👏", "Applause"], ["😂", "Laugh"], ["😮", "Surprised"], ["🎉", "Celebrate"]];
+  const DEFAULT_TITLE = "CodeLeaf Meeting";
+  const GIVE_UP_AFTER = 45000;      // how long a lost participant is waited for
+
+  // ─── State ─────────────────────────────────────────────────────────────
+  const state = {
+    roomId: "", title: DEFAULT_TITLE, name: "",
+    peer: null, peerId: "",
+    inCall: false, joining: false,
+    isHost: false, hostPeerId: "",
+    startedAt: 0,
+    handAt: 0,
+    share: null,            // what this person shares: { kind, stream, surface, calls }
+    signalLost: false,      // the connection to the signalling server is down
+    left: true,             // the room API knows we are not in the room
+    network: "",
   };
+  // Everyone else, by peer ID: { id, name, call, conn, stream, link, micOn,
+  // camOn, handAt, share, audio, meter, ... }
+  let people = {};
+  const seen = {};          // peer ID -> when the roster first named it
+  const givenUp = {};       // peer ID -> not dialled again before this time
 
-  // ─── Helpers ───────────────────────────────────────────────────────────
-  function initials(name) {
-    if (!name) return "?";
-    const parts = name.trim().split(/[\s_-]+/).filter(Boolean);
-    if (parts.length === 0) return "?";
-    if (parts.length === 1) return parts[0].charAt(0).toUpperCase();
-    return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+  const media = MeetingParts.createMedia({ onChange: onMediaChange, onTrack: onLocalTrack });
+  const stage = MeetingParts.createStage({
+    stage: $("meeting-stage"), people: roster, share: currentShare,
+    onPin: togglePin, openPersonMenu, onStopShare: stopShare, routeToSpeaker: media.routeToSpeaker,
+  });
+  const panels = MeetingParts.createPanels({
+    people: roster, isHost: () => state.isHost, openPersonMenu, sendChat, info: meetingInfo,
+    onChange: () => { if (panels.current === "chat") notice.drop("chat"); renderControls(); },
+  });
+  const lobby = MeetingParts.createLobby({ media, onCreate: createMeeting, onJoin: joinMeeting });
+
+  // ─── Small helpers ─────────────────────────────────────────────────────
+  const others = () => Object.values(people).filter((person) => !person.quiet);
+  const formatRoom = (id) => CodeLeafRoomIds.format(id);
+  const inviteLink = () => CodeLeafRoomIds.inviteUrl(state.roomId);
+  const plain = (value, limit) => String(value === undefined || value === null ? "" : value).slice(0, limit);
+
+  async function api(path, body) {
+    const response = await fetch("/api/meeting/" + path, body && {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.headers.get("Date")) state.clockOffset = Date.parse(response.headers.get("Date")) - Date.now();
+    return Object.assign({ httpStatus: response.status }, data);
   }
 
-  // Status message lives inside whichever form screen is currently visible
-  function statusEl() {
-    const screens = [els.createScreen, els.joinScreen];
-    for (const s of screens) {
-      if (s && s.style.display !== "none") {
-        return s.querySelector(".meeting-status-msg");
-      }
+  let selfView = null;
+  function selfStream() {
+    const track = media.track("cam");
+    if (!track) return null;
+    if (!selfView || selfView.getVideoTracks()[0] !== track) selfView = new MediaStream([track]);
+    return selfView;
+  }
+
+  /** Everyone in the meeting as the stage and the panels show them, in joining order. */
+  function roster() {
+    const hands = [{ id: "self", handAt: state.handAt }, ...others()].filter((person) => person.handAt).sort((a, b) => a.handAt - b.handAt);
+    const place = (id) => hands.findIndex((person) => person.id === id) + 1;
+    return [
+      { id: "self", name: state.name, isSelf: true, stream: selfStream(), micOn: media.micOn, camOn: media.camOn, hand: place("self"), link: "ok", isHost: state.isHost },
+      ...others().map((person) => ({
+        id: person.id, name: person.name || "Joining…", isSelf: false, stream: person.stream, micOn: person.micOn, camOn: person.camOn,
+        hand: place(person.id), link: person.link === "ok" && person.poor ? "poor" : person.link, isHost: person.id === state.hostPeerId,
+      })),
+    ];
+  }
+
+  let renderQueued = 0;
+  /** Draw everything from the state, once per frame however often it is asked for. */
+  function render() {
+    if (renderQueued) return;
+    renderQueued = requestAnimationFrame(() => {
+      renderQueued = 0;
+      if (!state.inCall) return;
+      stage.render();
+      panels.render();
+      renderControls();
+      offerInvite();
+    });
+  }
+
+  // ─── Devices of this person ────────────────────────────────────────────
+  function onLocalTrack(kind, track) {
+    Object.values(people).forEach((person) => replaceTrack(person.call, kind === "cam" ? "video" : "audio", track));
+  }
+
+  function replaceTrack(call, kind, track) {
+    const connection = call && call.peerConnection;
+    if (!connection) return;
+    const transceiver = connection.getTransceivers().find((item) => item.receiver.track && item.receiver.track.kind === kind);
+    if (transceiver) transceiver.sender.replaceTrack(track || null).then(tuneSenders, () => {});
+  }
+
+  let announced = "";
+  function onMediaChange() {
+    lobby.render();
+    if (!state.inCall) return;
+    const now = `${media.micOn}${media.camOn}`;
+    if (now !== announced) {
+      announced = now;
+      broadcast({ type: "mic-toggle", micOn: media.micOn });
+      broadcast({ type: "video-toggle", videoOn: media.camOn });
     }
-    return els.statusMsg;
+    render();
   }
 
-  function showStatus(msg, type) {
-    const el = statusEl();
-    if (!el) return;
-    el.textContent = msg;
-    el.className = "meeting-status-msg " + (type || "");
-    el.style.display = "block";
-  }
-
-  function hideStatus() {
-    const el = statusEl();
-    if (!el) return;
-    el.style.display = "none";
-  }
-
-  // Single-slot toast queue: notifications play one at a time in one compact
-  // pill instead of stacking into a ladder of toasts.
-  const toastQueue = [];
-  let toastTimer = null;
-  let toastEl = null;
-
-  function ensureToastEl() {
-    const container = document.getElementById("toast-container");
-    if (!container) return null;
-    if (!toastEl || !toastEl.isConnected) {
-      toastEl = document.createElement("div");
-      toastEl.className = "toast";
-      container.appendChild(toastEl);
+  async function toggleDevice(kind) {
+    await media.toggle(kind);
+    if (!state.inCall) return;
+    const problem = media.problems[kind];
+    if (problem) notice.show(`${problem.title}. ${problem.help}`, { tone: "error", key: "device-" + kind });
+    else {
+      notice.drop("device-" + kind);
+      announce(kind === "mic" ? (media.micOn ? "Microphone on" : "Microphone off") : media.camOn ? "Camera on" : "Camera off");
     }
-    return toastEl;
   }
+  const toggleMic = () => toggleDevice("mic");
+  const toggleCamera = () => toggleDevice("cam");
 
-  function pumpToast() {
-    const item = toastQueue.shift();
-    const el = ensureToastEl();
-    if (!item || !el) {
-      toastTimer = null;
-      return;
-    }
-    el.className = "toast toast-in" + (item.type ? " " + item.type : "");
-    el.textContent = item.msg;
-    // Exactly 2 seconds on screen: 1700ms visible + 300ms fade-out
-    toastTimer = setTimeout(() => {
-      el.classList.add("toast-out");
-      toastTimer = setTimeout(() => {
-        el.classList.remove("toast-in");
-        el.textContent = "";
-        if (toastQueue.length > 0) {
-          pumpToast(); // re-triggers toast-in via className reset
-        } else {
-          toastTimer = null; // stays hidden (toast-out) until the next toast
+  /** For screen readers only: the buttons already show it to everyone else. */
+  function announce(text) { $("meeting-announcer").textContent = text; }
+
+  // ─── Creating and joining ──────────────────────────────────────────────
+  let created = null;       // a room that was created but could not be entered yet
+
+  async function createMeeting({ name, title, reserved }) {
+    if (state.joining) return;
+    if (window.Auth && !Auth.user) { Auth.require(lobby.submitCreate, { title: "Start your meeting", detail: "The details you entered are kept." }); return; }
+    lobby.setBusy("Starting…");
+    lobby.say("");
+    try {
+      if (!created) {
+        const data = await api("create", { hostName: name, roomTitle: title || DEFAULT_TITLE, preferredRoomId: reserved.roomId, preferredRoomIdToken: reserved.token });
+        if (data.status !== "ok") {
+          if (data.httpStatus === 409) lobby.generateRoomId();
+          throw new Error(data.error || "The meeting could not be created. Try again.");
         }
-      }, 300);
-    }, 1700);
-  }
-
-  function toast(msg, type) {
-    toastQueue.push({ msg: msg, type: type || "" });
-    if (toastTimer === null) pumpToast();
-  }
-
-  function updateLocalInitials() {
-    const name = state.userName || "You";
-    els.localInitialsText.textContent = initials(name);
-    els.localUserLabel.textContent = name;
-  }
-
-  function updateParticipantCount() {
-    const peers = Object.keys(state.participants).length;
-    const total = peers + 1; // include self
-    if (els.participantCount) {
-      els.participantCount.textContent =
-        total === 1 ? "1 participant" : total + " participants";
-    }
-
-    // Solo mode: self-view is the main stage (full video). Multi mode: gallery.
-    if (els.videoArea) {
-      els.videoArea.classList.toggle("meeting-solo", peers === 0);
-    }
-
-    // Spotlight behavior:
-    // - A screen share is active → the shared screen owns the stage.
-    // - Alone → the solo CSS fills the area with the self-view (no spotlight).
-    // - If the spotlighted user left the call → back to the gallery grid.
-    const prevPeers = state._prevPeers || 0;
-    state._prevPeers = peers;
-    if (state.screenPeerId) {
-      clearSpotlight();
-    } else if (peers === 0) {
-      clearSpotlight();
-    } else if (state.spotlightId && state.spotlightId !== "self" && !state.participants[state.spotlightId]) {
-      clearSpotlight();
-    }
-
-    renderGrid();
-    renderParticipants();
-    if (othersOpen) renderOthersOverlay();
-  }
-
-  function copyTextToClipboard(text) {
-    const fallback = () => {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.setAttribute("readonly", "");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      let copied = false;
-      try { copied = document.execCommand("copy"); } catch (_) {}
-      area.remove();
-      return copied;
-    };
-    const modern = navigator.clipboard && typeof navigator.clipboard.writeText === "function"
-      ? navigator.clipboard.writeText(text).then(() => true).catch(() => false)
-      : Promise.resolve(false);
-    return modern.then((copied) => copied || fallback());
-  }
-
-  function copyRoomId() {
-    if (!state.roomId) return;
-    const text = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(state.roomId) : state.roomId;
-    copyTextToClipboard(text).then((ok) => {
-      toast(ok ? "Room ID copied to clipboard: " + text : "Room ID: " + text, ok ? "success" : "error");
-    });
-  }
-
-  function copyRoomLink() {
-    if (!state.roomId) return;
-    const link = window.CodeLeafRoomIds
-      ? CodeLeafRoomIds.inviteUrl(state.roomId)
-      : window.location.origin + "/j/" + encodeURIComponent(state.roomId);
-    copyTextToClipboard(link).then((ok) => {
-      toast(ok ? "Invite link copied to clipboard" : "Invite link: " + link, ok ? "success" : "error");
-    });
-  }
-
-  // ─── Controls ──────────────────────────────────────────────────────────
-  function updateControlUI() {
-    // Mic / camera off → strike-through slash over the icon (Teams style)
-    if (els.micBtn) els.micBtn.classList.toggle("off", !state.isMicOn);
-    if (els.camBtn) els.camBtn.classList.toggle("off", !state.isCamOn);
-    if (els.shareBtn) els.shareBtn.classList.toggle("active", state.isScreenSharing);
-    if (els.editorShareBtn) els.editorShareBtn.classList.toggle("active", state.isEditorSharing);
-    if (els.chatBtn) els.chatBtn.classList.toggle("active", state.chatOpen);
-    if (els.participantsBtn) els.participantsBtn.classList.toggle("active", state.participantsOpen);
-    if (els.handBtn) els.handBtn.classList.toggle("hand-up", state.handRaised);
-    if (els.endHostItem) els.endHostItem.style.display = state.isHost ? "flex" : "none";
-    // Update activity bar button state
-    const actBtn = els.joinBtn;
-    if (actBtn) actBtn.classList.toggle("active", state.callActive);
-  }
-
-  // Freeze the Join / Create buttons while a call is starting so rapid
-  // clicks cannot spawn duplicate calls.
-  function setJoining(v) {
-    state.joining = v;
-    [els.createSubmit, els.joinSubmit].forEach((btn) => {
-      if (!btn) return;
-      btn.disabled = v;
-      btn.textContent = v
-        ? (btn === els.createSubmit ? "Creating..." : "Joining...")
-        : (btn === els.createSubmit ? "Create & Start Meeting" : "Join Meeting");
-    });
-  }
-
-  // ─── Toast / leave cleanup on tab close ──────────────────────────────
-  function notifyMeetingLeave() {
-    if (!state.callActive || !state.roomId || leaveNotificationSent) return;
-    leaveNotificationSent = true;
-    const payload = JSON.stringify({ roomId: state.roomId, peerId: state.peerId });
-    let sent = false;
-    if (navigator.sendBeacon) {
-      try {
-        sent = navigator.sendBeacon(
-          "/api/meeting/leave",
-          new Blob([payload], { type: "application/json" })
-        );
-      } catch (_) {}
-    }
-    if (!sent) {
-      fetch("/api/meeting/leave", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: payload,
-        keepalive: true,
-      }).catch(() => {});
-    }
-  }
-
-  // ─── CodeLeaf editor sharing ──────────────────────────────────────────
-  // Editor sharing is intentionally data-channel based. It shares only the
-  // active CodeLeaf editor state; it never requests browser display capture.
-  function editorHash(value) {
-    let hash = 2166136261;
-    const text = String(value || "");
-    for (let i = 0; i < text.length; i += 1) {
-      hash ^= text.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    return (hash >>> 0).toString(16);
-  }
-
-  function getEditorSnapshot() {
-    let content = "";
-    try {
-      if (typeof editor !== "undefined" && editor && typeof editor.getValue === "function") {
-        content = editor.getValue();
-      } else {
-        const textarea = document.getElementById("raw-editor");
-        content = textarea ? textarea.value : "";
+        created = { roomId: data.roomId, title: data.roomTitle || title || DEFAULT_TITLE };
+        lobby.forgetDraft();
       }
-    } catch (_) {}
-
-    let activePath = "Untitled";
-    let tabs = [];
-    try {
-      if (typeof S !== "undefined" && S) {
-        activePath = S.activeFile || activePath;
-        tabs = Array.isArray(S.tabs) ? S.tabs.slice(0, 40) : [];
-      }
-    } catch (_) {}
-
-    const language = typeof getWorkspaceLanguage === "function" ? getWorkspaceLanguage() : "mongodb";
-    let cursor = { line: 0, ch: 0 };
-    let scroll = { top: 0, left: 0 };
-    try {
-      if (typeof editor !== "undefined" && editor) {
-        if (typeof editor.getCursor === "function") cursor = editor.getCursor();
-        if (typeof editor.getScrollInfo === "function") {
-          const info = editor.getScrollInfo();
-          scroll = { top: Math.max(0, info.top || 0), left: Math.max(0, info.left || 0) };
-        }
-      }
-    } catch (_) {}
-    const maxChars = 500000;
-    const truncated = content.length > maxChars;
-    content = content.slice(0, maxChars);
-    return {
-      type: "editor-snapshot",
-      version: 1,
-      seq: ++state.editorShareSeq,
-      senderPeerId: state.peerId,
-      senderName: state.userName,
-      fileName: String(activePath).split("/").pop() || "Untitled",
-      path: activePath,
-      language,
-      tabs,
-      content,
-      truncated,
-      lineCount: content ? content.split("\n").length : 1,
-      cursor,
-      scroll,
-    };
-  }
-
-  function editorConnectionIsOpen(connection) {
-    return !!(connection && connection.open && !connection.closed);
-  }
-
-  function sendEditorMessage(payload, targetPeerId) {
-    const connections = targetPeerId
-      ? [state.editorConnections[targetPeerId]]
-      : Object.values(state.editorConnections);
-    connections.forEach((connection) => {
-      if (editorConnectionIsOpen(connection)) {
-        try { connection.send(payload); } catch (_) {}
-      }
-    });
-  }
-
-  function handleEditorMessage(peerId, connection, data) {
-    if (!data || typeof data !== "object") return;
-    const participant = state.participants[peerId] || (state.participants[peerId] = { name: "Peer" });
-    if (data.type === "editor-share-toggle") {
-      participant.isEditor = !!data.sharing;
-      if (data.name) participant.name = data.name;
-      if (data.sharing) {
-        state.editorFollowMuted = false;
-        document.body.classList.add("meeting-editor-following");
-        setEditorFollowBanner(false, true);
-        try { if (editorConnectionIsOpen(connection)) connection.send({ type: "editor-share-request" }); } catch (_) {}
-      } else if (state.editorPeerId === peerId) {
-        state.editorPeerId = "";
-        clearEditorShareStage();
-        stopEditorFollow();
-        document.body.classList.remove("meeting-editor-following");
-      }
-    } else if (data.type === "editor-share-request") {
-      // Editor mode now shares the real CodeLeaf tab as a media stream. Keep
-      // this message type reserved for compatibility with older clients.
-    }
-  }
-
-  function handleEditorDataConnection(connection) {
-    const peerId = connection.peer;
-    const register = () => {
-      state.editorConnections[peerId] = connection;
-      if (!state.participants[peerId]) state.participants[peerId] = { name: "Peer" };
-      if (state.isEditorSharing && editorConnectionIsOpen(connection)) {
-        try {
-          connection.send({ type: "editor-share-toggle", sharing: true, name: state.userName });
-        } catch (_) {}
-        openEditorScreenCall(peerId);
-      }
-    };
-    connection.on("open", register);
-    connection.on("data", (data) => handleEditorMessage(peerId, connection, data));
-    connection.on("close", () => {
-      if (state.editorConnections[peerId] === connection) delete state.editorConnections[peerId];
-    });
-    connection.on("error", () => {
-      if (state.editorConnections[peerId] === connection) delete state.editorConnections[peerId];
-    });
-    if (connection.open) register();
-  }
-
-  function connectEditorPeer(peerId) {
-    if (!state.peer || !peerId || peerId === state.peerId) return;
-    const existing = state.editorConnections[peerId];
-    if (existing && !existing.closed) return;
-    try {
-      const connection = state.peer.connect(peerId, {
-        reliable: true,
-        serialization: "json",
-        metadata: { kind: "codexa-editor", version: 1 },
-      });
-      if (connection) handleEditorDataConnection(connection);
-    } catch (_) {}
-  }
-
-  function connectEditorPeers() {
-    if (!state.peer || !state.roomId) return;
-    fetch("/api/meeting/peers?roomId=" + encodeURIComponent(state.roomId) + "&peerId=" + encodeURIComponent(state.peerId))
-      .then((response) => response.json())
-      .then((data) => {
-        (data && Array.isArray(data.peerIds) ? data.peerIds : []).forEach((peerId) => {
-          if (peerId && peerId !== state.peerId) connectEditorPeer(peerId);
-        });
-      })
-      .catch(() => {});
-  }
-
-  function sendEditorSnapshot(targetPeerId, force) {
-    if (!state.isEditorSharing || !state.peer) return;
-    const snapshot = getEditorSnapshot();
-    const signature = [
-      snapshot.path,
-      snapshot.language,
-      snapshot.content.length,
-      editorHash(snapshot.content),
-      snapshot.cursor && snapshot.cursor.line,
-      snapshot.cursor && snapshot.cursor.ch,
-      snapshot.scroll && snapshot.scroll.top,
-      snapshot.scroll && snapshot.scroll.left,
-    ].join("|");
-    if (!force && signature === state.editorSnapshotSignature) return;
-    state.editorSnapshotSignature = signature;
-
-    const payload = Object.assign({}, snapshot, { from: state.userName });
-    const connections = targetPeerId
-      ? [state.editorConnections[targetPeerId] || state.dataConnections[targetPeerId] || (state.participants[targetPeerId] && state.participants[targetPeerId].dataConnection)]
-      : Object.values(state.editorConnections).concat(Object.values(state.dataConnections));
-    connections.forEach((conn) => {
-      if (conn && conn.open) {
-        try { conn.send(payload); } catch (_) {}
-      }
-    });
-    renderEditorShare(snapshot, state.userName, true);
-  }
-
-  function startEditorSync() {
-    if (state.editorSyncTimer) clearInterval(state.editorSyncTimer);
-    state.editorSyncHandlers.forEach(({ target, event, handler }) => {
-      try { target.off(event, handler); } catch (_) {}
-    });
-    state.editorSyncHandlers = [];
-
-    const queue = () => {
-      if (state.editorSendTimer) return;
-      state.editorSendTimer = setTimeout(() => {
-        state.editorSendTimer = null;
-        sendEditorSnapshot();
-      }, 70);
-    };
-    try {
-      if (typeof editor !== "undefined" && editor && typeof editor.on === "function") {
-        ["change", "cursorActivity", "scroll"].forEach((event) => {
-          editor.on(event, queue);
-          state.editorSyncHandlers.push({ target: editor, event, handler: queue });
-        });
-      }
-    } catch (_) {}
-    state.editorSyncTimer = setInterval(() => {
-      if (!state.callActive || !state.isEditorSharing) return;
-      sendEditorSnapshot();
-    }, 350);
-    sendEditorSnapshot(null, true);
-  }
-
-  function stopEditorSync() {
-    if (state.editorSyncTimer) clearInterval(state.editorSyncTimer);
-    state.editorSyncTimer = null;
-    if (state.editorSendTimer) clearTimeout(state.editorSendTimer);
-    state.editorSendTimer = null;
-    state.editorSyncHandlers.forEach(({ target, event, handler }) => {
-      try { target.off(event, handler); } catch (_) {}
-    });
-    state.editorSyncHandlers = [];
-    state.editorSnapshotSignature = "";
-  }
-
-  function escapeEditorHtml(value) {
-    return String(value || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
-  function renderEditorShare(snapshot, name, local) {
-    if (!snapshot || !els.editorStage) return;
-    if (els.editorShareTitle) {
-      els.editorShareTitle.textContent = local
-        ? "You're sharing the CodeLeaf editor"
-        : (name || "Participant") + " is sharing the CodeLeaf editor";
-    }
-    if (els.editorShareMeta) {
-      const path = snapshot.path || snapshot.fileName || "Untitled";
-      const suffix = snapshot.truncated ? " · preview truncated for performance" : "";
-      els.editorShareMeta.textContent =
-        path + " · " + (snapshot.language || "text") + " · " +
-        (snapshot.lineCount || 1) + " lines" + suffix;
-    }
-    if (els.editorShareTabs) {
-      els.editorShareTabs.innerHTML = "";
-      (snapshot.tabs || []).forEach((tab) => {
-        const item = document.createElement("span");
-        item.className = "meeting-editor-share-tab";
-        item.textContent = String(tab).split("/").pop() || tab;
-        if (tab === snapshot.path) item.classList.add("active");
-        els.editorShareTabs.appendChild(item);
-      });
-    }
-    if (els.editorShareCode) {
-      const lines = String(snapshot.content || "").split("\n");
-      const maxVisibleLines = 12000;
-      const visibleLines = lines.slice(0, maxVisibleLines);
-      const cursorLine = Number(snapshot.cursor && snapshot.cursor.line);
-      els.editorShareCode.innerHTML = visibleLines.map((line, index) => {
-        const active = Number.isFinite(cursorLine) && index === cursorLine ? " active" : "";
-        return `<span class="meeting-editor-share-line${active}" data-line="${index + 1}">${escapeEditorHtml(line) || " "}</span>`;
-      }).join("");
-      if (lines.length > maxVisibleLines) {
-        const omitted = lines.length - maxVisibleLines;
-        els.editorShareCode.insertAdjacentHTML(
-          "beforeend",
-          `<span class="meeting-editor-share-line meeting-editor-share-omitted" data-line="…">… ${omitted} more lines omitted</span>`,
-        );
-      }
-      requestAnimationFrame(() => {
-        if (!els.editorShareCode || !snapshot.scroll) return;
-        els.editorShareCode.scrollTop = Math.max(0, Number(snapshot.scroll.top) || 0);
-        els.editorShareCode.scrollLeft = Math.max(0, Number(snapshot.scroll.left) || 0);
-      });
-    }
-    if (els.editorShareStatus) {
-      els.editorShareStatus.textContent = local
-        ? "LIVE · viewers are read-only"
-        : "LIVE · read-only synchronized view";
-    }
-    els.editorStage.style.display = "flex";
-    els.container.classList.add("editor-share-active");
-  }
-
-  function clearEditorShareStage() {
-    if (els.editorStage) els.editorStage.style.display = "none";
-    if (els.editorShareCode) els.editorShareCode.textContent = "";
-    if (els.editorShareTabs) els.editorShareTabs.innerHTML = "";
-    els.container.classList.remove("editor-share-active");
-  }
-
-  function sharedLanguageMode(language) {
-    return ({
-      mongodb: "javascript",
-      python: "python",
-      cpp: "text/x-c++src",
-      c: "text/x-c++src",
-      java: "text/x-java",
-      sql: "text/x-sql",
-    })[language] || "javascript";
-  }
-
-  function captureEditorFollowBackup() {
-    if (state.editorFollowBackup || typeof editor === "undefined" || !editor) return;
-    let cursor = { line: 0, ch: 0 };
-    let scroll = { top: 0, left: 0 };
-    try {
-      cursor = editor.getCursor();
-      const info = editor.getScrollInfo();
-      scroll = { top: info.top || 0, left: info.left || 0 };
-    } catch (_) {}
-    state.editorFollowBackup = {
-      content: editor.getValue(),
-      mode: editor.getOption("mode"),
-      readOnly: editor.getOption("readOnly"),
-      cursor,
-      scroll,
-    };
-  }
-
-  function setEditorFollowBanner(active, remote, snapshot) {
-    if (!els.editorFollowBanner) return;
-    els.editorFollowBanner.style.display = active ? "flex" : "none";
-    if (!active) return;
-    if (els.editorFollowLabel) {
-      els.editorFollowLabel.textContent = remote
-        ? "Following " + (snapshot && snapshot.senderName ? snapshot.senderName : "shared CodeLeaf workspace")
-        : "Sharing your CodeLeaf workspace with participants";
-    }
-    if (els.editorFollowFile) {
-      els.editorFollowFile.textContent = snapshot && (snapshot.path || snapshot.fileName)
-        ? " · " + (snapshot.path || snapshot.fileName)
-        : "";
-    }
-    if (els.editorFollowAction) {
-      els.editorFollowAction.textContent = remote ? "Return to my workspace" : "Back to meeting";
-      els.editorFollowAction.onclick = remote ? stopEditorFollow : toggleEditorShare;
-    }
-  }
-
-  function enterEditorWorkspace(snapshot, remote) {
-    captureEditorFollowBackup();
-    state.editorFollowing = !!remote;
-    if (typeof window.showView === "function") window.showView("ide");
-    document.body.classList.add("meeting-editor-following");
-    if (els.container) {
-      state.editorMeetingDisplay = els.container.style.display || "flex";
-      els.container.style.display = "none";
-    }
-    setEditorFollowBanner(true, remote, snapshot);
-
-    if (!remote || !snapshot || typeof editor === "undefined" || !editor) return;
-    try {
-      window.__codexaEditorShareApplying = true;
-      editor.setOption("mode", sharedLanguageMode(snapshot.language));
-      editor.setOption("readOnly", true);
-      editor.setValue(snapshot.content || "");
-      if (snapshot.cursor) editor.setCursor(snapshot.cursor);
-      editor.scrollTo(
-        snapshot.scroll ? Number(snapshot.scroll.left) || 0 : 0,
-        snapshot.scroll ? Number(snapshot.scroll.top) || 0 : 0,
-      );
-      editor.refresh();
-    } catch (_) {
-      // The meeting must remain usable even if an editor mode is unavailable.
+      state.title = created.title;
+      if (await startCall(created.roomId, name)) created = null;
+    } catch (err) {
+      lobby.say(err instanceof TypeError ? "The server did not answer. Check your connection and try again." : err.message, "error");
     } finally {
-      window.__codexaEditorShareApplying = false;
+      lobby.setBusy("");
     }
   }
 
-  function stopEditorFollow() {
-    if (!state.editorFollowBackup && !state.editorFollowing) return;
-    const wasRemoteFollow = !!state.editorFollowing;
-    if (state.editorFollowing && typeof editor !== "undefined" && editor && state.editorFollowBackup) {
-      try {
-        window.__codexaEditorShareApplying = true;
-        editor.setOption("mode", state.editorFollowBackup.mode);
-        editor.setOption("readOnly", state.editorFollowBackup.readOnly);
-        editor.setValue(state.editorFollowBackup.content);
-        editor.setCursor(state.editorFollowBackup.cursor);
-        editor.scrollTo(
-          state.editorFollowBackup.scroll.left || 0,
-          state.editorFollowBackup.scroll.top || 0,
-        );
-        editor.refresh();
-      } catch (_) {
-      } finally {
-        window.__codexaEditorShareApplying = false;
-      }
-    }
-    state.editorFollowBackup = null;
-    state.editorFollowing = false;
-    state.editorFollowMuted = wasRemoteFollow;
-    document.body.classList.remove("meeting-editor-following");
-    setEditorFollowBanner(false, false);
-    if (els.container && state.callActive) {
-      els.container.style.display = state.editorMeetingDisplay || "flex";
-    }
-    state.editorMeetingDisplay = "";
+  async function joinMeeting({ name, roomId }) {
+    if (state.joining) return;
+    if (window.Auth && !Auth.user) { Auth.require(lobby.submitJoin, { title: "Join the meeting", detail: `Room ${formatRoom(roomId)}` }); return; }
+    lobby.setBusy("Joining…");
+    lobby.say("");
+    state.title = DEFAULT_TITLE;
+    await startCall(roomId, name);
+    lobby.setBusy("");
   }
 
-  function showRemoteEditorShare(peerId, snapshot) {
-    // A snapshot can arrive before the media/participant metadata. Keep the
-    // editor channel independent from video so viewers still get the shared
-    // workspace even when camera negotiation is delayed or unavailable.
-    const participant = state.participants[peerId] || (state.participants[peerId] = { name: "Peer" });
-    if (state.editorFollowMuted) return;
-    participant.editorSnapshot = snapshot;
-    participant.isEditor = true;
-    state.editorPeerId = peerId;
-    clearSpotlight();
-    enterEditorWorkspace(snapshot, true);
-  }
-
-  function openEditorScreenCall(targetPeerId) {
-    if (!state.peer || !targetPeerId || !state.editorScreenStream) return;
-    if (state.editorScreenCalls[targetPeerId]) return;
+  /** Connect to signalling, enter the room on the server, then open the call. True when it opened. */
+  async function startCall(roomId, name) {
+    state.joining = true;
+    endConnections();
+    Object.assign(state, { roomId, name, left: false });
+    try { localStorage.setItem("meeting_last_room", roomId); } catch (_) {}
     try {
-      const call = state.peer.call(targetPeerId, state.editorScreenStream, {
-        metadata: { kind: "editor-screen", name: state.userName },
-      });
-      if (!call) return;
-      state.editorScreenCalls[targetPeerId] = call;
-      boostCallBitrates(call, 5000000);
-      call.on("close", () => {
-        if (state.editorScreenCalls[targetPeerId] === call) delete state.editorScreenCalls[targetPeerId];
-      });
-      call.on("error", (err) => {
-        console.warn("[Meeting] Editor screen call error from", targetPeerId, err);
-        if (state.editorScreenCalls[targetPeerId] === call) delete state.editorScreenCalls[targetPeerId];
-      });
+      const [, data] = await Promise.all([media.start(), openPeer().then(() => joinRoom())]);
+      if (data.status !== "ok") { refuseEntry(data); return false; }
+      enterCall(data);
+      return true;
     } catch (err) {
-      console.warn("[Meeting] Could not open editor screen call", targetPeerId, err);
+      endConnections();
+      showProblem(err instanceof TypeError ? "The server did not answer. Check your connection and try again." : err.message);
+      return false;
+    } finally {
+      state.joining = false;
     }
   }
 
-  function stopEditorScreenShare() {
-    if (state.editorScreenStream) {
-      state.editorScreenStream.getTracks().forEach((track) => track.stop());
-      state.editorScreenStream = null;
-    }
-    Object.values(state.editorScreenCalls).forEach((call) => {
-      try { call.close(); } catch (_) {}
+  const joinRoom = () => api("join", { roomId: state.roomId, participantName: state.name, peerId: state.peerId });
+
+  function refuseEntry(data) {
+    forgetActiveCall();
+    endConnections();
+    const message = {
+      MEETING_NOT_FOUND: "No meeting has this room ID. It may have ended.",
+      MEETING_ENDED: "This meeting has ended.",
+      DISPLAY_NAME_TAKEN: "Someone in the meeting already uses this name",
+      ACCOUNT_ALREADY_JOINED: "You are already in this meeting in another window. Leave it there first; after a crash this clears within a minute.",
+      CREATOR_ALREADY_PRESENT: "You are already in this meeting in another window. Leave it there first; after a crash this clears within a minute.",
+      REMOVED_FROM_MEETING: "You were removed from this meeting.",
+    }[data.code] || data.error || "The meeting could not be joined. Try again.";
+    if (data.code === "DISPLAY_NAME_TAKEN" && lobby.screen) { lobby.nameError(message); return; }
+    showProblem(message);
+  }
+
+  function showProblem(message) {
+    if (lobby.screen !== "create" && lobby.screen !== "join") lobby.showJoin(state.roomId);
+    lobby.say(message, "error");
+  }
+
+  function enterCall(data) {
+    state.inCall = true;
+    state.title = data.roomTitle || state.title;
+    state.isHost = !!data.isHost;
+    state.hostPeerId = data.hostPeerId || "";
+    state.startedAt = Date.now();
+    lobby.close(true);
+    $("meeting-exit-screen").hidden = true;
+    container.hidden = false;
+    document.body.classList.add("meeting-active");
+    rememberActiveCall();
+    if (window.CodeLeafRouter) CodeLeafRouter.navigate(`/meeting/${encodeURIComponent(state.roomId)}/${encodeURIComponent(state.peerId)}`);
+    announced = `${media.micOn}${media.camOn}`;
+    inviteOffered = false;
+    panels.add({ system: true, text: "You joined" });
+    startTimers();
+    stage.render();
+    render();
+    ["mic", "cam"].forEach((kind) => {
+      const problem = media.problems[kind];
+      if (problem) notice.show(`${problem.title}. ${problem.help}`, { tone: "error", key: "device-" + kind });
     });
-    state.editorScreenCalls = {};
-    clearScreenStage();
-    document.body.classList.remove("meeting-editor-following");
-    setEditorFollowBanner(false, false);
+    $("meeting-mic").focus({ preventScroll: true });
+    pollStatus(true);
   }
 
-  function stopEditorShare() {
-    if (!state.isEditorSharing) return;
-    state.isEditorSharing = false;
-    state.editorPeerId = "";
-    stopEditorSync();
-    sendEditorMessage({
-      type: "editor-share-toggle",
-      sharing: false,
-      name: state.userName,
+  // ─── Signalling ────────────────────────────────────────────────────────
+  // The signalling service sometimes does not answer the first time, so a
+  // failed first attempt is repeated once before anybody is told.
+  async function openPeer() {
+    try { return await signIn(7000); } catch (err) {
+      if (err.final) throw err;
+      const failed = state.peer;
+      state.peer = null;
+      if (failed) { try { failed.destroy(); } catch (_) {} }
+      return signIn(12000);
+    }
+  }
+
+  function signIn(patience) {
+    const final = (text) => Object.assign(new Error(text), { final: true });
+    return new Promise((resolve, reject) => {
+      if (typeof Peer === "undefined") { reject(final("The calling component did not load. Check your connection and reload the page.")); return; }
+      state.peerId = "peer-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const peer = new Peer(state.peerId, {
+        debug: 0,
+        config: { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] },
+      });
+      state.peer = peer;
+      const timer = setTimeout(() => reject(new Error("The call service did not answer. Try again in a moment.")), patience);
+      peer.on("open", () => { clearTimeout(timer); setSignalLost(false); resolve(); });
+      peer.on("call", onIncomingCall);
+      peer.on("connection", (conn) => adoptConnection(personFor(conn.peer), conn));
+      peer.on("disconnected", () => {
+        if (state.peer !== peer || peer.destroyed || !state.inCall) return;
+        setSignalLost(true);
+      });
+      peer.on("error", (err) => {
+        if (state.peer !== peer) return;
+        if (!state.inCall) {
+          clearTimeout(timer);
+          reject(err.type === "browser-incompatible" ? final("This browser does not support video calls.") : new Error("The call service cannot be reached. Check your connection and try again."));
+          return;
+        }
+        // "Could not connect to peer <id>": that browser is gone.
+        const gone = err.type === "peer-unavailable" && people[(String(err.message).match(/peer-[0-9a-z]+$/i) || [])[0]];
+        if (gone && gone.link !== "ok") forget(gone, 60000);
+      });
     });
-    stopEditorScreenShare();
-    clearEditorShareStage();
-    stopEditorFollow();
-    state.editorFollowMuted = false;
-    updateControlUI();
-    toast("Editor sharing stopped", "success");
   }
 
-  async function toggleEditorShare() {
-    if (!state.callActive || !state.peer) {
-      toast("Join the meeting before sharing the editor.", "error");
-      return;
+  // While the signalling server is away existing connections keep working;
+  // only new people cannot be reached, so it is retried until it is back.
+  function setSignalLost(lost) {
+    if (state.signalLost !== lost) { state.signalLost = lost; render(); }
+    clearTimeout(state.signalTimer);
+    if (!lost) return;
+    state.signalTimer = setTimeout(() => {
+      const peer = state.peer;
+      if (!peer || peer.destroyed || !state.inCall) return;
+      if (peer.disconnected) { try { peer.reconnect(); } catch (_) {} }
+      if (state.signalLost) setSignalLost(true);
+    }, 3000);
+  }
+
+  // ─── Connections to the others ─────────────────────────────────────────
+  function personFor(id) {
+    return people[id] || (people[id] = {
+      id, name: "", call: null, conn: null, stream: null, link: "connecting", since: Date.now(),
+      micOn: true, camOn: true, handAt: 0, share: null, poor: false,
+      quiet: !!givenUp[id],      // someone who could not be reached before is shown once connected
+    });
+  }
+
+  function dial(person) {
+    if (!state.peer || state.peer.disconnected || state.peer.destroyed) return;
+    person.dialledAt = Date.now();
+    const call = state.peer.call(person.id, media.outgoing(), { metadata: { kind: "camera", name: state.name } });
+    if (call) adoptCall(person, call, true);
+    if (!person.conn || !person.conn.open) {
+      const conn = state.peer.connect(person.id, { reliable: true });
+      if (conn) adoptConnection(person, conn);
     }
-    if (state.isEditorSharing) {
-      stopEditorShare();
-      return;
-    }
-    if (state.isScreenSharing) stopScreenShare();
-    try {
-      toast("Choose this CodeLeaf browser tab in the sharing dialog to share the complete workspace.", "success");
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          cursor: "always",
-          displaySurface: "browser",
-          frameRate: { ideal: 30, max: 30 },
-          width: { ideal: 1920, max: 2560 },
-          height: { ideal: 1080, max: 1440 },
-        },
-        audio: true,
+  }
+
+  function onIncomingCall(call) {
+    const kind = call.metadata && call.metadata.kind;
+    if (kind === "screen" || kind === "editor-screen") { onIncomingShare(call); return; }
+    const person = personFor(call.peer);
+    if (!person.name && call.metadata) person.name = plain(call.metadata.name, 60);
+    // Two people who dial each other at the same moment keep one call: the
+    // one started by the smaller peer ID.
+    const mine = person.call;
+    if (mine && person.dialled && person.link !== "ok" && Date.now() - person.dialledAt < 8000 && state.peerId < call.peer) return;
+    call.answer(media.outgoing());
+    adoptCall(person, call, false);
+  }
+
+  function adoptCall(person, call, dialled) {
+    const previous = person.call;
+    person.call = call;
+    person.dialled = dialled;
+    if (previous && previous !== call) { try { previous.close(); } catch (_) {} }
+    call.on("stream", (stream) => {
+      if (person.call !== call) return;
+      person.stream = stream;
+      attachSound(person, stream);
+      // The stream is announced before the browsers have found a way to each other.
+      if (!call.peerConnection || isConnected(call.peerConnection)) setLink(person, "ok");
+    });
+    call.on("close", () => { if (person.call === call) onCallLost(person); });
+    call.on("error", (err) => console.warn("[Meeting] Call problem with", person.id, err && err.type));
+    const connection = call.peerConnection;
+    if (connection) {
+      connection.addEventListener("iceconnectionstatechange", () => {
+        if (person.call !== call) return;
+        if (connection.iceConnectionState === "disconnected") setLost(person);
+        else if (isConnected(connection) && person.stream) setLink(person, "ok");
       });
-      const track = stream.getVideoTracks()[0];
-      if (track) track.addEventListener("ended", stopEditorShare);
-      state.editorScreenStream = stream;
-      state.isEditorSharing = true;
-      state.editorFollowMuted = false;
-      state.editorPeerId = state.peerId;
-      state.editorShareSeq = 0;
-      document.body.classList.add("meeting-editor-following");
-      if (typeof window.showView === "function") window.showView("ide");
-      if (els.container) {
-        state.editorMeetingDisplay = els.container.style.display || "flex";
-        els.container.style.display = "none";
+    }
+    render();
+  }
+
+  const isConnected = (connection) => ["connected", "completed"].includes(connection.iceConnectionState);
+
+  // Someone never reached is still being connected to, not reconnected to.
+  function setLost(person) {
+    if (person.link !== "failed") setLink(person, person.reached ? "reconnecting" : "connecting");
+    else render();
+  }
+
+  function setLink(person, link) {
+    if (person.link !== link) {
+      person.since = Date.now();
+      person.link = link;
+      if (link === "ok") {
+        delete givenUp[person.id];
+        person.quiet = false;
+        person.reached = true;
+        if (person.name) greet(person);
+        tuneSenders();
       }
-      setEditorFollowBanner(true, false);
-      sendEditorMessage({
-        type: "editor-share-toggle",
-        sharing: true,
-        name: state.userName,
+    }
+    render();
+  }
+
+  function greet(person) {
+    if (person.welcomed) return;
+    person.welcomed = true;
+    panels.add({ system: true, text: `${person.name} joined` });
+    if (Date.now() - state.startedAt > 6000) notice.show(`${person.name} joined`);
+  }
+
+  function onCallLost(person) {
+    person.call = null;
+    person.stream = null;
+    if (person.goodbye || !state.inCall) { forget(person); return; }
+    setLost(person);
+  }
+
+  /** Take someone out of the meeting on this screen. `pause`: do not dial them again for so many ms. */
+  function forget(person, pause) {
+    if (people[person.id] !== person) return;
+    delete people[person.id];
+    delete seen[person.id];
+    if (pause) givenUp[person.id] = Date.now() + pause;
+    ["call", "conn"].forEach((key) => { const link = person[key]; person[key] = null; if (link) { try { link.close(); } catch (_) {} } });
+    if (person.share && person.share.call) { try { person.share.call.close(); } catch (_) {} }
+    if (state.share && state.share.calls[person.id]) { try { state.share.calls[person.id].close(); } catch (_) {} delete state.share.calls[person.id]; }
+    if (person.meter) person.meter.stop();
+    if (person.audio) { person.audio.srcObject = null; person.audio.remove(); }
+    if (person.welcomed && state.inCall) panels.add({ system: true, text: `${person.name} left` });
+    panels.renderRecipients();
+    render();
+  }
+
+  // In the meeting, but no connection to them can be made (a firewall, a VPN).
+  // They stay on the list, so both sides know who is missing.
+  function setUnreachable(person) {
+    if (person.link === "failed") return;
+    setLink(person, "failed");
+    notice.show(`Could not connect to ${person.name || "a participant"}. A firewall or VPN may block the call. Still trying.`, { tone: "error" });
+  }
+
+  // Every two seconds: dial people the roster names and we are not connected
+  // to, retry lost connections, give up on those that stay away.
+  function superviseLinks() {
+    const now = Date.now();
+    Object.values(people).forEach((person) => {
+      if (person.link === "ok") return;
+      if (person.link === "failed") { if (now - (person.dialledAt || 0) > 30000) dial(person); return; }
+      const waited = now - person.since;
+      if (waited > (person.stream || person.welcomed ? GIVE_UP_AFTER : 25000)) {
+        if (person.listed && !person.quiet) setUnreachable(person); else forget(person, 60000);
+        return;
+      }
+      // An answered call may still be looking for a way through; it reports its own failure.
+      const stuck = !person.call || now - (person.dialledAt || person.since) > (person.stream ? 20000 : 12000);
+      // Only one side redials at first, so the two attempts do not collide.
+      if (stuck && now - (person.dialledAt || 0) > 4000 && (state.peerId < person.id || waited > 7000)) dial(person);
+    });
+  }
+
+  function onRoster(ids, first) {
+    const now = Date.now();
+    ids.forEach((id) => {
+      if (!id || id === state.peerId || people[id] || (givenUp[id] || 0) > now) return;
+      seen[id] = seen[id] || now;
+      // A newcomer dials everyone; those already here only step in when that did not happen.
+      if (!first && !givenUp[id] && now - seen[id] <= 6000) return;
+      const person = personFor(id);
+      if (first) person.welcomed = true;       // was here before us: no "joined" message
+      dial(person);
+    });
+    Object.values(people).forEach((person) => { person.listed = ids.includes(person.id); });
+    Object.values(people).forEach((person) => { if (!person.listed && person.link !== "ok" && Date.now() - person.since > 3000) forget(person); });
+  }
+
+  // Everyone sends their video to everyone, so the size sent goes down as the meeting grows.
+  function tuneSenders() {
+    const count = others().length;
+    const [rate, scale] = count <= 2 ? [2500000, 1] : count <= 4 ? [1200000, 1.5] : count <= 8 ? [600000, 2] : [300000, 3];
+    others().forEach((person) => tuneCall(person.call, rate, scale));
+    if (state.share) Object.values(state.share.calls).forEach((call) => tuneCall(call, count <= 4 ? 4000000 : 2000000, 1, "maintain-resolution"));
+  }
+
+  function tuneCall(call, rate, scale, preference = "maintain-framerate") {
+    const connection = call && call.peerConnection;
+    if (!connection) return;
+    connection.getSenders().forEach((sender) => {
+      if (!sender.track || sender.track.kind !== "video") return;
+      const parameters = sender.getParameters();
+      if (!parameters.encodings || !parameters.encodings.length) return;
+      Object.assign(parameters.encodings[0], { maxBitrate: rate, scaleResolutionDownBy: scale, maxFramerate: 30 });
+      parameters.degradationPreference = preference;
+      sender.setParameters(parameters).catch(() => {});
+    });
+  }
+
+  // ─── Sound ─────────────────────────────────────────────────────────────
+  // Voices play through their own audio elements, so a tile on another page
+  // or behind shared content is still heard.
+  function attachSound(person, stream) {
+    if (!person.audio) {
+      person.audio = el("audio", { autoplay: true, "data-meeting-audio": person.id });
+      document.body.append(person.audio);
+    }
+    if (person.audio.srcObject !== stream) {
+      person.audio.srcObject = stream;
+      if (person.meter) person.meter.stop();
+      person.meter = media.meter(stream);
+    }
+    media.routeToSpeaker(person.audio);
+    person.audio.play().catch(() => {
+      notice.show("Your browser is holding back the sound.", { key: "sound", seconds: Infinity, actions: [{ label: "Turn on sound", run: resumeSound }] });
+    });
+  }
+
+  function resumeSound() {
+    if (!state.inCall) return;
+    media.audioContext();
+    document.querySelectorAll("audio[data-meeting-audio]").forEach((audio) => { if (audio.paused) audio.play().then(() => notice.drop("sound"), () => {}); });
+    stage.resume();
+  }
+  document.addEventListener("pointerdown", resumeSound, { passive: true });
+  document.addEventListener("keydown", resumeSound, { passive: true });
+
+  // Who is speaking, from the real sound level. The green outline follows the
+  // voice; the large picture changes only when somebody else keeps talking.
+  let lastSpoke = {};
+  let candidate = { id: "", since: 0 };
+  function watchVoices() {
+    const now = Date.now();
+    let loudest = { id: "", level: 0 };
+    const listen = (id, level, on) => {
+      const speaking = on && level > 0.045;
+      if (speaking) lastSpoke[id] = now;
+      stage.setSpeaking(id, on && now - (lastSpoke[id] || 0) < 500);
+      if (speaking && id !== "self" && level > loudest.level) loudest = { id, level };
+    };
+    listen("self", media.level(), media.micOn);
+    others().forEach((person) => listen(person.id, person.meter ? person.meter.level() : 0, person.micOn));
+    if (loudest.id !== candidate.id) candidate = { id: loudest.id, since: now };
+    const currentQuiet = now - (lastSpoke[stage.view.speaker] || 0) > 1200;
+    if (candidate.id && candidate.id !== stage.view.speaker && now - candidate.since > 450 && (currentQuiet || now - candidate.since > 2500)) {
+      stage.view.speaker = candidate.id;
+      render();
+    }
+  }
+
+  // Packet loss and round-trip time, from the browser's own statistics.
+  async function measureLinks() {
+    let worstTrip = 0;
+    let worstLoss = 0;
+    await Promise.all(others().map(async (person) => {
+      const connection = person.call && person.call.peerConnection;
+      if (!connection || person.link !== "ok") return;
+      const report = await connection.getStats().catch(() => null);
+      if (!report) return;
+      let lost = 0;
+      let received = 0;
+      let trip = 0;
+      report.forEach((entry) => {
+        if (entry.type === "inbound-rtp") { lost += entry.packetsLost || 0; received += entry.packetsReceived || 0; }
+        if (entry.type === "candidate-pair" && entry.nominated && entry.currentRoundTripTime) trip = entry.currentRoundTripTime;
       });
-      Object.keys(state.participants).forEach(openEditorScreenCall);
-      connectEditorPeers();
-      updateControlUI();
-      toast("Complete CodeLeaf workspace sharing started", "success");
-    } catch (err) {
-      if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
-        toast("Workspace sharing was cancelled. Choose the current CodeLeaf tab to continue.", "error");
-      } else {
-        toast("Workspace sharing failed: " + ((err && err.message) || "browser capture is unavailable"), "error");
+      const before = person.packets || { lost, received };
+      person.packets = { lost, received };
+      const newlyLost = Math.max(0, lost - before.lost);
+      const total = newlyLost + Math.max(0, received - before.received);
+      const loss = total > 20 ? newlyLost / total : 0;
+      const bad = loss > 0.08 || trip > 0.5;
+      const poor = bad && person.wasBad;       // two bad readings in a row
+      person.wasBad = bad;
+      worstTrip = Math.max(worstTrip, trip);
+      worstLoss = Math.max(worstLoss, loss);
+      if (poor !== person.poor) { person.poor = poor; render(); }
+    }));
+    state.network = others().some((person) => person.link === "ok")
+      ? `${worstLoss > 0.08 || worstTrip > 0.5 ? "Poor" : worstLoss > 0.02 || worstTrip > 0.25 ? "Fair" : "Good"} (${Math.round(worstTrip * 1000)} ms, ${(worstLoss * 100).toFixed(worstLoss ? 1 : 0)}% lost)`
+      : "";
+    panels.renderInfo();
+  }
+
+  // ─── Messages between participants ─────────────────────────────────────
+  function adoptConnection(person, conn) {
+    const ready = () => {
+      person.conn = conn;
+      send(person, {
+        type: "hello", name: state.name, micOn: media.micOn, camOn: media.camOn, handAt: state.handAt,
+        spotlight: state.isHost ? stage.view.spotlight === "self" ? state.peerId : stage.view.spotlight : undefined,
+      });
+      if (state.share) {
+        send(person, { type: "screen-toggle", sharing: true, name: state.name });
+        openShareCall(person);
       }
-      state.isEditorSharing = false;
-      state.editorScreenStream = null;
-      updateControlUI();
+      panels.renderRecipients();
+    };
+    if (conn.open) ready(); else conn.on("open", ready);
+    conn.on("data", (data) => { if (data && typeof data === "object" && people[person.id] === person) onMessage(person, data); });
+    conn.on("close", () => { if (person.conn === conn) person.conn = null; });
+    conn.on("error", () => {});
+  }
+
+  function send(person, message) {
+    if (!person.conn || !person.conn.open) return false;
+    try { person.conn.send(Object.assign({ from: state.name }, message)); return true; } catch (_) { return false; }
+  }
+  const broadcast = (message) => Object.values(people).forEach((person) => send(person, message));
+
+  function onMessage(person, data) {
+    const fromHost = person.id === state.hostPeerId;
+    switch (data.type) {
+      case "hello":
+        person.name = plain(data.name, 60) || person.name || "Participant";
+        if (data.micOn !== undefined) person.micOn = !!data.micOn;
+        if (data.camOn !== undefined) person.camOn = !!data.camOn;
+        person.handAt = Number(data.handAt) || 0;
+        if (fromHost && typeof data.spotlight === "string") applySpotlight(data.spotlight);
+        if (person.link === "ok") greet(person);
+        panels.renderRecipients();
+        break;
+      case "chat": {
+        if (data.targetPeerId && data.targetPeerId !== state.peerId) return;
+        const text = plain(data.message, 8000).trim();
+        if (!text) return;
+        const name = person.name || "Participant";
+        panels.add({ from: person.id, name, text, to: data.targetPeerId ? state.name : "" });
+        if (panels.current !== "chat") {
+          const short = text.replace(/\s+/g, " ");
+          notice.show(`${name}${data.targetPeerId ? " (private)" : ""}: ${short.length > 60 ? short.slice(0, 60) + "…" : short}`, { key: "chat", seconds: 6, actions: [{ label: "Open", run: () => { restoreMeeting(); panels.open("chat"); } }] });
+        }
+        return;
+      }
+      case "mic-toggle": person.micOn = !!data.micOn; break;
+      case "video-toggle": person.camOn = !!data.videoOn; break;
+      case "hand": {
+        const up = !!data.handUp;
+        if (up && !person.handAt) notice.show(`${person.name || "Someone"} raised a hand`, { key: "hand-" + person.id });
+        if (!up) notice.drop("hand-" + person.id);
+        person.handAt = up ? Number(data.handAt) || Date.now() : 0;
+        break;
+      }
+      case "reaction":
+        if (REACTIONS.some(([emoji]) => emoji === data.emoji)) stage.react(data.emoji, person.name || "Someone");
+        return;
+      case "screen-toggle":
+        if (!data.sharing && person.share) endRemoteShare(person);
+        break;
+      case "bye": person.goodbye = true; forget(person); return;
+      // Requests and orders count only when they come from the host.
+      case "ask-mute":
+        if (fromHost && media.micOn) {
+          notice.show(`${person.name} asks you to mute your microphone.`, { key: "ask-mute", actions: [{ label: "Mute", run: () => { if (media.micOn) toggleMic(); } }] });
+        }
+        return;
+      case "lower-hand": if (fromHost && state.handAt) toggleHand(); return;
+      case "spotlight": if (fromHost) applySpotlight(plain(data.peerId, 64)); break;
+      case "force-leave":
+        if (fromHost) finish("removed");
+        else pollStatus();
+        return;
+      case "meeting-ended":
+        if (fromHost) finish("ended", person.name);
+        else pollStatus();
+        return;
+      default: return;
     }
+    render();
   }
 
-  window.addEventListener("beforeunload", () => {
-    notifyMeetingLeave();
-    disconnectPeer();
-  });
-  window.addEventListener("pagehide", notifyMeetingLeave);
-
-  // ─── Overlay / screen navigation (Exam-Portal style) ───────────────────
-  function showChoiceScreen() {
-    hideStatus();
-    if (els.createScreen) els.createScreen.style.display = "none";
-    if (els.joinScreen) els.joinScreen.style.display = "none";
-    if (els.choiceScreen) els.choiceScreen.style.display = "flex";
-  }
-
-  function showCreateScreen() {
-    hideStatus();
-    if (els.choiceScreen) els.choiceScreen.style.display = "none";
-    if (els.joinScreen) els.joinScreen.style.display = "none";
-    if (els.createScreen) els.createScreen.style.display = "flex";
-    const draft = loadCreateDraft();
-    els.createNameInput.value = (draft && draft.name) || state.userName || "Developer";
-    if (els.createTitleInput) els.createTitleInput.value = (draft && draft.title) || "";
-    if (!els.createNameInput.dataset.draftBound) {
-      els.createNameInput.addEventListener("input", saveCreateDraft);
-      if (els.createTitleInput) els.createTitleInput.addEventListener("input", saveCreateDraft);
-      els.createNameInput.dataset.draftBound = "1";
-    }
-    if (els.createRoomInput) els.createRoomInput.value = "";
-    generateRoomId();
-    if (els.createNameInput) {
-      els.createNameInput.focus();
-      els.createNameInput.select();
-    }
-  }
-
-  function showJoinScreen() {
-    hideStatus();
-    if (els.choiceScreen) els.choiceScreen.style.display = "none";
-    if (els.createScreen) els.createScreen.style.display = "none";
-    if (els.joinScreen) els.joinScreen.style.display = "flex";
-    els.userNameInput.value = state.userName || "Developer";
-    // Prefer URL ?room= param (invite link), fall back to localStorage
-    const urlRoom = getInviteRoomId();
-    if (urlRoom) {
-      els.roomIdInput.value = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(urlRoom) : urlRoom.toUpperCase();
-    } else if (!els.roomIdInput.value.trim()) {
-      const existing = localStorage.getItem("meeting_last_room");
-      if (existing) els.roomIdInput.value = existing;
-    }
-    if (els.userNameInput) {
-      els.userNameInput.focus();
-      els.userNameInput.select();
-    }
-  }
-
-  function getInviteRoomId() {
-    const params = new URLSearchParams(window.location.search || "");
-    const queryRoom = params.get("room");
-    if (queryRoom) return window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(queryRoom) : queryRoom.trim().toUpperCase();
-    // Keep invite links usable if a host copies a hash-style SPA URL.
-    const hash = (window.location.hash || "").replace(/^#/, "");
-    const hashParams = new URLSearchParams(hash);
-    return (hashParams.get("room") || "").trim().toUpperCase();
-  }
-
-  function openInviteJoin() {
-    const inviteRoom = getInviteRoomId();
-    if (!inviteRoom || state.callActive) return;
-    if (els.modal) els.modal.classList.add("active");
-    showJoinScreen();
-    if (els.roomIdInput) {
-      els.roomIdInput.value = inviteRoom;
-      els.roomIdInput.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-  }
-
-  function toggleMeeting() {
-    // Let visitors view the meeting choices. Authentication is required only
-    // when they actually create or join a room.
-    if (state.callActive) {
-      endMeeting();
-      return;
-    }
-    if (!els.modal) return;
-    const opening = !els.modal.classList.contains("active");
-    els.modal.classList.toggle("active", opening);
-    if (opening) showChoiceScreen();
-  }
-
-  function closeMeeting() {
-    if (els.modal) els.modal.classList.remove("active");
-    hideStatus();
-  }
-
-  window.MeetingRoom = {
-    toggleMeeting,
-    closeMeeting,
-    showChoiceScreen,
-    showCreateScreen,
-    showJoinScreen,
-    stopEditorFollow,
-    toggleEditorShare,
-    copyRoomId,
-    copyRoomLink,
-    clearChatTarget,
-    openParticipantChat,
-    toggleHand,
-    sendReaction,
-    openOthers,
-    closeOthers,
-    othersPage,
-    toggleFullscreen,
-    exitSpotlight,
-    toggleParticipants,
-    toggleMoreMenu,
-    toggleLeaveMenu,
-  };
-
-  // The server returns a meeting ID no current meeting uses. Creation tries
-  // it first and returns the final ID (a new one only if it was taken meanwhile).
-  // The server keeps drawing IDs until one is free everywhere and reserves
-  // it for this screen, streaming each attempt; "Creating room…" is shown
-  // until the ID is locked in.
-  async function generateRoomId() {
-    if (!els.createRoomInput) return;
-    const seq = (state.reserveSeq = (state.reserveSeq || 0) + 1);
-    const hint = document.getElementById("meeting-create-room-hint");
-    state.reservedRoomId = "";
-    state.reservedRoomToken = "";
-    els.createRoomInput.value = "Creating room…";
-    els.createRoomInput.classList.add("is-pending");
-    if (hint) hint.textContent = "// Looking for a free room ID";
-    const reserved = window.CodeLeafRoomIds
-      ? await CodeLeafRoomIds.reserve("/api/meeting/new-id", (event) => {
-        if (seq === state.reserveSeq && hint && event.detail) hint.textContent = "// " + event.detail;
-      })
-      : null;
-    if (seq !== state.reserveSeq) return;
-    els.createRoomInput.classList.remove("is-pending");
-    if (reserved) {
-      state.reservedRoomId = reserved.roomId;
-      state.reservedRoomToken = reserved.token;
-      els.createRoomInput.value = reserved.display;
-      if (hint) hint.textContent = "// Reserved for you for 30 minutes";
-    } else {
-      els.createRoomInput.value = "Assigned on create";
-      if (hint) hint.textContent = "// A unique ID is assigned when the meeting is created";
-    }
-  }
-
-  window.MeetingRoom.generateRoomId = generateRoomId;
-
-  // Signing in on the create screen (the API needs an account) reserves an ID.
-  window.addEventListener("codeleaf:auth-changed", (event) => {
-    if (event.detail && els.createScreen && els.createScreen.style.display === "flex" && !state.reservedRoomId) generateRoomId();
-  });
-
-  // ─── Resume after reload ───────────────────────────────────────────────
-  // The active call is remembered per browser tab (sessionStorage), so a
-  // reload rejoins the same meeting while other tabs are unaffected. Leaving
-  // or ending the meeting forgets it.
-  const ACTIVE_CALL_KEY = "codeleaf.meeting.activeCall";
-  const CREATE_DRAFT_KEY = "codeleaf.meeting.createDraft";
-
-  function rememberActiveCall() {
+  // ─── Roster, host role and heartbeat ───────────────────────────────────
+  async function pollStatus(first) {
+    if (!state.inCall) return;
+    const room = state.roomId;
+    let data;
     try {
-      sessionStorage.setItem(ACTIVE_CALL_KEY, JSON.stringify({
-        roomId: state.roomId, name: state.userName, roomTitle: state.roomTitle || "", savedAt: Date.now(),
-      }));
+      data = await api(`status/${encodeURIComponent(room)}?peerId=${encodeURIComponent(state.peerId)}`);
+    } catch (_) { return; }
+    if (!state.inCall || state.roomId !== room) return;
+    if (data.code === "REMOVED_FROM_MEETING") { finish("removed"); return; }
+    if (data.code === "MEETING_NOT_FOUND" || (data.status === "ok" && data.isOpen === false)) { finish("ended", data.endedBy); return; }
+    if (data.status !== "ok") return;
+    if (data.createdAt) state.createdAt = Date.parse(data.createdAt) || 0;
+    if (data.roomTitle) state.title = data.roomTitle;
+    if (data.hostPeerId) setHost(data.hostPeerId, !!data.isHost);
+    const members = data.participants || await namelessRoster();
+    if (!state.inCall || state.roomId !== room) return;
+    if (members.some((member) => member.peerId === state.peerId)) {
+      onRoster(members.map((member) => member.peerId), first === true);
+      members.forEach((member) => { const person = people[member.peerId]; if (person && !person.name) person.name = plain(member.name, 60); });
+    }
+    render();
+  }
+
+  // A server from before the status answer listed the participants.
+  async function namelessRoster() {
+    const data = await api(`peers?roomId=${encodeURIComponent(state.roomId)}&peerId=${encodeURIComponent(state.peerId)}`).catch(() => ({}));
+    return data.status === "ok" ? [state.peerId, ...data.peerIds].map((peerId) => ({ peerId })) : [];
+  }
+
+  function setHost(hostPeerId, isHost) {
+    if (hostPeerId === state.hostPeerId && isHost === state.isHost) return;
+    const became = isHost && !state.isHost;
+    state.hostPeerId = hostPeerId;
+    state.isHost = isHost;
+    if (became) notice.show("You are now the organizer of this meeting.");
+    render();
+  }
+
+  // Joining again with the same peer ID keeps this participant on the roster.
+  async function heartbeat() {
+    if (!state.inCall) return;
+    rememberActiveCall();
+    try {
+      const data = await joinRoom();
+      if (state.inCall && data.status === "ok") setHost(data.hostPeerId || state.hostPeerId, !!data.isHost);
     } catch (_) {}
   }
 
-  function forgetActiveCall() {
-    try { sessionStorage.removeItem(ACTIVE_CALL_KEY); } catch (_) {}
+  let timers = [];
+  function startTimers() {
+    stopTimers();
+    timers = [
+      setInterval(pollStatus, 4000), setInterval(heartbeat, 15000), setInterval(superviseLinks, 2000),
+      setInterval(watchVoices, 120), setInterval(measureLinks, 3000), setInterval(showTime, 1000),
+    ];
+    showTime();
+  }
+  function stopTimers() { timers.forEach(clearInterval); timers = []; }
+
+  function showTime() {
+    const now = Date.now() + (state.clockOffset || 0);
+    const from = state.createdAt && state.createdAt <= now ? state.createdAt : state.startedAt + (state.clockOffset || 0);
+    const total = Math.max(0, Math.floor((now - from) / 1000));
+    const two = (value) => String(value).padStart(2, "0");
+    const hours = Math.floor(total / 3600);
+    const text = (hours ? hours + ":" : "") + two(Math.floor((total % 3600) / 60)) + ":" + two(total % 60);
+    document.querySelectorAll(".mt-time").forEach((node) => { node.textContent = text; });
+  }
+
+  // ─── Sharing ───────────────────────────────────────────────────────────
+  const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+
+  function currentShare() {
+    const remote = others().filter((person) => person.share && person.share.stream).sort((a, b) => b.share.at - a.share.at)[0];
+    if (remote) return { id: remote.id, name: remote.name, kind: remote.share.kind, stream: remote.share.stream, mine: false };
+    if (state.share) return { id: "self", name: state.name, kind: state.share.kind, stream: state.share.stream, surface: state.share.surface, mine: true };
+    return null;
+  }
+
+  async function startShare(kind, withSound = true) {
+    if (!state.inCall || !canShare) return;
+    if (state.share) stopShare();
+    const editor = kind === "editor";
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia(Object.assign({
+        video: { frameRate: { ideal: 30, max: 30 }, width: { max: 2560 }, height: { max: 1440 } },
+        audio: withSound,
+      }, editor ? { preferCurrentTab: true, selfBrowserSurface: "include" } : { surfaceSwitching: "include", systemAudio: "include" }));
+    } catch (err) {
+      if (!err || err.name === "NotAllowedError" || err.name === "AbortError") {
+        // Closing the browser's picker is a choice, not a problem.
+        if (err && /system/i.test(err.message || "")) notice.show("Your system blocks screen sharing for this browser. Allow it in the system settings, then try again.", { tone: "error" });
+      } else notice.show(`Sharing did not start: ${err.message || "the browser refused"}.`, { tone: "error" });
+      return;
+    }
+    if (!state.inCall) { stream.getTracks().forEach((track) => track.stop()); return; }
+    const track = stream.getVideoTracks()[0];
+    if ("contentHint" in track) track.contentHint = "detail";     // keep text sharp
+    track.addEventListener("ended", () => { if (state.share && state.share.stream === stream) stopShare(); });
+    state.share = { kind, stream, surface: (track.getSettings().displaySurface || ""), calls: {} };
+    broadcast({ type: "screen-toggle", sharing: true, name: state.name });
+    Object.values(people).forEach(openShareCall);
+    panels.add({ system: true, text: "You started sharing" });
+    if (editor) {
+      if (typeof window.showView === "function") window.showView("ide");
+      minimizeMeeting();
+    }
+    render();
+  }
+
+  function openShareCall(person) {
+    if (!state.share || state.share.calls[person.id] || !state.peer || state.peer.destroyed) return;
+    const share = state.share;
+    const call = state.peer.call(person.id, share.stream, { metadata: { kind: "screen", content: share.kind, name: state.name } });
+    if (!call) return;
+    share.calls[person.id] = call;
+    const drop = () => { if (share.calls[person.id] === call) delete share.calls[person.id]; };
+    call.on("close", drop);
+    call.on("error", drop);
+    setTimeout(tuneSenders, 1500);
+  }
+
+  function stopShare() {
+    const share = state.share;
+    if (!share) return;
+    state.share = null;
+    share.stream.getTracks().forEach((track) => track.stop());
+    Object.values(share.calls).forEach((call) => { try { call.close(); } catch (_) {} });
+    broadcast({ type: "screen-toggle", sharing: false });
+    panels.add({ system: true, text: "You stopped sharing" });
+    container.classList.remove("is-bar");
+    if (share.kind === "editor") restoreMeeting();
+    render();
+  }
+
+  function onIncomingShare(call) {
+    const person = personFor(call.peer);
+    if (person.share && person.share.call) { const old = person.share.call; person.share = null; try { old.close(); } catch (_) {} }
+    const share = { call, kind: (call.metadata && call.metadata.content) || "screen", stream: null, at: Date.now() };
+    person.share = share;
+    call.answer(new MediaStream());
+    call.on("stream", (stream) => {
+      if (person.share !== share || share.stream) return;
+      share.stream = stream;
+      // One presentation at a time, as in any meeting: the newest wins.
+      if (state.share) {
+        stopShare();
+        notice.show(`${person.name || "Someone"} started sharing, so your sharing stopped.`);
+      }
+      panels.add({ system: true, text: `${person.name || "Someone"} started sharing` });
+      render();
+    });
+    call.on("close", () => { if (person.share === share) endRemoteShare(person); });
+    call.on("error", () => { if (person.share === share) endRemoteShare(person); });
+  }
+
+  function endRemoteShare(person) {
+    const share = person.share;
+    person.share = null;
+    if (share && share.call) { try { share.call.close(); } catch (_) {} }
+    if (share && share.stream && state.inCall) panels.add({ system: true, text: `${person.name || "Someone"} stopped sharing` });
+    render();
+  }
+
+  // ─── Pin and spotlight ─────────────────────────────────────────────────
+  function togglePin(id) {
+    stage.view.pinned = stage.view.pinned === id ? "" : id;
+    render();
+  }
+
+  /** The host shows one person large for everyone. `peerId` is "" for nobody. */
+  function applySpotlight(peerId) { stage.view.spotlight = peerId === state.peerId ? "self" : peerId; }
+
+  function spotlight(id) {
+    stage.view.spotlight = stage.view.spotlight === id ? "" : id;
+    broadcast({ type: "spotlight", peerId: stage.view.spotlight === "self" ? state.peerId : stage.view.spotlight });
+    render();
+  }
+
+  // ─── Hand, reactions, chat ─────────────────────────────────────────────
+  function toggleHand() {
+    state.handAt = state.handAt ? 0 : Date.now();
+    broadcast({ type: "hand", handUp: !!state.handAt, handAt: state.handAt, name: state.name });
+    announce(state.handAt ? "Hand raised" : "Hand lowered");
+    render();
+  }
+
+  function sendReaction(emoji) {
+    stage.react(emoji, "You");
+    broadcast({ type: "reaction", emoji, name: state.name });
+    recordEvent("reaction", { emoji });
+  }
+
+  function recordEvent(eventType, payload) {
+    if (state.inCall) api("event", { roomId: state.roomId, peerId: state.peerId, eventType, payload }).catch(() => {});
+  }
+
+  function sendChat(text, target) {
+    const message = { type: "chat", message: text };
+    let failed = "";
+    if (target.id) {
+      const person = people[target.id];
+      failed = person && send(person, Object.assign(message, { targetPeerId: target.id, targetName: target.name })) ? "" : `Not sent: ${target.name} is not connected.`;
+    } else broadcast(message);
+    panels.add({ from: "self", mine: true, name: state.name, text, to: target.id ? target.name : "", failed });
+    if (!failed) recordEvent("chat", { message: text, targetPeerId: target.id || null });
+  }
+
+  // ─── Host actions ──────────────────────────────────────────────────────
+  async function removePerson(person) {
+    const sure = await dialog({ title: `Remove ${person.name}?`, body: "They leave the meeting now. They can come back with the room ID.", action: "Remove", danger: true });
+    if (!sure || !state.isHost || !people[person.id]) return;
+    let result;
+    try { result = await api("remove", { roomId: state.roomId, peerId: state.peerId, targetPeerId: person.id }); } catch (_) { result = {}; }
+    if (result.status !== "ok" && result.code !== "PARTICIPANT_NOT_FOUND") {
+      notice.show(result.error || `${person.name} could not be removed. Try again.`, { tone: "error" });
+      return;
+    }
+    // The server knows first; then that browser is told to leave.
+    send(people[person.id], { type: "force-leave" });
+    givenUp[person.id] = Date.now() + 15000;
+    setTimeout(() => { if (people[person.id]) forget(people[person.id], 15000); }, 600);
+  }
+
+  function askToMute(id) {
+    const asked = others().filter((person) => person.micOn && (!id || person.id === id)).filter((person) => send(person, { type: "ask-mute" }));
+    if (asked.length) notice.show(id ? `${asked[0].name} was asked to mute.` : `Asked ${asked.length === 1 ? asked[0].name : asked.length + " people"} to mute.`);
+  }
+
+  function openPersonMenu(anchor, id) {
+    const person = roster().find((item) => item.id === id);
+    if (!person) return;
+    const pinned = stage.view.pinned === id;
+    const lit = stage.view.spotlight === id;
+    openMenu(anchor, `Options for ${person.name}`, [
+      { label: pinned ? "Unpin" : "Pin for me", icon: "pin", run: () => togglePin(id) },
+      state.isHost && { label: lit ? "Stop spotlight" : "Spotlight for everyone", icon: "spotlight", run: () => spotlight(id) },
+      person.isSelf && others().length && { label: "Hide my video from my view", icon: "eye-off", run: () => { stage.view.hideSelf = true; render(); } },
+      !person.isSelf && { label: "Send private message", icon: "chat", run: () => { panels.setTarget(id, person.name); panels.open("chat"); } },
+      state.isHost && !person.isSelf && "-",
+      state.isHost && !person.isSelf && person.micOn && { label: "Ask to mute", icon: "mic-off", run: () => askToMute(id) },
+      state.isHost && !person.isSelf && person.hand && { label: "Lower hand", icon: "hand", run: () => send(people[id], { type: "lower-hand" }) },
+      state.isHost && !person.isSelf && { label: "Remove from meeting", icon: "remove", danger: true, run: () => removePerson(person) },
+    ]);
+  }
+
+  // ─── Command bar ───────────────────────────────────────────────────────
+  function renderControls() {
+    if (!state.inCall) return;
+    document.querySelectorAll(".mt-title").forEach((node) => { node.textContent = state.title; });
+    const lost = $("meeting-signal");
+    lost.hidden = !state.signalLost;
+    [["mic", media.micOn, "microphone", "Ctrl+Shift+M"], ["cam", media.camOn, "camera", "Ctrl+Shift+O"]].forEach(([kind, on, noun, keys]) => {
+      const label = `Turn ${noun} ${on ? "off" : "on"}`;
+      document.querySelectorAll(`[data-mt="${kind}"]`).forEach((button) => {
+        setIcon(button, on ? kind : kind + "-off");
+        button.classList.toggle("is-off", !on);
+        button.classList.toggle("has-problem", !!media.problems[kind]);
+        button.disabled = media.isBusy(kind);
+        button.setAttribute("aria-label", label);
+        button.title = `${label} (${keys})`;
+      });
+    });
+    ["chat", "people", "info"].forEach((name) => {
+      const open = panels.current === name;
+      const button = $("meeting-open-" + name);
+      button.classList.toggle("is-active", open);
+      button.setAttribute("aria-expanded", String(open));
+    });
+    const count = others().length + 1;
+    $("meeting-people-count").textContent = count;
+    $("meeting-open-people").setAttribute("aria-label", `People, ${count} in the meeting`);
+    document.querySelectorAll(".mt-unread").forEach((badge) => {
+      badge.hidden = !panels.unread;
+      badge.textContent = panels.unread > 99 ? "99+" : panels.unread;
+    });
+    $("meeting-open-chat").setAttribute("aria-label", panels.unread ? `Chat, ${panels.unread} unread` : "Chat");
+    const hand = $("meeting-hand");
+    hand.classList.toggle("is-active", !!state.handAt);
+    hand.setAttribute("aria-pressed", String(!!state.handAt));
+    hand.lastElementChild.textContent = state.handAt ? "Lower" : "Raise";
+    const share = $("meeting-share");
+    share.hidden = !canShare;
+    share.classList.toggle("is-stop", !!state.share);
+    setIcon(share, state.share ? "share-stop" : "share");
+    share.lastElementChild.textContent = state.share ? "Stop" : "Share";
+    share.title = state.share ? "Stop sharing" : "Share your screen, a window, a tab or the CodeLeaf editor (S)";
+    share.setAttribute("aria-label", state.share ? "Stop sharing" : "Share");
+    $("meeting-leave-more").hidden = !state.isHost;
+    const sharingEditor = !!(state.share && state.share.kind === "editor");
+    container.classList.toggle("is-bar", stage.view.mini && sharingEditor);
+    $("meeting-mini-stop").hidden = !state.share;
+    $("meeting-mini-text").textContent = sharingEditor ? "Sharing your editor" : state.title;
+    const joinButton = $("btn-join-meeting");
+    if (joinButton) joinButton.classList.toggle("active", state.inCall);
+  }
+
+  function openViewMenu(anchor) {
+    const alone = !others().length;
+    const speaker = stage.view.mode === "speaker";
+    const setMode = (mode) => { stage.view.mode = mode; stage.view.pinned = ""; render(); };
+    openMenu(anchor, "View", [
+      { label: "Gallery", checked: !speaker, run: () => setMode("gallery") },
+      { label: "Speaker", detail: "The person talking is shown large", checked: speaker, run: () => setMode("speaker") },
+      "-",
+      currentShare() && { label: "Only shared content", toggle: true, checked: stage.view.contentOnly, run: () => { stage.view.contentOnly = !stage.view.contentOnly; render(); } },
+      !alone && { label: "Hide my video from my view", toggle: true, checked: stage.view.hideSelf, run: () => { stage.view.hideSelf = !stage.view.hideSelf; render(); } },
+      document.documentElement.requestFullscreen && { label: "Full screen", keys: "F", toggle: true, checked: !!document.fullscreenElement, run: toggleFullscreen },
+    ]);
+  }
+
+  function reactionRow() {
+    return el("div.mt-reaction-row", null, ...REACTIONS.map(([emoji, name]) =>
+      el("button", { type: "button", role: "menuitem", tabindex: "-1", "aria-label": name, title: name, onclick: () => { closeMenu(true); sendReaction(emoji); } }, emoji)));
+  }
+
+  function openShareMenu(anchor) {
+    if (state.share) { stopShare(); return; }
+    let sound = true;
+    openMenu(anchor, "Share", [
+      { label: "Screen, window or tab", keys: "S", icon: "screen", run: () => startShare("screen", sound) },
+      { label: "CodeLeaf editor", detail: "Others see this tab. The meeting moves to a small bar.", keys: "E", icon: "code", run: () => startShare("editor", sound) },
+      "-",
+      { node: el("label.mt-menu-switch", null, el("input", { type: "checkbox", checked: true, onchange: (event) => { sound = event.target.checked; } }), "Include sound") },
+    ]);
+  }
+
+  function openDeviceMenu(anchor, kinds) {
+    const heading = { cam: "Camera", mic: "Microphone", speaker: "Speaker" };
+    const items = kinds.filter((kind) => kind !== "speaker" || media.canChooseSpeaker).flatMap((kind) => [
+      { heading: heading[kind] },
+      ...(media.devices[kind].length
+        ? media.devices[kind].map((device, index) => ({
+          label: device.label, checked: media.chosen(kind) ? device.id === media.chosen(kind) : index === 0,
+          run: () => media.choose(kind, device.id).then(() => { if (kind === "speaker") routeEveryone(); }),
+        }))
+        : [{ node: el("p.mt-menu-note", null, "None found") }]),
+    ]);
+    openMenu(anchor, kinds.map((kind) => heading[kind]).join(" and "), items);
+  }
+
+  function routeEveryone() {
+    document.querySelectorAll("audio[data-meeting-audio], .mt-content video").forEach((element) => { if (!element.muted) media.routeToSpeaker(element); });
+  }
+
+  // On a narrow window the bar holds only the main controls; the rest is here.
+  function openMoreMenu(anchor) {
+    const narrow = matchMedia("(max-width: 720px)").matches;
+    const compact = matchMedia("(max-width: 900px)").matches;
+    const later = (run) => () => setTimeout(run);       // a menu that opens another menu
+    openMenu(anchor, "More", [
+      narrow && { node: reactionRow() },
+      narrow && { label: `People (${others().length + 1})`, icon: "people", run: () => panels.open("people") },
+      narrow && { label: state.handAt ? "Lower hand" : "Raise hand", icon: "hand", run: toggleHand },
+      narrow && canShare && { label: state.share ? "Stop sharing" : "Share", icon: "share", run: later(() => openShareMenu(anchor)) },
+      narrow && { label: "View", icon: "view", run: later(() => openViewMenu(anchor)) },
+      narrow && { label: "Camera, microphone and speaker", icon: "settings", run: later(() => openDeviceMenu(anchor, ["cam", "mic", "speaker"])) },
+      compact && { label: "Meeting info", icon: "info", run: () => panels.open("info") },
+      compact && "-",
+      { label: "Copy invite link", icon: "link", run: copyInvite },
+      { label: "Copy room ID", icon: "copy", run: () => copyWithNotice(formatRoom(state.roomId), "Room ID copied.") },
+      { label: "Keep coding", detail: "The meeting stays in a small window", icon: "mini", run: minimizeMeeting },
+      !narrow && { label: "Keyboard shortcuts", keys: "?", icon: "keyboard", run: showShortcuts },
+    ]);
+  }
+
+  function openLeaveMenu(anchor) {
+    openMenu(anchor, "Leave", [
+      { label: "Leave", detail: others().length ? "The next person becomes the organizer" : "", icon: "leave", run: () => endMeeting(false) },
+      { label: "End for everyone", icon: "remove", danger: true, run: () => endMeeting(true) },
+    ]);
+  }
+
+  async function copyWithNotice(text, done) {
+    const copied = await copyText(text);
+    notice.show(copied ? done : `Copy it yourself: ${text}`, { key: "copy", seconds: copied ? 3 : 15 });
+  }
+  const copyInvite = () => copyWithNotice(inviteLink(), "Invite link copied.");
+
+  // Alone in the room: the next step is to invite somebody.
+  let inviteOffered = false;
+  function offerInvite() {
+    if (others().length) { inviteOffered = true; notice.drop("alone"); }
+    if (inviteOffered) return;
+    inviteOffered = true;
+    notice.show("No one else is here yet.", { key: "alone", seconds: Infinity, actions: [{ label: "Copy invite link", run: copyInvite }] });
+  }
+
+  function meetingInfo() {
+    const host = state.isHost ? `${state.name} (you)` : (people[state.hostPeerId] || {}).name || "Not in the meeting";
+    return { title: state.title, room: formatRoom(state.roomId), link: inviteLink(), host, network: state.signalLost ? "Reconnecting to the call service…" : state.network || "No one else is connected yet" };
+  }
+
+  // ─── Small window and full screen ──────────────────────────────────────
+  function minimizeMeeting() {
+    if (!state.inCall || stage.view.mini) return;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    closeMenu();
+    panels.close();
+    stage.view.mini = true;
+    container.classList.add("is-mini");
+    renderControls();
+    keepInWindow();
+    render();
+  }
+
+  function restoreMeeting() {
+    if (!stage.view.mini) return;
+    stage.view.mini = false;
+    container.classList.remove("is-mini", "is-bar");
+    container.style.left = container.style.top = "";
+    render();
+    if (state.inCall) $("meeting-mic").focus({ preventScroll: true });
+  }
+
+  // The small window is dragged by its title row and stays inside the page.
+  const miniBar = $("meeting-mini-bar");
+  let place = null;
+  function keepInWindow() {
+    if (!stage.view.mini || !place) return;
+    container.style.left = Math.max(4, Math.min(place.x, innerWidth - container.offsetWidth - 4)) + "px";
+    container.style.top = Math.max(4, Math.min(place.y, innerHeight - container.offsetHeight - 4)) + "px";
+  }
+  miniBar.addEventListener("pointerdown", (event) => {
+    if (event.target.closest("button")) return;
+    const box = container.getBoundingClientRect();
+    const grip = { x: event.clientX - box.left, y: event.clientY - box.top };
+    miniBar.setPointerCapture(event.pointerId);
+    const move = (next) => { place = { x: next.clientX - grip.x, y: next.clientY - grip.y }; keepInWindow(); };
+    const stop = () => { miniBar.removeEventListener("pointermove", move); miniBar.removeEventListener("lostpointercapture", stop); };
+    miniBar.addEventListener("pointermove", move);
+    miniBar.addEventListener("lostpointercapture", stop);
+  });
+  miniBar.addEventListener("dblclick", (event) => { if (!event.target.closest("button")) restoreMeeting(); });
+  addEventListener("resize", keepInWindow);
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => notice.show("The browser did not allow full screen.", { tone: "error" }));
+  }
+
+  // ─── Leaving ───────────────────────────────────────────────────────────
+  // Sent as a beacon because it must also get through while the tab closes.
+  function notifyLeave() {
+    if (state.left || !state.roomId) return;
+    state.left = true;
+    const body = JSON.stringify({ roomId: state.roomId, peerId: state.peerId });
+    if (navigator.sendBeacon && navigator.sendBeacon("/api/meeting/leave", new Blob([body], { type: "application/json" }))) return;
+    fetch("/api/meeting/leave", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
+  }
+  addEventListener("pagehide", () => {
+    if (!state.inCall) return;
+    broadcast({ type: "bye" });
+    notifyLeave();
+  });
+
+  async function endMeeting(forEveryone) {
+    if (!state.inCall) return;
+    if (!forEveryone) { finish("left"); return; }
+    if (!state.isHost) return;
+    const count = others().length;
+    if (count && !await dialog({ title: "End the meeting for everyone?", body: `${count === 1 ? "The other person leaves" : `All ${count} other people leave`} and the room ID stops working.`, action: "End meeting", danger: true })) return;
+    let result;
+    try { result = await api("end", { roomId: state.roomId, peerId: state.peerId }); } catch (_) { result = {}; }
+    if (result.status !== "ok") { notice.show(result.error || "The meeting could not be ended. Try again.", { tone: "error" }); return; }
+    broadcast({ type: "meeting-ended", endedBy: state.name });
+    state.left = true;
+    // Give the last message a moment to leave before the connections close.
+    setTimeout(() => finish("ended-by-me"), 150);
+  }
+
+  /** Close the call and say why. */
+  function finish(reason, by) {
+    if (!state.inCall) return;
+    if (reason === "left") broadcast({ type: "bye" });
+    if (reason !== "left") state.left = true;
+    notifyLeave();
+    forgetActiveCall();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    const { roomId, title } = state;
+    endConnections(true);
+    const texts = {
+      left: ["You left the meeting", ""],
+      ended: ["The meeting has ended", by && by !== "the host" ? `${by} ended it for everyone.` : "It was ended for everyone."],
+      "ended-by-me": ["You ended the meeting", "The room ID no longer works."],
+      removed: ["You were removed from the meeting", "Ask the organizer if this was a mistake."],
+    }[reason];
+    $("meeting-exit-title").textContent = texts[0];
+    $("meeting-exit-message").textContent = [title, texts[1]].filter(Boolean).join(". ");
+    const rejoin = $("meeting-exit-rejoin");
+    rejoin.hidden = reason !== "left";
+    rejoin.onclick = () => { closeExit(); publicApi.showJoinScreen(roomId); };
+    $("meeting-exit-screen").hidden = false;
+    (rejoin.hidden ? $("meeting-exit-return") : rejoin).focus();
+  }
+
+  function closeExit() { $("meeting-exit-screen").hidden = true; }
+  $("meeting-exit-return").addEventListener("click", () => {
+    closeExit();
+    if (typeof window.showView === "function") window.showView("intro");
+  });
+
+  /** Everything that belongs to a call goes; used before a new one as well. */
+  function endConnections(gracefully) {
+    stopTimers();
+    clearTimeout(state.signalTimer);
+    closeMenu();
+    const wasInCall = state.inCall;
+    state.inCall = false;
+    if (state.share) { state.share.stream.getTracks().forEach((track) => track.stop()); state.share = null; }
+    const peer = state.peer;
+    state.peer = null;
+    Object.values(people).forEach((person) => {
+      if (person.meter) person.meter.stop();
+      if (person.audio) { person.audio.srcObject = null; person.audio.remove(); }
+    });
+    people = {};
+    [seen, givenUp].forEach((map) => Object.keys(map).forEach((id) => delete map[id]));
+    // A last message ("bye") needs a moment before its channel closes.
+    if (peer) setTimeout(() => { try { peer.destroy(); } catch (_) {} }, gracefully ? 250 : 0);
+    Object.assign(state, { isHost: false, hostPeerId: "", handAt: 0, signalLost: false, createdAt: 0, network: "" });
+    lastSpoke = {};
+    candidate = { id: "", since: 0 };
+    if (!wasInCall) return;
+    media.stop();
+    stage.reset();
+    panels.reset();
+    notice.clear();
+    container.classList.remove("is-mini", "is-bar");
+    container.style.left = container.style.top = "";
+    container.hidden = true;
+    document.body.classList.remove("meeting-active");
+    const joinButton = $("btn-join-meeting");
+    if (joinButton) joinButton.classList.remove("active");
+  }
+
+  // ─── Coming back after a reload ────────────────────────────────────────
+  // The call is remembered per browser tab, so a reload rejoins the same
+  // meeting while other tabs are unaffected. Leaving forgets it.
+  const ACTIVE_CALL_KEY = "codeleaf.meeting.activeCall";
+  function rememberActiveCall() {
+    try { sessionStorage.setItem(ACTIVE_CALL_KEY, JSON.stringify({ roomId: state.roomId, name: state.name, roomTitle: state.title, savedAt: Date.now() })); } catch (_) {}
+  }
+  function forgetActiveCall() { try { sessionStorage.removeItem(ACTIVE_CALL_KEY); } catch (_) {} }
+  function savedCall() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(ACTIVE_CALL_KEY) || "null");
+      return saved && saved.roomId && Date.now() - Number(saved.savedAt || 0) < 12 * 60 * 60 * 1000 ? saved : null;
+    } catch (_) { return null; }
   }
 
   async function tryResume() {
-    let saved = null;
-    try { saved = JSON.parse(sessionStorage.getItem(ACTIVE_CALL_KEY) || "null"); } catch (_) {}
-    if (!saved || !saved.roomId || Date.now() - Number(saved.savedAt || 0) > 12 * 60 * 60 * 1000) return false;
-    if (window.Auth && !Auth.user) {
-      // Meetings need an account: rejoin right after sign-in.
-      Auth.require(() => { tryResume(); });
-      return false;
-    }
-    const norm = (v) => (window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(v) : String(v || "").toUpperCase());
-    const invited = (window.__CODELEAF_MEETING_ROOM && window.__CODELEAF_MEETING_ROOM.meetingId)
-      || (window.__CODELEAF_INVITE && window.__CODELEAF_INVITE.kind === "meeting" && window.__CODELEAF_INVITE.roomId);
-    if (invited && norm(invited) !== norm(saved.roomId)) return false;
-    if (state.callActive || state.joining) return true;
-    state.userName = saved.name || "Developer";
-    state.roomTitle = saved.roomTitle || "";
-    // Same host-reclaim rule as joinMeeting: only the creator's name may use
-    // the saved host token.
-    const savedHostName = localStorage.getItem("meeting_host_name_" + saved.roomId) || "";
-    state.hostToken = savedHostName && savedHostName.trim().toLocaleLowerCase() === state.userName.trim().toLocaleLowerCase()
-      ? localStorage.getItem("meeting_host_token_" + saved.roomId) || ""
-      : "";
-    toast("Rejoining " + saved.roomId + "…", "success");
-    setJoining(true);
-    await startCall(saved.roomId, state.userName, state.hostToken);
+    const saved = savedCall();
+    if (!saved) return false;
+    if (window.Auth && !Auth.user) { Auth.require(() => { tryResume(); }); return false; }
+    const same = (id) => CodeLeafRoomIds.normalize(id) === CodeLeafRoomIds.normalize(saved.roomId);
+    const invite = window.__CODELEAF_INVITE;
+    const asked = (window.__CODELEAF_MEETING_ROOM && window.__CODELEAF_MEETING_ROOM.meetingId) || (invite && invite.kind === "meeting" && invite.roomId);
+    if (asked && !same(asked)) return false;
+    if (state.inCall || state.joining) return true;
+    state.title = saved.roomTitle || DEFAULT_TITLE;
+    lobby.showJoin(saved.roomId);
+    lobby.setName(saved.name || "");
+    lobby.setBusy("Rejoining…");
+    await startCall(saved.roomId, saved.name || "Participant");
+    lobby.setBusy("");
     return true;
   }
 
-  window.MeetingRoom.tryResume = tryResume;
+  // Reloading another page while in a meeting: offer the way back.
+  function offerReturn() {
+    const saved = savedCall();
+    const route = (window.__CODELEAF_ROUTE && window.__CODELEAF_ROUTE.initial) || "home";
+    if (!saved || window.__CODELEAF_INVITE || /meeting/.test(route) || Date.now() - saved.savedAt > 10 * 60 * 1000) return;
+    const bar = el("div.mt-return", { role: "status" }, el("span", null, `You were in ${saved.roomTitle || "a meeting"}.`),
+      el("button.ide-btn.ide-btn-primary", { type: "button", onclick: () => { bar.remove(); tryResume(); } }, "Rejoin"),
+      el("button.ide-btn.ide-btn-quiet", { type: "button", onclick: () => { bar.remove(); forgetActiveCall(); } }, "Dismiss"));
+    document.body.append(bar);
+  }
 
-  // Opened from an invite link (/j/<id>): rejoin if this tab was already in
-  // the call; otherwise sign in (if needed) and open the join screen with the
-  // room filled in.
+  // ─── Ways in ───────────────────────────────────────────────────────────
+  // The activity bar button: opens the start screen, or the running meeting.
+  function toggleMeeting() {
+    if (state.inCall) { restoreMeeting(); return; }
+    if (lobby.screen) closeMeeting(); else lobby.showChoice();
+  }
+
+  function closeMeeting() {
+    if (state.joining) return;
+    lobby.close();
+    created = null;
+    if (/^\/(meeting|createMeet|joinmeet|j)(\/|$)/.test(location.pathname) && window.CodeLeafRouter) CodeLeafRouter.navigate("home", true);
+  }
+
+  function goBack() { if (lobby.screen === "choice") closeMeeting(); else showChoiceScreen(); }
+  $("meeting-lobby-back").addEventListener("click", goBack);
+
+  function showCreateScreen() { if (!state.inCall && !state.joining) { created = null; lobby.showCreate(); } }
+  function showJoinScreen(roomId) { if (!state.inCall && !state.joining) lobby.showJoin(typeof roomId === "string" ? roomId : queryRoom()); }
+  function showChoiceScreen() { if (!state.inCall && !state.joining) lobby.showChoice(); }
+
+  // Older invite links: ?room=<id> on any page.
+  const queryRoom = () => CodeLeafRoomIds.normalize(new URLSearchParams(location.search).get("room") || new URLSearchParams(location.hash.slice(1)).get("room") || "");
+
+  // An invite link (/j/<id>): rejoin when this tab was already in the call,
+  // otherwise the join screen with the room filled in.
   async function openInvite(roomId) {
-    if (window.Auth && !Auth.user) {
-      Auth.require(() => { openInvite(roomId); });
-      return true;
-    }
-    const id = window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(roomId) : String(roomId || "").toUpperCase();
+    if (window.Auth && !Auth.user) { Auth.require(() => { openInvite(roomId); }); return true; }
     if (await tryResume()) return true;
-    const show = () => {
-      if (els.modal) els.modal.classList.add("active");
-      showJoinScreen();
-      if (els.roomIdInput) els.roomIdInput.value = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(id) : id;
-      const accountName = window.Auth && Auth.user && (Auth.user.name || "");
-      if (els.userNameInput && accountName && (!els.userNameInput.value || els.userNameInput.value === "Developer")) {
-        els.userNameInput.value = accountName;
-      }
-      showStatus("You're invited to meeting " + (window.CodeLeafRoomIds ? CodeLeafRoomIds.format(id) : id) + ". Check your name and join.", "success");
-    };
-    show();
+    showJoinScreen(CodeLeafRoomIds.normalize(roomId));
     return true;
   }
 
-  window.MeetingRoom.openInvite = openInvite;
-
-  function saveCreateDraft() {
-    try {
-      sessionStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify({
-        name: els.createNameInput ? els.createNameInput.value : "",
-        title: els.createTitleInput ? els.createTitleInput.value : "",
-      }));
-    } catch (_) {}
+  // ─── Shortcuts ─────────────────────────────────────────────────────────
+  const SHORTCUTS = [
+    ["M or Ctrl+Shift+M", "Microphone on or off"], ["V or Ctrl+Shift+O", "Camera on or off"],
+    ["S or Ctrl+Shift+E", "Share a screen, window or tab"], ["E", "Share the CodeLeaf editor"],
+    ["H or Ctrl+Shift+K", "Raise or lower your hand"], ["C", "Chat"], ["P", "People"],
+    ["G", "Gallery or speaker view"], ["F", "Full screen"], ["Ctrl+Shift+H", "Leave"], ["Esc", "Close the panel"], ["?", "This list"],
+  ];
+  function showShortcuts() {
+    dialog({ title: "Keyboard shortcuts", body: el("dl.mt-keys", null, ...SHORTCUTS.map(([keys, text]) => el("div", null, el("dt", null, text),
+      el("dd", null, ...keys.split(" or ").flatMap((key, index) => [index ? " or " : "", el("kbd.ide-kbd", null, key)]))))) });
   }
 
-  function loadCreateDraft() {
-    try { return JSON.parse(sessionStorage.getItem(CREATE_DRAFT_KEY) || "null"); } catch (_) { return null; }
-  }
-
-  // ─── Create flow ───────────────────────────────────────────────────────
-  async function createMeeting() {
-    if (window.Auth && !Auth.user) {
-      Auth.require(() => createMeeting());
-      return;
-    }
-    if (state.joining) return;
-    const name = (els.createNameInput.value || "").trim() || "Developer";
-    const roomTitle = (els.createTitleInput && els.createTitleInput.value || "").trim() || "CodeLeaf Meeting";
-    state.userName = name;
-    state.roomTitle = roomTitle;
-    state.hostToken = (window.crypto && crypto.randomUUID)
-      ? crypto.randomUUID()
-      : "host-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
-
-    showStatus("Creating room...", "success");
-    setJoining(true);
-    try {
-      const res = await fetch("/api/meeting/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          hostName: name,
-          roomTitle: roomTitle,
-          hostToken: state.hostToken,
-          preferredRoomId: state.reservedRoomId || "",
-          preferredRoomIdToken: state.reservedRoomToken || ""
-        }),
-      });
-      const data = await res.json();
-      if (data.status !== "ok") {
-        showStatus("Failed to create room: " + (data.error || "unknown"), "error");
-        setJoining(false);
-        return;
-      }
-      const roomId = data.roomId;
-      state.roomTitle = data.roomTitle || roomTitle;
-      state.reservedRoomId = "";
-      state.reservedRoomToken = "";
-      els.createRoomInput.value = window.CodeLeafRoomIds ? CodeLeafRoomIds.format(roomId) : roomId;
-      localStorage.setItem("meeting_host_token_" + roomId, state.hostToken);
-      localStorage.setItem("meeting_host_name_" + roomId, name);
-      localStorage.setItem("meeting_last_room", roomId);
-      try { sessionStorage.removeItem(CREATE_DRAFT_KEY); } catch (_) {}
-      hideStatus();
-      await startCall(roomId, name, state.hostToken);
-    } catch (err) {
-      showStatus("Network error creating room.", "error");
-      setJoining(false);
-    }
-  }
-
-  window.MeetingRoom.createMeeting = createMeeting;
-
-  // ─── Join flow ─────────────────────────────────────────────────────────
-  async function joinMeeting() {
-    if (window.Auth && !Auth.user) {
-      Auth.require(() => joinMeeting());
-      return;
-    }
-    if (state.joining) return;
-    const name = els.userNameInput.value.trim() || "Developer";
-    const roomId = window.CodeLeafRoomIds ? CodeLeafRoomIds.normalize(els.roomIdInput.value) : els.roomIdInput.value.trim().toUpperCase();
-
-    if (!name) {
-      showStatus("Please enter your name.", "error");
-      els.userNameInput.focus();
-      return;
-    }
-    if (!roomId) {
-      showStatus("Please enter the Room ID shared by the host.", "error");
-      els.roomIdInput.focus();
-      return;
-    }
-    if (window.CodeLeafRoomIds && !CodeLeafRoomIds.isValid(roomId)) {
-      showStatus("Enter the 11-digit Room ID, e.g. 123 4567 8901.", "error");
-      els.roomIdInput.focus();
-      return;
-    }
-
-    state.userName = name;
-    const savedHostName = localStorage.getItem("meeting_host_name_" + roomId) || "";
-    // A host token is a creator-reclaim credential, not a device credential.
-    // Only the creator's matching name may present it; another person using
-    // the same browser must join as a normal participant.
-    state.hostToken = savedHostName && savedHostName.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()
-      ? localStorage.getItem("meeting_host_token_" + roomId) || ""
-      : "";
-    localStorage.setItem("meeting_last_room", roomId);
-    hideStatus();
-    setJoining(true);
-    await startCall(roomId, name, state.hostToken);
-  }
-
-  window.MeetingRoom.joinMeeting = joinMeeting;
-
-  // ─── PeerJS / WebRTC ───────────────────────────────────────────────────
-
-  // Capture settings tuned for low-latency 720p/1080p conferencing. Asking for
-  // 8K/60 caused needless camera negotiation and encoder back-pressure on
-  // ordinary devices, which increased delay without improving the tile view.
-  const VIDEO_CONSTRAINTS = {
-    width: { ideal: 1280, max: 1920 },
-    height: { ideal: 720, max: 1080 },
-    frameRate: { ideal: 30, max: 30 },
-    facingMode: "user",
-    advanced: [
-      { width: 1920, height: 1080, frameRate: 30 },
-      { width: 1280, height: 720, frameRate: 30 },
-    ],
+  const toggleShareNow = (kind) => (state.share ? stopShare() : startShare(kind));
+  const CALL_KEYS = {
+    m: toggleMic, v: toggleCamera, s: () => toggleShareNow("screen"), e: () => toggleShareNow("editor"),
+    c: () => panels.toggle("chat"), p: () => panels.toggle("people"), h: toggleHand, f: toggleFullscreen, "?": showShortcuts,
+    g: () => { stage.view.mode = stage.view.mode === "gallery" ? "speaker" : "gallery"; stage.view.pinned = ""; render(); },
   };
-  const AUDIO_CONSTRAINTS = {
-    channelCount: 1,
-    sampleRate: 48000,
-    echoCancellation: true,
-    noiseSuppression: true,
-    autoGainControl: true,
-  };
+  const CONTROL_KEYS = { KeyM: toggleMic, KeyO: toggleCamera, KeyE: () => toggleShareNow("screen"), KeyK: toggleHand, KeyH: () => endMeeting(false) };
 
-  function mediaErrorMessage(err, kindLabel) {
-    const name = err && err.name;
-    if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
-      return "Access to " + kindLabel + " was blocked. Click the camera/mic icon in the browser address bar, choose Allow, then try again.";
-    }
-    if (name === "NotFoundError") {
-      return "No " + kindLabel + " was detected on this device. Connect one or check your system privacy settings.";
-    }
-    if (name === "NotReadableError" || name === "AbortError") {
-      return "The " + kindLabel + " is in use by another app. Close apps using it (Zoom, Teams, Camera) and try again.";
-    }
-    if (name === "OverconstrainedError") {
-      return "The " + kindLabel + " doesn't support the requested settings. Try a different device.";
-    }
-    return "Could not access " + kindLabel + (err && err.message ? ": " + err.message : ".");
-  }
-
-  function requestMediaStream(needVideo, needAudio) {
-    const constraints = {};
-    if (needVideo) constraints.video = VIDEO_CONSTRAINTS;
-    if (needAudio) constraints.audio = AUDIO_CONSTRAINTS;
-    return navigator.mediaDevices.getUserMedia(constraints);
-  }
-
-  // Request media the user is missing and wire it into the live call.
-  // Called from the mic/camera buttons, so the browser shows its permission
-  // prompt exactly when the user asks for the device (fresh user gesture).
-  async function requestMissingMedia(needVideo, needAudio) {
-    try {
-      const stream = await requestMediaStream(needVideo, needAudio);
-      if (!state.localStream) {
-        state.localStream = stream;
-      } else {
-        const wanted = stream.getTracks().filter((t) =>
-          (needVideo && t.kind === "video") || (needAudio && t.kind === "audio")
-        );
-        wanted.forEach((t) => state.localStream.addTrack(t));
-        stream.getTracks().forEach((t) => { if (!wanted.includes(t)) t.stop(); });
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.altKey || document.querySelector("dialog[open]")) return;
+    const typing = event.target.closest && event.target.closest("input, textarea, select, [contenteditable]");
+    if (!state.inCall) {
+      if (lobby.screen && event.key === "Escape" && !document.querySelector("#auth-overlay:not([hidden])")) {
+        event.preventDefault();
+        goBack();
+      } else if (event.key.toLowerCase() === "m" && !typing && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat && !document.querySelector(".exam-overlay.active")) {
+        event.preventDefault();
+        toggleMeeting();
       }
-      // Calls that were set up without this track kind (e.g. joined mic-only)
-      // have no sender to replace — reach those peers with a dedicated call
-      // carrying the full stream instead.
-      const openedCalls = new Set();
-      const openDedicatedCall = (pid) => {
-        if (pid === state.peerId || openedCalls.has(pid)) return;
-        openedCalls.add(pid);
-        try {
-          const dc = state.peer.call(pid, state.localStream);
-          if (dc) boostCallBitrates(dc);
-        } catch (_) {}
-      };
-      if (needVideo) {
-        state.isCamOn = true;
-        const vTrack = state.localStream.getVideoTracks()[0] || null;
-        replaceTrackForPeers("video", vTrack).forEach(openDedicatedCall);
-        renderLocalVideo();
-      }
-      if (needAudio) {
-        state.isMicOn = true;
-        const aTrack = state.localStream.getAudioTracks()[0] || null;
-        replaceTrackForPeers("audio", aTrack).forEach(openDedicatedCall);
-      }
-      updateControlUI();
-      updateMicIndicators();
-      renderParticipants();
-      return true;
-    } catch (err) {
-      const label = needVideo && needAudio
-        ? "camera and microphone"
-        : needVideo ? "camera" : "microphone";
-      toast(mediaErrorMessage(err, label), "error");
-      return false;
-    }
-  }
-
-  // Bump encoder bitrate on every sender of a call so remote peers receive
-  // high-clarity video (2.5 Mbps) and audio (96 kbps) instead of the WebRTC
-  // default, which throttles aggressively on variable networks.
-  function boostCallBitrates(call, videoBitrate) {
-    try {
-      const pc = call.peerConnection;
-      if (!pc) return;
-      pc.getSenders().forEach((s) => {
-        if (!s.track) return;
-        const params = s.getParameters();
-        if (!params || !params.encodings || !params.encodings.length) return;
-        params.encodings = params.encodings.map((e) =>
-          Object.assign({}, e, {
-            maxBitrate: s.track.kind === "video" ? (videoBitrate || 2800000) : 96000,
-            minBitrate: s.track.kind === "video" ? 300000 : 32000,
-            maxFramerate: s.track.kind === "video" ? 30 : undefined,
-            scalabilityMode: s.track.kind === "video" ? "L1T2" : undefined,
-          })
-        );
-        if (s.track.kind === "video") params.degradationPreference = "maintain-framerate";
-        s.setParameters(params).catch(() => {});
-      });
-    } catch (_) {}
-  }
-
-  // Presentation media is intentionally kept on a separate one-way call.
-  // This prevents replaceTrack() on the camera call from leaving remote
-  // clients attached to a stale/black video element.
-  function isScreenStream(stream) {
-    const track = stream && stream.getVideoTracks && stream.getVideoTracks()[0];
-    if (!track) return false;
-    const settings = track.getSettings ? (track.getSettings() || {}) : {};
-    const label = String(track.label || "").toLowerCase();
-    return settings.displaySurface === "monitor" ||
-      settings.displaySurface === "window" ||
-      settings.displaySurface === "browser" ||
-      label.includes("screen") || label.includes("display") || label.includes("window");
-  }
-
-  function openScreenCall(targetPeerId) {
-    if (!state.peer || !targetPeerId || !state.screenStream) return;
-    if (state.screenCalls[targetPeerId]) return;
-    try {
-      const call = state.peer.call(targetPeerId, state.screenStream, {
-        metadata: { kind: "screen", name: state.userName },
-      });
-      if (!call) return;
-      state.screenCalls[targetPeerId] = call;
-      boostCallBitrates(call, 4500000);
-      call.on("close", () => {
-        if (state.screenCalls[targetPeerId] === call) delete state.screenCalls[targetPeerId];
-      });
-      call.on("error", (err) => {
-        console.warn("[Meeting] Screen call error from", targetPeerId, err);
-        if (state.screenCalls[targetPeerId] === call) delete state.screenCalls[targetPeerId];
-      });
-    } catch (err) {
-      console.warn("[Meeting] Could not open screen call", targetPeerId, err);
-    }
-  }
-
-  async function startCall(roomId, name, hostToken) {
-    state.roomId = roomId;
-    leaveNotificationSent = false;
-    state.peerId = "peer-" + Math.random().toString(36).substring(2, 10);
-
-    // Close any previous call
-    disconnectPeer();
-
-    // Get local media. Request camera+mic together first (one permission
-    // prompt); if that fails — e.g. the machine has a mic but no camera —
-    // retry mic-only, then camera-only, so a single missing/busy device
-    // never blocks the whole call.
-    let mediaError = null;
-    try {
-      state.localStream = await requestMediaStream(true, true);
-    } catch (err) {
-      mediaError = err;
-      try {
-        state.localStream = await requestMediaStream(false, true);
-        state.isCamOn = false;
-      } catch (_) {
-        try {
-          state.localStream = await requestMediaStream(true, false);
-          state.isMicOn = false;
-        } catch (err3) {
-          state.localStream = null;
-          state.isCamOn = false;
-          state.isMicOn = false;
-          mediaError = err3;
-        }
-      }
-    }
-    if (state.localStream) {
-      if (!state.localStream.getVideoTracks().length) state.isCamOn = false;
-      if (!state.localStream.getAudioTracks().length) state.isMicOn = false;
-    } else if (mediaError) {
-      // Still allow call without media — show initials avatar. The mic /
-      // camera buttons re-request permission on click.
-      toast(mediaErrorMessage(mediaError, "camera and microphone") + " You can retry from the mic/camera buttons.", "error");
-      showStatus("Could not access camera/microphone. You can still join and retry from the controls.", "error");
-    }
-
-    // Render local video / initials
-    renderLocalVideo();
-
-    // Init PeerJS
-    try {
-      state.peer = new Peer(state.peerId, {
-        debug: 0,
-        config: { iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" },
-        ]},
-      });
-    } catch (err) {
-      toast("Failed to initialize PeerJS: " + err.message, "error");
-      showStatus("WebRTC initialization failed.", "error");
-      setJoining(false);
       return;
     }
-
-    // Safety net: never leave the button frozen if something goes wrong
-    setTimeout(() => {
-      if (state.joining) setJoining(false);
-    }, 20000);
-
-    // Attach local stream to peer so remote peers can call us
-    if (state.peer && state.localStream) {
-      state.peer._stream = state.localStream;
-    }
-
-    state.peer.on("open", (peerId) => {
-      state.peerId = peerId;
-      state.isConnected = true;
-      state.callActive = true;
-      rememberActiveCall();
-      window.CodeLeafRouter?.navigate?.(`/meeting/${encodeURIComponent(state.roomId)}/${encodeURIComponent(peerId)}`);
-      document.body.classList.add("meeting-active");
-      setJoining(false);
-
-      // Open the meeting UI
-      if (els.modal) els.modal.classList.remove("active");
-      els.container.style.display = "flex";
-      els.roomLabel.textContent = "Room: " + (window.CodeLeafRoomIds ? CodeLeafRoomIds.format(state.roomId) : state.roomId);
-      if (els.roomTitle) els.roomTitle.textContent = state.roomTitle || "CodeLeaf Meeting";
-      updateLocalInitials();
-      updateParticipantCount();
-      updateControlUI();
-      startMeetingTimer();
-
-      // Join room on backend with real peer ID
-      fetch("/api/meeting/join", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          roomId: state.roomId,
-          participantName: state.userName,
-          peerId: state.peerId,
-          hostToken: hostToken || state.hostToken || "",
-        }),
-      })
-      .then((r) => r.json())
-      .then((data) => {
-        if (!data || data.status !== "ok") {
-          forgetActiveCall();
-          disconnectPeer();
-          if (els.modal) els.modal.classList.add("active");
-          showJoinScreen();
-          showStatus(data && data.error ? data.error : "Meeting room not found.", "error");
-          return;
-        }
-        state.isHost = !!data.isHost;
-        state.roomTitle = data.roomTitle || state.roomTitle || "CodeLeaf Meeting";
-        if (els.roomTitle) els.roomTitle.textContent = state.roomTitle;
-        if (data && data.hostPeerId && data.hostPeerId !== state.peerId) {
-          connectToPeer(data.hostPeerId);
-        }
-        // Start peer discovery polling to find all other participants in the room
-        startPeerDiscovery(state.roomId);
-        startMeetingStatusPolling(state.roomId);
-        updateControlUI();
-      })
-      .catch(() => {
-        disconnectPeer();
-        if (els.modal) els.modal.classList.add("active");
-        showJoinScreen();
-        showStatus("Unable to join this meeting right now.", "error");
-      });
-
-      toast("Connected to " + state.roomId, "success");
-      addSystemMessage("You joined " + state.roomId);
-    });
-
-    state.peer.on("call", (call) => {
-      handleIncomingCall(call);
-    });
-
-    // Data connections for chat / signaling
-    state.peer.on("connection", (conn) => {
-      const metadata = conn && (conn.metadata || (conn.options && conn.options.metadata));
-      if (metadata && metadata.kind === "codexa-editor") {
-        handleEditorDataConnection(conn);
-      } else {
-        handleDataConnection(conn);
-      }
-    });
-
-    // If the PeerJS signaling connection drops, reconnect instead of
-    // silently losing the ability to discover/join peers.
-    state.peer.on("disconnected", () => {
-      if (state.callActive && state.peer && !state.peer.destroyed) {
-        try {
-          state.peer.reconnect();
-        } catch (_) {}
-      }
-    });
-
-    state.peer.on("error", (err) => {
-      console.warn("[Meeting] PeerJS error:", err.type, err.message);
-      if (err.type === "peer-unavailable") {
-        // Only surface this error if we were expecting to connect to a host
-        // and haven't already established a call. Transient failures during
-        // connectToPeer are handled inline and should not spam the user.
-        if (_pendingHostConnect && state.participants[err.message || ""]) {
-          toast("Peer unavailable. Share the Room ID and try again.", "error");
-        }
-      }
-    });
-
-    // Heartbeat: re-join on reconnect to keep room alive on the server.
-    // This maintains the participant count and _activePeers set on the server.
-    if (meetingHeartbeatTimer) clearInterval(meetingHeartbeatTimer);
-    meetingHeartbeatTimer = setInterval(() => {
-      if (state.callActive && state.roomId && state.peer && !state.peer.destroyed) {
-        fetch("/api/meeting/join", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ roomId: state.roomId, participantName: state.userName, peerId: state.peerId, hostToken: hostToken || state.hostToken || "" }),
-        }).then((r) => r.json()).then((data) => {
-          if (data && data.status === "ok") {
-            const wasHost = state.isHost;
-            state.isHost = !!data.isHost;
-            if (wasHost !== state.isHost) {
-              updateControlUI();
-              renderParticipants();
-              toast(state.isHost ? "You are now the meeting host" : "Host role transferred", "success");
-            }
-          }
-        }).catch(() => {});
-      }
-    }, 15000);
-  }
-
-  // ─── Peer Discovery ────────────────────────────────────────────────────
-  let peerDiscoveryTimer = null;
-  let meetingStatusTimer = null;
-  let meetingHeartbeatTimer = null;
-  let leaveNotificationSent = false;
-  let dragState = null; // active PiP drag session
-  const pendingCalls = new Set(); // track peer IDs we're currently connecting to
-  let _pendingHostConnect = false; // true while we expect an outgoing call to complete
-
-  function startMeetingStatusPolling(roomId) {
-    if (meetingStatusTimer) clearInterval(meetingStatusTimer);
-    meetingStatusTimer = setInterval(() => {
-      if (!state.callActive) return;
-      fetch("/api/meeting/status/" + encodeURIComponent(roomId) + "?peerId=" + encodeURIComponent(state.peerId))
-        .then((r) => r.json())
-        .then((data) => {
-          if (data && data.status === "ok" && data.isOpen === false) {
-            handleMeetingEnded(data.endedBy || "the host");
-          } else if (data && data.status === "ok") {
-            const wasHost = state.isHost;
-            state.isHost = !!data.isHost;
-            if (wasHost !== state.isHost) {
-              updateControlUI();
-              renderParticipants();
-              toast(state.isHost ? "You are now the meeting host" : "Host role transferred", "success");
-            }
-          } else if (data && data.status === "error" && /not found/i.test(data.error || "")) {
-            handleMeetingEnded("the host");
-          }
-        })
-        .catch(() => {});
-    }, 4000);
-  }
-
-  function startPeerDiscovery(roomId) {
-    if (peerDiscoveryTimer) {
-      clearInterval(peerDiscoveryTimer);
-    }
-    // Poll every 5s to discover new peers who joined the room.
-    // The server's _activePeers set is updated on each /join call,
-    // so this tells us about peers we haven't connected to yet.
-    peerDiscoveryTimer = setInterval(() => {
-      if (!state.callActive || !state.roomId || !state.peer || state.peer.destroyed) {
-        clearInterval(peerDiscoveryTimer);
-        peerDiscoveryTimer = null;
-        return;
-      }
-      fetch("/api/meeting/peers?roomId=" + encodeURIComponent(state.roomId) + "&peerId=" + encodeURIComponent(state.peerId))
-        .then((r) => r.json())
-        .then((data) => {
-          if (!data || data.status !== "ok") return;
-          // Connect to any peer IDs we haven't seen yet
-          if (data.peerIds && Array.isArray(data.peerIds)) {
-            data.peerIds.forEach((pid) => {
-              if (state.isEditorSharing && pid && pid !== state.peerId) {
-                connectEditorPeer(pid);
-              }
-              if (pid && pid !== state.peerId && !state.participants[pid]) {
-                connectToPeer(pid);
-              }
-            });
-          }
-        })
-        .catch(() => {});
-    }, 5000);
-  }
-
-  function connectToPeer(targetPeerId) {
-    if (!state.peer || !targetPeerId) return;
-    if (state.participants[targetPeerId] && state.participants[targetPeerId].call) return;
-    if (pendingCalls.has(targetPeerId)) return; // already connecting to this peer
-
-    // Mark that we are trying to reach this peer so the global error handler
-    // can distinguish a transient connectToPeer failure from a real problem.
-    _pendingHostConnect = true;
-    pendingCalls.add(targetPeerId);
-
-    const stream = state.localStream || new MediaStream();
-    const call = state.peer.call(targetPeerId, stream, {
-      metadata: { kind: "camera", name: state.userName },
-    });
-    if (call) {
-      boostCallBitrates(call, state.isScreenSharing ? 4000000 : 2500000);
-      call.on("stream", (remoteStream) => {
-        _pendingHostConnect = false;
-        pendingCalls.delete(targetPeerId);
-        handleRemoteStream(targetPeerId, remoteStream, call);
-      });
-      call.on("close", () => {
-        _pendingHostConnect = false;
-        pendingCalls.delete(targetPeerId);
-        removeParticipant(targetPeerId);
-      });
-      call.on("error", (err) => {
-        _pendingHostConnect = false;
-        pendingCalls.delete(targetPeerId);
-        if (state.participants[targetPeerId]) {
-          delete state.participants[targetPeerId];
-        }
-      });
-    }
-
-    const conn = state.peer.connect(targetPeerId);
-    if (conn) {
-      conn.on("error", (err) => {
-        _pendingHostConnect = false;
-      });
-      handleDataConnection(conn);
-      // If we're sharing a screen, tell the new peer about it once the data
-      // connection opens — otherwise they receive the screen media but never
-      // get the screen-toggle signal that shows it in the stage.
-      conn.on("open", () => {
-        if (state.isScreenSharing && conn.open) {
-          try {
-            conn.send({ type: "screen-toggle", sharing: true, name: state.userName });
-          } catch (_) {}
-          openScreenCall(targetPeerId);
-        }
-      });
-    }
-    if (state.isScreenSharing) openScreenCall(targetPeerId);
-
-    // During active screen sharing, also notify the remote peer via the data
-    // channel that a screen share is in progress so they can show it immediately
-    // without waiting for the stream event.
-    if (state.isScreenSharing && state.peer && state.screenStream) {
-      try {
-        const existingConn = state.peer._connections.get(targetPeerId);
-        if (existingConn && existingConn.length) {
-          existingConn.forEach((c) => {
-            if (c.type === "data" && c.open) {
-              try { c.send({ type: "screen-toggle", sharing: true, name: state.userName }); } catch (_) {}
-            }
-          });
-        }
-      } catch (_) {}
-    }
-  }
-
-  function handleIncomingCall(call) {
-    const isEditorScreenCall = call.metadata && call.metadata.kind === "editor-screen";
-    const isScreenCall = call.metadata && call.metadata.kind === "screen";
-    // Answer with local stream if available
-    if (isScreenCall || isEditorScreenCall) {
-      call.answer(new MediaStream());
-    } else if (state.localStream) {
-      call.answer(state.localStream);
-    } else {
-      // Create a dummy stream with no tracks so the call can be established
-      const dest = new MediaStream();
-      call.answer(dest);
-    }
-    boostCallBitrates(call);
-
-    call.on("stream", (remoteStream) => {
-      if (isEditorScreenCall) {
-        const p = state.participants[call.peer] || (state.participants[call.peer] = { name: "Peer" });
-        p.editorScreenStream = remoteStream;
-        p.editorScreenCall = call;
-        p.isEditor = true;
-        state.editorPeerId = call.peer;
-        document.body.classList.add("meeting-editor-following");
-        setEditorFollowBanner(false, true);
-        showScreenInStage(call.peer, remoteStream, (call.metadata && call.metadata.name) || p.name || "Someone");
-        return;
-      }
-      if (isScreenCall) {
-        const p = state.participants[call.peer] || (state.participants[call.peer] = { name: "Peer" });
-        p.screenStream = remoteStream;
-        p.screenCall = call;
-        p.isScreen = true;
-        showScreenInStage(call.peer, remoteStream, (call.metadata && call.metadata.name) || p.name || "Someone");
-        return;
-      }
-      handleRemoteStream(call.peer, remoteStream, call);
-      // If an incoming call delivers a screen stream (the host is sharing)
-      // we may not have received the screen-toggle data message yet.
-      // Detect it here and stage it so the remote sees the shared content
-      // immediately without waiting for the data channel.
-      const vTrack = remoteStream.getVideoTracks()[0];
-      const settings = vTrack && vTrack.getSettings ? (vTrack.getSettings() || {}) : {};
-      const incomingIsScreen = isScreenStream(remoteStream);
-      if (incomingIsScreen && state.screenPeerId !== call.peer) {
-        showScreenInStage(call.peer, remoteStream, "Someone");
-      }
-    });
-
-    // Listen for track replacements: when the sender switches between camera
-    // and screen share mid-call, the media connection stays open but the video
-    // track is replaced via replaceTrack(). This fires for each new track.
-    call.on("track", (event) => {
-      if (isScreenCall) return;
-      event.streams.forEach((stream) => {
-        const vTrack = stream.getVideoTracks()[0];
-        // Use the same robust detection as handleRemoteStream: check displaySurface,
-        // resolution, and label. This catches screen shares that the label-only check misses.
-        const isScreen = isScreenStream(stream);
-        if (isScreen && state.screenPeerId !== call.peer) {
-          if (!state.participants[call.peer]) state.participants[call.peer] = {};
-          state.participants[call.peer].stream = stream;
-          state.participants[call.peer].isScreen = true;
-          showScreenInStage(call.peer, stream, state.participants[call.peer].name || "Someone");
-        } else if (!isScreen && vTrack && !stream.getVideoTracks().some((t) => t.label.toLowerCase().includes("screen"))) {
-          // Camera came back — update the participant tile with camera video
-          if (state.participants[call.peer]) {
-            state.participants[call.peer].stream = stream;
-            state.participants[call.peer].isScreen = false;
-            attachRemoteAudio(call.peer, stream);
-          }
-          const tile = document.querySelector(`.meeting-remote-tile[data-peer="${call.peer}"]`);
-          if (tile) {
-            const vid = tile.querySelector("video");
-            if (vid) { vid.srcObject = stream; vid.style.display = "block"; }
-            const ov = tile.querySelector("[data-peer-initials]");
-            if (ov) ov.style.display = "none";
-          }
-        }
-      });
-    });
-
-    call.on("close", () => {
-      if (isEditorScreenCall) {
-        const p = state.participants[call.peer];
-        if (p && p.editorScreenCall === call) {
-          p.editorScreenCall = null;
-          p.editorScreenStream = null;
-          p.isEditor = false;
-        }
-        if (state.editorPeerId === call.peer) {
-          state.editorPeerId = "";
-          clearScreenStage();
-          document.body.classList.remove("meeting-editor-following");
-          setEditorFollowBanner(false, false);
-        }
-        return;
-      }
-      if (isScreenCall) {
-        const p = state.participants[call.peer];
-        if (p && p.screenCall === call) {
-          p.screenCall = null;
-          p.screenStream = null;
-          p.isScreen = false;
-        }
-        if (state.screenPeerId === call.peer) clearScreenStage();
-        return;
-      }
-      // Remove the participant entirely — peer discovery will reconnect them
-      // within a few seconds if they are still in the room.
-      removeParticipant(call.peer);
-    });
-
-    call.on("error", (err) => {
-      if (isEditorScreenCall) {
-        if (state.editorPeerId === call.peer) {
-          state.editorPeerId = "";
-          clearScreenStage();
-          document.body.classList.remove("meeting-editor-following");
-          setEditorFollowBanner(false, false);
-        }
-        return;
-      }
-      if (isScreenCall) {
-        if (state.screenPeerId === call.peer) clearScreenStage();
-        return;
-      }
-      console.warn("[Meeting] Call error from", call.peer, err);
-    });
-  }
-
-  // Keep microphone playback independent from the camera tile. A camera tile
-  // is hidden while another participant presents, and some browsers suspend
-  // audio from a display:none video element. A dedicated audio element keeps
-  // normal participant audio alive alongside shared-system audio.
-  function attachRemoteAudio(peerId, stream) {
-    const participant = state.participants[peerId];
-    if (!participant || !stream || !stream.getAudioTracks || !stream.getAudioTracks().length) return;
-    let audio = participant.audioEl;
-    if (!audio) {
-      audio = document.createElement("audio");
-      audio.autoplay = true;
-      audio.playsInline = true;
-      audio.muted = false;
-      audio.volume = 1;
-      audio.dataset.meetingRemoteAudio = peerId;
-      audio.style.position = "fixed";
-      audio.style.width = "1px";
-      audio.style.height = "1px";
-      audio.style.opacity = "0";
-      audio.style.pointerEvents = "none";
-      document.body.appendChild(audio);
-      participant.audioEl = audio;
-    }
-    if (audio.srcObject !== stream) audio.srcObject = stream;
-    const playPromise = audio.play();
-    if (playPromise && playPromise.catch) playPromise.catch(() => {});
-  }
-
-  function unlockRemoteAudio() {
-    document.querySelectorAll("audio[data-meeting-remote-audio]").forEach((audio) => {
-      const playPromise = audio.play();
-      if (playPromise && playPromise.catch) playPromise.catch(() => {});
-    });
-  }
-
-  document.addEventListener("pointerdown", unlockRemoteAudio, { passive: true });
-  document.addEventListener("keydown", unlockRemoteAudio, { passive: true });
-
-  function handleRemoteStream(peerId, stream, call) {
-    // Detect screen shares reliably: Chrome exposes displaySurface on
-    // getDisplayMedia captures; fall back to resolution/label heuristics.
-    const vTrack = stream.getVideoTracks()[0];
-    const settings = vTrack && vTrack.getSettings ? (vTrack.getSettings() || {}) : {};
-    const isScreen = isScreenStream(stream);
-
-    state.participants[peerId] = state.participants[peerId] || {};
-    state.participants[peerId].stream = stream;
-    state.participants[peerId].call = call;
-    state.participants[peerId].isScreen = isScreen;
-    state.participants[peerId].name = state.participants[peerId].name || "Peer";
-
-    boostCallBitrates(call);
-    if (!isScreen) attachRemoteAudio(peerId, stream);
-    renderRemoteVideo(peerId);
-    attachVolumeMeter(peerId, stream);
-
-    // If this peer told us they're sharing (or the stream looks like a
-    // screen), stage it. Also covers the case where the screen-toggle data
-    // message arrived before the media stream.
-    if (!state.isScreenSharing && (isScreen || state.participants[peerId].isScreen)) {
-      showScreenInStage(peerId, stream, state.participants[peerId].name);
-    }
-  }
-
-  function handleDataConnection(conn) {
-    conn.on("open", () => {
-      // Store data connection for chat
-      const peerId = conn.peer;
-      state.dataConnections[peerId] = conn;
-      if (!state.participants[peerId]) {
-        state.participants[peerId] = { name: "Peer" };
-      }
-      state.participants[peerId].dataConnection = conn;
-
-      // Introduce ourselves so the remote side shows our real name
-      try {
-        conn.send({ type: "hello", name: state.userName });
-      } catch (_) {}
-
-      // A participant can arrive after a presentation has started. Re-send
-      // the active presentation signal from the host's incoming data path and
-      // establish the dedicated screen call for that late joiner.
-      if (state.isScreenSharing && state.screenStream && conn.open) {
-        try {
-          conn.send({ type: "screen-toggle", sharing: true, name: state.userName });
-        } catch (_) {}
-        openScreenCall(peerId);
-      }
-      if (state.isEditorSharing && conn.open) {
-        connectEditorPeer(peerId);
-        openEditorScreenCall(peerId);
-      }
-
-      conn.on("data", (data) => {
-        if (!data || typeof data !== "object") return;
-        if (data.type === "hello" && data.name) {
-          if (!state.participants[peerId]) {
-            state.participants[peerId] = {};
-          }
-          state.participants[peerId].name = data.name;
-          renderRemoteVideo(peerId);
-        } else if (data.type === "chat") {
-          // Direct messages are addressed to the recipient peer. Do not leak
-          // them into the room chat or display another person's conversation.
-          if (data.targetPeerId && data.targetPeerId !== state.peerId) return;
-          if (state.chatTargetPeerId && peerId !== state.chatTargetPeerId) return;
-          addChatMessage(
-            data.from || peerId,
-            data.message,
-            data.system || false,
-            data.targetPeerId || "",
-            data.targetName || (data.targetPeerId ? state.userName : "Everyone"),
-          );
-        } else if (data.type === "screen-toggle") {
-          // The peer swapped its camera/screen track; reflect it in the UI
-          const p = state.participants[peerId];
-          if (p) {
-            p.isScreen = !!data.sharing;
-            if (data.sharing && p.screenStream) {
-              showScreenInStage(peerId, p.screenStream, data.name || p.name);
-            } else if (!data.sharing) {
-              p.screenStream = null;
-              p.screenCall = null;
-              renderRemoteVideo(peerId);
-              if (!Object.values(state.participants).some((x) => x.isScreen)) {
-                clearScreenStage();
-              }
-            }
-          }
-        } else if (data.type === "editor-share-toggle") {
-          const p = state.participants[peerId] || (state.participants[peerId] = { name: data.name || "Peer" });
-          p.isEditor = !!data.sharing;
-          if (data.name) p.name = data.name;
-          if (data.sharing) {
-            // Request a fresh snapshot so a viewer that joined after the
-            // original broadcast receives the complete current workspace.
-            try { if (conn.open) conn.send({ type: "editor-share-request" }); } catch (_) {}
-          } else if (state.editorPeerId === peerId) {
-            state.editorPeerId = "";
-            clearEditorShareStage();
-            stopEditorFollow();
-          }
-        } else if (data.type === "editor-share-request") {
-          if (state.isEditorSharing) sendEditorSnapshot(peerId, true);
-        } else if (data.type === "editor-snapshot") {
-          showRemoteEditorShare(peerId, data);
-        } else if (data.type === "video-toggle") {
-          // Peer toggled their camera — swap between video and initials
-          const p = state.participants[peerId];
-          if (p) {
-            p.videoOn = !!data.videoOn;
-            const tile = document.querySelector(`.meeting-remote-tile[data-peer="${peerId}"]`);
-            if (tile) {
-              const vid = tile.querySelector("video");
-              const ov = tile.querySelector("[data-peer-initials]");
-              if (data.videoOn && p.stream && p.stream.getVideoTracks().length > 0) {
-                if (vid) { vid.srcObject = p.stream; vid.style.display = "block"; }
-                if (ov) { ov.style.display = "none"; }
-              } else {
-                if (vid) { vid.srcObject = null; vid.style.display = "none"; }
-                if (ov) { ov.style.display = "flex"; }
-              }
-            }
-            renderParticipants();
-          }
-        } else if (data.type === "hand") {
-          handlePeerHand(peerId, !!data.handUp, data.name);
-        } else if (data.type === "reaction") {
-          showReactionBurst(data.emoji || "👍", peerId, data.name);
-        } else if (data.type === "mic-toggle") {
-          const p = state.participants[peerId];
-          if (p) {
-            p.micOn = !!data.micOn;
-            updateMicIndicators();
-            renderParticipants();
-          }
-        } else if (data.type === "meeting-ended") {
-          handleMeetingEnded(data.endedBy || "the host");
-        } else if (data.type === "force-leave") {
-          // Host kicked you from the meeting
-          toast("You were removed from the meeting by the host", "error");
-          endMeeting();
-        }
-      });
-
-      conn.on("close", () => {
-        delete state.dataConnections[peerId];
-        if (state.participants[peerId]) {
-          state.participants[peerId].dataConnection = null;
-        }
-      });
-    });
-
-    conn.on("error", (err) => {
-      console.warn("[Meeting] Data connection error:", err);
-    });
-  }
-
-  // PeerJS 1.5.x stores BOTH data and media connections in peer._connections
-  // (Map: peerId -> array of connections, each with .type "data" | "media").
-  // There is no peer._calls — iterating it silently did nothing, which is why
-  // replaced tracks (screen share / camera) never reached remote peers.
-  function getActiveMediaCalls() {
-    const calls = [];
-    if (!state.peer || !state.peer._connections) return calls;
-    const conns = state.peer._connections;
-    if (conns instanceof Map) {
-      conns.forEach((list) => {
-        (list || []).forEach((c) => {
-          if (c && c.type === "media" && c.peerConnection) calls.push(c);
-        });
-      });
-    }
-    return calls;
-  }
-
-  // Find the RTCRtpSender for a track kind on a call. Uses transceivers so
-  // senders whose track was previously replaced with null (camera off) are
-  // still found — getSenders() + s.track.kind silently misses those.
-  function findSenderForKind(call, kind) {
-    try {
-      const pc = call.peerConnection;
-      if (!pc) return null;
-      const trx = pc.getTransceivers().find(
-        (t) => t.receiver && t.receiver.track && t.receiver.track.kind === kind
-      );
-      return trx ? trx.sender : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  // Replace the local track (camera or screen) on every active call so remote
-  // peers see the new track. sender.replaceTrack() is the correct mechanism.
-  // Returns the list of peer IDs whose calls had NO video sender (e.g. a peer
-  // joined without a camera), so callers can fall back to a dedicated call.
-  function replaceTrackForPeers(kind, track) {
-    const missing = [];
-    getActiveMediaCalls().forEach((call) => {
-      const sender = findSenderForKind(call, kind);
-      if (sender) {
-        try { sender.replaceTrack(track || null); } catch (_) {}
-      } else if (track && kind === "video") {
-        missing.push(call.peer);
-      }
-    });
-    return missing;
-  }
-
-  // Mix the microphone with shared system/tab audio so remote peers hear
-  // both at once (Teams-style). The mixed track replaces the mic on every
-  // call; muting the mic still silences just the microphone.
-  let audioMixer = null;
-
-  function startAudioMix(displayStream) {
-    stopAudioMix();
-    const sysTrack = displayStream && displayStream.getAudioTracks()[0];
-    if (!sysTrack || !state.localStream) return;
-    const micTrack = state.localStream.getAudioTracks()[0];
-    if (!micTrack) return;
-    try {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new Ctx();
-      const dest = ctx.createMediaStreamDestination();
-      ctx.createMediaStreamSource(new MediaStream([micTrack])).connect(dest);
-      ctx.createMediaStreamSource(new MediaStream([sysTrack])).connect(dest);
-      audioMixer = ctx;
-      replaceTrackForPeers("audio", dest.stream.getAudioTracks()[0] || null);
-    } catch (_) {
-      // Mixing unsupported — fall back to mic-only
-    }
-  }
-
-  function stopAudioMix() {
-    if (!audioMixer) return;
-    try { audioMixer.close(); } catch (_) {}
-    audioMixer = null;
-    const micTrack = state.localStream && state.localStream.getAudioTracks()[0];
-    replaceTrackForPeers("audio", micTrack || null);
-  }
-
-  function disconnectPeer() {
-    if (peerDiscoveryTimer) {
-      clearInterval(peerDiscoveryTimer);
-      peerDiscoveryTimer = null;
-    }
-    if (meetingStatusTimer) {
-      clearInterval(meetingStatusTimer);
-      meetingStatusTimer = null;
-    }
-    if (meetingHeartbeatTimer) {
-      clearInterval(meetingHeartbeatTimer);
-      meetingHeartbeatTimer = null;
-    }
-    pendingCalls.clear();
-    state.dataConnections = {};
-    state.editorConnections = {};
-    stopEditorScreenShare();
-    stopEditorSync();
-    stopEditorFollow();
-    state.editorFollowMuted = false;
-    state.isEditorSharing = false;
-    state.editorPeerId = "";
-    clearEditorShareStage();
-    if (state.peer) {
-      try {
-        // Close all calls and data connections. PeerJS 1.5.x keeps both in
-        // _connections (Map<peerId, connection[]>), so closing them here also
-        // notifies remote peers that the screen share / call ended.
-        const conns = state.peer._connections;
-        if (conns instanceof Map) {
-          conns.forEach((list) => {
-            (list || []).forEach((c) => {
-              try { c.close(); } catch (_) {}
-            });
-          });
-        }
-      } catch (_) {}
-      try { state.peer.destroy(); } catch (_) {}
-      state.peer = null;
-    }
-
-    // Stop tracks
-    if (state.localStream) {
-      state.localStream.getTracks().forEach((t) => t.stop());
-      state.localStream = null;
-    }
-    if (state.screenStream) {
-      state.screenStream.getTracks().forEach((t) => t.stop());
-      state.screenStream = null;
-    }
-    Object.values(state.screenCalls || {}).forEach((c) => {
-      try { c.close(); } catch (_) {}
-    });
-    state.screenCalls = {};
-
-    Object.values(state.participants).forEach((p) => {
-      stopVolumeMeter(p);
-      if (p && p.audioEl) {
-        try { p.audioEl.srcObject = null; } catch (_) {}
-        try { p.audioEl.remove(); } catch (_) {}
-      }
-    });
-    state.isMicOn = true;
-    state.isCamOn = true;
-    state.isScreenSharing = false;
-    state.isHost = false;
-    state.callActive = false;
-    state.isConnected = false;
-    document.body.classList.remove("meeting-active");
-    state.participants = {};
-    state.chatOpen = false;
-    state.participantsOpen = false;
-    state.chatTargetPeerId = "";
-    state.chatTargetName = "Everyone";
-    state.participantSearch = "";
-    if (els.chatMessages) els.chatMessages.replaceChildren();
-    state.handRaised = false;
-    state.spotlightId = null;
-    state._prevPeers = 0;
-    stopMeetingTimer();
-    // Reset UI
-    els.container.style.display = "none";
-    els.container.classList.remove("self-main", "spotlight", "focus-mode", "screen-share-clean", "chat-open", "participants-open", "meeting-show-identity", "meeting-show-leave", "meeting-minimized");
-    _focusMode = false;
-    if (els.localTile) els.localTile.classList.remove("minimized");
-    const minBtn = document.getElementById("meeting-local-minimize");
-    const maxBtn = document.getElementById("meeting-local-maximize");
-    if (minBtn) minBtn.style.display = "flex";
-    if (maxBtn) maxBtn.style.display = "none";
-    if (els.localTile) els.localTile.style.display = "";
-    if (els.screenStage) els.screenStage.classList.remove("spotlight");
-    // The self-view may live inside the grid (gallery mode) — move it back
-    // before clearing, otherwise it would be destroyed with the grid.
-    if (els.localTile && els.localTile.parentNode === els.remoteGrid) {
-      els.videoArea.appendChild(els.localTile);
-    }
-    els.remoteGrid.innerHTML = "";
-    els.remoteGrid.classList.remove("gallery", "many", "strip", "g10plus");
-    for (let n = 1; n <= 9; n += 1) els.remoteGrid.classList.remove("g" + n);
-    els.localVideo.srcObject = null;
-    els.localInitials.style.display = "none";
-    if (els.localHandBadge) els.localHandBadge.style.display = "none";
-    if (els.localTileMic) els.localTileMic.style.display = "none";
-    updateChatTargetUI();
-    state.participantsOpen = false;
-    if (els.participantsPanel) els.participantsPanel.style.display = "none";
-    closeMeetingMenus();
-    els.videoArea.querySelectorAll(".meeting-reaction-burst").forEach((b) => b.remove());
-    els.videoArea.querySelectorAll(".meeting-reaction-stage").forEach((s) => s.remove());
-    stopAudioMix();
-    closeOthers();
-    othersPageIdx = 0;
-    clearScreenStage();
-    updateControlUI();
-    updateParticipantCount();
-    // Reset activity bar button
-    if (els.joinBtn) els.joinBtn.classList.remove("active");
-    state.meetingMinimized = false;
-
-  }
-
-  // ─── Local video / initials ────────────────────────────────────────────
-  function renderLocalVideo() {
-    if (state.localStream && state.isCamOn) {
-      els.localVideo.srcObject = state.localStream;
-      els.localVideo.muted = true;
-      els.localVideo.style.display = "block";
-      els.localInitials.style.display = "none";
-    } else {
-      els.localVideo.srcObject = null;
-      els.localVideo.style.display = "none";
-      els.localInitials.style.display = "flex";
-      updateLocalInitials();
-    }
-  }
-
-  // ─── Remote video tiles + dynamic grid ────────────────────────────────
-  const OTHERS_PAGE_SIZE = 16; // 4x4 per slide in the Others viewer
-  let othersOpen = false;
-  let othersPageIdx = 0;
-
-  function makeRemoteTile(peerId, p) {
-    const tile = document.createElement("div");
-    tile.className = "meeting-remote-tile";
-    tile.setAttribute("data-peer", peerId);
-
-    const video = document.createElement("video");
-    video.autoplay = true;
-    video.playsInline = true;
-    video.style.width = "100%";
-    video.style.height = "100%";
-    video.style.objectFit = "cover";
-    video.style.background = "#111827";
-    video.style.borderRadius = "7px";
-    video.setAttribute("data-peer-video", peerId);
-
-    // Double-click / double-tap a tile → make that user MY main stage.
-    // (Single click switches the spotlight while a spotlight is active.)
-    tile.addEventListener("click", () => {
-      if (state.spotlightId && state.spotlightId !== peerId && !state.screenPeerId) {
-        setSpotlight(peerId);
-      }
-    });
-    tile.addEventListener("dblclick", (e) => {
-      e.stopPropagation();
-      if (state.screenPeerId) return;
-      if (state.spotlightId !== peerId) setSpotlight(peerId);
-    });
-
-    const initialsOverlay = document.createElement("div");
-    initialsOverlay.className = "meeting-initials-overlay";
-    initialsOverlay.setAttribute("data-peer-initials", peerId);
-    initialsOverlay.style.display = "none";
-    const initialsText = document.createElement("span");
-    initialsText.className = "meeting-initials-text";
-    initialsText.textContent = initials(p.name || peerId);
-    initialsOverlay.appendChild(initialsText);
-
-    const label = document.createElement("div");
-    label.className = "meeting-user-label";
-    const dot = document.createElement("span");
-    dot.className = "meeting-status-dot meeting-status-connected";
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "meeting-tile-name";
-    nameSpan.textContent = p.name || peerId;
-    label.appendChild(dot);
-    label.appendChild(nameSpan);
-    const micSpan = document.createElement("span");
-    micSpan.className = "meeting-tile-mic";
-    micSpan.style.display = "none";
-    micSpan.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line><line class="meeting-slash" x1="4" y1="4" x2="20" y2="20"></line></svg>';
-    label.appendChild(micSpan);
-
-    const handBadge = document.createElement("div");
-    handBadge.className = "meeting-hand-badge";
-    handBadge.style.display = "none";
-    handBadge.textContent = "✋";
-
-    tile.appendChild(video);
-    tile.appendChild(initialsOverlay);
-    tile.appendChild(label);
-    tile.appendChild(handBadge);
-
-    // Attach stream / initials
-    if (p.stream && p.stream.getVideoTracks().length > 0) {
-      video.srcObject = p.stream;
-      // Audio is played through the dedicated remote audio element so the
-      // camera tile can safely be hidden during screen sharing.
-      video.muted = true;
-      video.style.display = "block";
-      initialsOverlay.style.display = "none";
-      const playPromise = video.play();
-      if (playPromise && playPromise.catch) {
-        playPromise.catch(() => {
-          // A browser may defer autoplay until the next user gesture. The
-          // element remains connected; the global audio unlock below retries.
-        });
-      }
-    } else {
-      video.srcObject = null;
-      video.style.display = "none";
-      initialsOverlay.style.display = "flex";
-      initialsOverlay.querySelector(".meeting-initials-text").textContent = initials(p.name || peerId);
-    }
-    if (p.handUp) handBadge.style.display = "flex";
-    return tile;
-  }
-
-  function makeOthersTile(count) {
-    const tile = document.createElement("div");
-    tile.className = "meeting-others-tile";
-    tile.setAttribute("role", "button");
-    tile.tabIndex = 0;
-    tile.title = "Show all participants";
-    const num = document.createElement("div");
-    num.className = "meeting-others-count";
-    num.textContent = "+" + count;
-    const label = document.createElement("div");
-    label.className = "meeting-others-label";
-    label.textContent = "Others";
-    tile.appendChild(num);
-    tile.appendChild(label);
-    tile.addEventListener("click", openOthers);
-    tile.addEventListener("keydown", (e) => { if (e.key === "Enter") openOthers(); });
-    return tile;
-  }
-
-  // Rebuild the main grid from current state:
-  // - Gallery (no spotlight / no share): self-view joins the grid as the first
-  //   uniform tile. Up to 4 total → everyone shown; more → 3 named + "Others".
-  // - Spotlight: the pinned user fills the stage; everyone else becomes a
-  //   right-side filmstrip (self included, unless self is the one spotlighted).
-  // - Presentation (real screen share): screen fills the stage, cameras in
-  //   a right-side filmstrip.
-  function renderGrid() {
-    if (!els.remoteGrid) return;
-    const peers = Object.keys(state.participants);
-    const total = peers.length + 1;
-    const spotlight = !!state.spotlightId && !state.screenPeerId;
-    const gallery = !state.spotlightId && !state.screenPeerId && peers.length > 0;
-    const selfInGrid = gallery || (spotlight && state.spotlightId !== "self");
-
-    // Self-view: uniform grid/filmstrip cell, or floating PiP (hidden while
-    // self is the spotlighted stage — it would just duplicate the stage).
-    if (selfInGrid && els.localTile.parentNode !== els.remoteGrid) {
-      els.remoteGrid.insertBefore(els.localTile, els.remoteGrid.firstChild);
-    } else if (!selfInGrid && els.localTile.parentNode === els.remoteGrid) {
-      els.videoArea.appendChild(els.localTile);
-    }
-    if (els.localTile) {
-      els.localTile.style.display = state.localViewHidden || (spotlight && state.spotlightId === "self") ? "none" : "";
-      els.localTile.title = gallery
-        ? "Double-click to spotlight your video"
-        : "Drag to move · Double-click to spotlight";
-    }
-
-    if (gallery) {
-      // A dragged/minimized self-view carries inline positioning. Clear it
-      // before moving it into the grid or it distorts the next participant's
-      // layout while the other tiles are being rebuilt. Keep the minimized
-      // class: a fixed PiP intentionally leaves the gallery flow.
-      resetLocalTilePosition();
-    }
-    els.remoteGrid.classList.toggle("gallery", gallery);
-    els.remoteGrid.classList.toggle("strip", spotlight);
-    const many = gallery && total > 9;
-    els.remoteGrid.classList.toggle("many", many);
-    for (let n = 1; n <= 9; n += 1) {
-      els.remoteGrid.classList.toggle("g" + n, gallery && total === n);
-    }
-    els.remoteGrid.classList.toggle("g10plus", gallery && total >= 10);
-    els.container.classList.toggle("presentation-no-remote", !!state.screenPeerId && peers.length === 0);
-
-    // Rebuild remote tiles + others tile (filmstrip excludes the spotlighted
-    // user — they own the stage).
-    els.remoteGrid.querySelectorAll(".meeting-remote-tile, .meeting-others-tile").forEach((t) => t.remove());
-    const strip = spotlight
-      ? peers.filter((pid) => pid !== state.spotlightId)
-      : state.screenPeerId
-        ? peers.filter((pid) => pid !== state.screenPeerId)
-        : peers;
-    const shown = many ? strip.slice(0, 8) : strip;
-    shown.forEach((pid) => {
-      const p = state.participants[pid];
-      if (!p) return;
-      els.remoteGrid.appendChild(makeRemoteTile(pid, p));
-    });
-    if (many) els.remoteGrid.appendChild(makeOthersTile(strip.length - shown.length));
-  }
-
-  function renderRemoteVideo(peerId) {
-    const p = state.participants[peerId];
-    if (!p) return;
-    updateParticipantCount(); // re-renders the grid with current peer state
-  }
-
-  // ─── "Others" paged viewer (4x4 per slide) ────────────────────────────
-  function getHiddenRemotePeers() {
-    return Object.keys(state.participants).slice(2);
-  }
-
-  function othersPageCount() {
-    return Math.max(1, Math.ceil(getHiddenRemotePeers().length / OTHERS_PAGE_SIZE));
-  }
-
-  function renderOthersOverlay() {
-    if (!els.othersGrid) return;
-    const hidden = getHiddenRemotePeers();
-    const pages = othersPageCount();
-    if (othersPageIdx >= pages) othersPageIdx = pages - 1;
-    els.othersGrid.innerHTML = "";
-    const start = othersPageIdx * OTHERS_PAGE_SIZE;
-    hidden.slice(start, start + OTHERS_PAGE_SIZE).forEach((pid) => {
-      const p = state.participants[pid];
-      if (!p) return;
-      els.othersGrid.appendChild(makeRemoteTile(pid, p));
-    });
-    if (els.othersTitle) els.othersTitle.textContent = "Others (" + hidden.length + ")";
-    if (els.othersPageEl) els.othersPageEl.textContent = (othersPageIdx + 1) + " / " + pages;
-    if (els.othersPrev) els.othersPrev.disabled = pages <= 1;
-    if (els.othersNext) els.othersNext.disabled = pages <= 1;
-  }
-
-  function openOthers() {
-    othersOpen = true;
-    othersPageIdx = 0;
-    renderOthersOverlay();
-    if (els.othersOverlay) els.othersOverlay.style.display = "flex";
-    closeMeetingMenus();
-  }
-
-  function closeOthers() {
-    othersOpen = false;
-    if (els.othersOverlay) els.othersOverlay.style.display = "none";
-  }
-
-  function othersPage(dir) {
-    const pages = othersPageCount();
-    othersPageIdx = (othersPageIdx + dir + pages) % pages;
-    renderOthersOverlay();
-  }
-
-  function removeParticipant(peerId) {
-    const participant = state.participants[peerId];
-    stopVolumeMeter(participant);
-    if (participant && participant.audioEl) {
-      try { participant.audioEl.srcObject = null; } catch (_) {}
-      try { participant.audioEl.remove(); } catch (_) {}
-    }
-    delete state.participants[peerId];
-    // Forcefully remove any lingering tile from the DOM
-    const tile = document.querySelector(`.meeting-remote-tile[data-peer="${peerId}"]`);
-    if (tile) {
-      const video = tile.querySelector("video");
-      if (video && video.srcObject) {
-        video.srcObject.getTracks().forEach((t) => t.stop());
-      }
-      tile.remove();
-    }
-    if (othersOpen) closeOthers();
-    // Clear the screen stage if the presenter left
-    if (state.screenPeerId === peerId) {
-      clearScreenStage();
-    }
-    if (state.editorPeerId === peerId) {
-      state.editorPeerId = "";
-      clearEditorShareStage();
-    }
-    // Full re-render so the grid reflows correctly after a participant leaves
-    renderGrid();
-    updateParticipantCount();
-  }
-
-
-
-  async function toggleMic() {
-    // No mic track yet (join failed or device was missing): clicking the mic
-    // button now is a fresh user gesture, so the browser asks for permission.
-    if (!state.localStream || !state.localStream.getAudioTracks().length) {
-      await requestMissingMedia(false, true);
+    const mini = stage.view.mini;
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey) {
+      // While coding with the meeting in its small window only the microphone and camera keys are taken.
+      const run = (!mini || event.code === "KeyM" || event.code === "KeyO") && CONTROL_KEYS[event.code];
+      if (run && !event.repeat) { event.preventDefault(); run(); }
       return;
     }
-
-    const audioTracks = state.localStream.getAudioTracks();
-    state.isMicOn = !state.isMicOn;
-    audioTracks.forEach((t) => t.enabled = state.isMicOn);
-
-    // Notify others via data channels
-    broadcastChatMessage(null, {
-      type: "mic-toggle",
-      micOn: state.isMicOn,
-    });
-
-    updateControlUI();
-    updateMicIndicators();
-    renderParticipants();
-    toast(state.isMicOn ? "Microphone unmuted" : "Microphone muted", state.isMicOn ? "success" : "error");
-  }
-
-  async function toggleCamera() {
-    // No camera track yet (join failed or no camera at join time): clicking
-    // the camera button is a fresh user gesture, so the browser asks for
-    // permission (or explains the device is missing) instead of silently
-    // doing nothing.
-    if (!state.localStream || !state.localStream.getVideoTracks().length) {
-      await requestMissingMedia(true, false);
-      return;
-    }
-
-    const videoTracks = state.localStream.getVideoTracks();
-    state.isCamOn = !state.isCamOn;
-    videoTracks.forEach((t) => t.enabled = state.isCamOn);
-
-    // Send peers the camera track (or null to black out) via sender.replaceTrack
-    const camTrack = state.isCamOn ? state.localStream.getVideoTracks()[0] : null;
-    replaceTrackForPeers("video", camTrack || null);
-
-    // Notify peers so they can swap between video and initials avatar
-    broadcastChatMessage(null, {
-      type: "video-toggle",
-      videoOn: state.isCamOn,
-      name: state.userName,
-    });
-
-    renderLocalVideo();
-    updateControlUI();
-    updateMicIndicators();
-    renderParticipants();
-    toast(state.isCamOn ? "Camera turned on" : "Camera turned off", state.isCamOn ? "success" : "error");
-  }
-
-  async function toggleScreenShare() {
-    if (state.isScreenSharing) {
-      stopScreenShare();
-      return;
-    }
-    if (state.isEditorSharing) stopEditorShare();
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { cursor: "always" },
-        audio: true, // ask for system/tab audio (browser shows a checkbox)
-      });
-
-      // Detect if user clicked "Stop sharing" in the browser dialog
-      const track = stream.getVideoTracks()[0];
-      if (track) {
-        track.addEventListener("ended", onScreenTrackEnded);
-      }
-
-      state.screenStream = stream;
-      state.isScreenSharing = true;
-
-      state.screenCalls = {};
-      // Open a dedicated one-way presentation call for every current peer.
-      Object.keys(state.participants).forEach(openScreenCall);
-
-      // Notify others so they can switch to presentation mode
-      broadcastChatMessage(null, {
-        type: "screen-toggle",
-        sharing: true,
-        name: state.userName,
-      });
-
-      addSystemMessage(state.userName + " started screen sharing");
-      showScreenInStage(state.peerId, stream, state.userName);
-      updateControlUI();
-      toast("Screen sharing started", "success");
-    } catch (err) {
-      if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-        toast("Screen sharing permission denied.", "error");
-      } else if (err.name === "NotFoundError") {
-        toast("No screen to share.", "error");
-      } else {
-        toast("Screen share error: " + err.message, "error");
-      }
-      state.isScreenSharing = false;
-      updateControlUI();
-    }
-  }
-
-  function stopScreenShare() {
-    if (state.screenStream) {
-      state.screenStream.getTracks().forEach((t) => t.stop());
-      state.screenStream = null;
-    }
-    // Close any dedicated screen calls (no-camera fallback)
-    Object.values(state.screenCalls || {}).forEach((c) => {
-      try { c.close(); } catch (_) {}
-    });
-    state.screenCalls = {};
-    state.isScreenSharing = false;
-
-    // Back to normal camera bitrate
-    getActiveMediaCalls().forEach((c) => boostCallBitrates(c, 2500000));
-
-    broadcastChatMessage(null, { type: "screen-toggle", sharing: false });
-    addSystemMessage(state.userName + " stopped screen sharing");
-    clearScreenStage();
-    updateControlUI();
-    toast("Screen sharing stopped", "success");
-  }
-
-  window.MeetingRoom.toggleMic = toggleMic;
-  window.MeetingRoom.toggleCamera = toggleCamera;
-  window.MeetingRoom.toggleScreenShare = toggleScreenShare;
-
-  // ─── Presentation Mode (dedicated screen-share stage) ──────────────────
-  function showScreenInStage(peerId, stream, name) {
-    state.screenPeerId = peerId;
-    clearSpotlight();
-    resetLocalTilePosition();
-    if (els.screenVideo) {
-      els.screenVideo.srcObject = stream || null;
-      // The presenter must not hear their own shared tab/system audio, but
-      // viewers must receive it.  The old implementation muted this element
-      // for everyone, making “share audio” appear broken.
-      els.screenVideo.muted = peerId === state.peerId;
-      const playPromise = els.screenVideo.play();
-      if (playPromise.catch) {
-        playPromise.catch((err) => {
-          console.warn("[Meeting] Screen video play failed:", err.message);
-        });
-      }
-    }
-    if (els.screenLabel) {
-      els.screenLabel.textContent =
-        peerId === state.peerId
-          ? "You're presenting"
-          : (name || "Someone") + " is presenting";
-    }
-    if (els.screenStage) els.screenStage.style.display = "flex";
-    document.body.classList.add("presentation-mode");
-    els.container.classList.add("presentation-mode", "screen-share-clean");
-    renderGrid();
-  }
-
-  function clearScreenStage() {
-    state.screenPeerId = "";
-    state.localViewHidden = false;
-    if (els.localTile) els.localTile.classList.remove("minimized");
-    const minBtn = document.getElementById("meeting-local-minimize");
-    const maxBtn = document.getElementById("meeting-local-maximize");
-    if (minBtn) minBtn.style.display = "flex";
-    if (maxBtn) maxBtn.style.display = "none";
-    if (els.screenVideo) els.screenVideo.srcObject = null;
-    if (els.screenStage) els.screenStage.style.display = "none";
-    document.body.classList.remove("presentation-mode");
-    els.container.classList.remove("presentation-mode", "screen-share-clean");
-    renderGrid();
-  }
-
-  // ─── Chat ──────────────────────────────────────────────────────────────
-  function updateChatTargetUI() {
-    const direct = !!state.chatTargetPeerId;
-    if (els.chatRecipient) {
-      const selected = direct ? state.chatTargetPeerId : "";
-      els.chatRecipient.value = selected;
-    }
-    if (els.chatInput) els.chatInput.placeholder = direct
-      ? "Message " + state.chatTargetName + "..."
-      : "Type a message... (Enter to send)";
-  }
-
-  function updateChatRecipientOptions() {
-    if (!els.chatRecipient) return;
-    const selected = state.chatTargetPeerId && state.participants[state.chatTargetPeerId]
-      ? state.chatTargetPeerId
-      : "";
-    if (!selected) {
-      state.chatTargetPeerId = "";
-      state.chatTargetName = "Everyone";
-    }
-    els.chatRecipient.innerHTML = "";
-    const everyone = document.createElement("option");
-    everyone.value = "";
-    everyone.textContent = "Everyone";
-    els.chatRecipient.appendChild(everyone);
-    Object.keys(state.participants)
-      .sort((a, b) => (state.participants[a].name || "Peer").localeCompare(state.participants[b].name || "Peer"))
-      .forEach((peerId) => {
-        const option = document.createElement("option");
-        option.value = peerId;
-        option.textContent = state.participants[peerId].name || "Peer";
-        els.chatRecipient.appendChild(option);
-      });
-    els.chatRecipient.value = selected;
-  }
-
-  function clearChatTarget() {
-    state.chatTargetPeerId = "";
-    state.chatTargetName = "Everyone";
-    updateChatTargetUI();
-    updateChatRecipientOptions();
-  }
-
-  function openParticipantChat(peerId, name) {
-    if (!peerId || !state.participants[peerId]) return;
-    state.chatTargetPeerId = peerId;
-    state.chatTargetName = name || state.participants[peerId].name || "Participant";
-    if (state.participantsOpen) {
-      state.participantsOpen = false;
-      if (els.participantsPanel) els.participantsPanel.style.display = "none";
-      els.container.classList.remove("participants-open");
-    }
-    if (!state.chatOpen) {
-      state.chatOpen = true;
-      if (els.chatDrawer) els.chatDrawer.style.display = "flex";
-      els.container.classList.add("chat-open");
-    }
-    updateChatTargetUI();
-    updateControlUI();
-    if (els.chatInput) els.chatInput.focus();
-    updateChatRecipientOptions();
-  }
-
-  function toggleChat() {
-    state.chatOpen = !state.chatOpen;
-    els.chatDrawer.style.display = state.chatOpen ? "flex" : "none";
-    els.container.classList.toggle("chat-open", state.chatOpen);
-    if (state.chatOpen && state.participantsOpen) {
-      state.participantsOpen = false;
-      if (els.participantsPanel) els.participantsPanel.style.display = "none";
-      els.container.classList.remove("participants-open");
-    }
-    updateControlUI();
-    updateChatRecipientOptions();
-    // When chat opens, shrink the video area so the two panels sit side by
-    // side instead of the drawer painting over the video grid.
-    if (els.videoArea) {
-      els.videoArea.style.flex = state.chatOpen ? "1 1 auto" : "";
-      els.videoArea.style.minWidth = state.chatOpen ? "0" : "";
-    }
-    if (state.chatOpen) {
-      els.chatInput.focus();
-    }
-  }
-
-  window.MeetingRoom.toggleChat = toggleChat;
-
-  function addChatMessage(from, message, isSystem, targetPeerId, targetName) {
-    const box = els.chatMessages;
-    if (!box) return;
-
-    const div = document.createElement("div");
-    div.className = "meeting-chat-msg " + (
-      isSystem ? "system" :
-      from === state.userName || from === state.userName.split(" ")[0] ? "from-me" : "from-other"
-    );
-
-    if (isSystem) {
-      div.textContent = message;
-    } else {
-      const senderSpan = document.createElement("span");
-      senderSpan.className = "msg-sender";
-      senderSpan.textContent = from || "Unknown";
-      div.appendChild(senderSpan);
-      const metaSpan = document.createElement("span");
-      metaSpan.className = "msg-meta";
-      metaSpan.textContent = targetPeerId ? "Private · " + (targetName || "Participant") : "Everyone";
-      div.appendChild(metaSpan);
-      const textSpan = document.createElement("span");
-      // Basic HTML escape for code snippets
-      textSpan.textContent = message;
-      div.appendChild(textSpan);
-    }
-
-    box.appendChild(div);
-    box.scrollTop = box.scrollHeight;
-  }
-
-  function addSystemMessage(msg) {
-    addChatMessage(null, msg, true);
-  }
-
-  function recordMeetingEvent(eventType, payload) {
-    if (!state.roomId || !state.peerId || !state.callActive) return;
-    fetch("/api/meeting/event", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        roomId: state.roomId,
-        peerId: state.peerId,
-        eventType: eventType,
-        payload: payload || {},
-      }),
-      keepalive: eventType === "chat",
-    }).catch(() => {});
-  }
-
-  function sendChatMessage() {
-    const input = els.chatInput;
-    if (!input) return;
-    const msg = input.value.trim();
-    if (!msg) return;
-
-    const payload = { type: "chat", message: msg };
-    if (state.chatTargetPeerId) {
-      payload.targetPeerId = state.chatTargetPeerId;
-      payload.targetName = state.chatTargetName;
-      const target = state.participants[state.chatTargetPeerId];
-      if (target && target.dataConnection && target.dataConnection.open) {
-        try { target.dataConnection.send(Object.assign({}, payload, { from: state.userName })); } catch (_) {}
-      }
-    } else {
-      broadcastChatMessage(state.userName, payload);
-    }
-
-    // Also add locally
-    addChatMessage(state.userName, msg, false, state.chatTargetPeerId, state.chatTargetName);
-    recordMeetingEvent("chat", {
-      from: state.userName,
-      message: msg,
-      targetPeerId: state.chatTargetPeerId || null,
-      targetName: state.chatTargetName || "Everyone",
-    });
-    input.value = "";
-  }
-
-  window.MeetingRoom.sendChatMessage = sendChatMessage;
-
-  function broadcastChatMessage(from, payload) {
-    if (!state.peer) return;
-    const data = Object.assign({}, payload, { from: from || state.userName });
-    broadcastMeetingData(data);
-  }
-
-  function broadcastMeetingData(payload) {
-    if (!state.peer) return;
-    const data = Object.assign({}, payload, { from: state.userName });
-    const connections = Object.values(state.dataConnections);
-    // Backward-compatible fallback for connections created before the map
-    // was populated.
-    Object.values(state.participants).forEach((participant) => {
-      if (participant && participant.dataConnection && !connections.includes(participant.dataConnection)) {
-        connections.push(participant.dataConnection);
-      }
-    });
-    connections.forEach((connection) => {
-      if (connection && connection.open) {
-        try { connection.send(data); } catch (_) {}
-      }
-    });
-  }
-
-  // Chat enter key
-  function onChatKeydown(e) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendChatMessage();
-    }
-  }
-
-  // ─── Self-view: drag PiP + click to swap with the stage ───────────────
-  function setupLocalTileInteractions() {
-    if (!els.localTile || !els.videoArea) return;
-
-    // Drag: pointer capture so the tile follows the cursor anywhere
-    els.localTile.addEventListener("pointerdown", (e) => {
-      if (state.spotlightId === "self") return; // stage is not draggable
-      if (els.localTile.parentNode === els.remoteGrid) return; // grid cells don't drag
-      if (e.target.closest(".meeting-spotlight-exit")) return;
-      state.localTileMoved = false;
-      const areaRect = els.videoArea.getBoundingClientRect();
-      const tileRect = els.localTile.getBoundingClientRect();
-      dragState = {
-        startX: e.clientX,
-        startY: e.clientY,
-        origLeft: tileRect.left - areaRect.left,
-        origTop: tileRect.top - areaRect.top,
-      };
-      els.localTile.style.left = dragState.origLeft + "px";
-      els.localTile.style.top = dragState.origTop + "px";
-      els.localTile.style.right = "auto";
-      els.localTile.style.bottom = "auto";
-      els.localTile.style.transform = "none";
-      els.localTile.classList.add("dragging");
-      try { els.localTile.setPointerCapture(e.pointerId); } catch (_) {}
-    });
-
-    els.localTile.addEventListener("pointermove", (e) => {
-      if (!dragState || !els.localTile.hasPointerCapture(e.pointerId)) return;
-      const dx = e.clientX - dragState.startX;
-      const dy = e.clientY - dragState.startY;
-      if (Math.abs(dx) + Math.abs(dy) > 4) state.localTileMoved = true;
-      const areaRect = els.videoArea.getBoundingClientRect();
-      const w = els.localTile.offsetWidth;
-      const h = els.localTile.offsetHeight;
-      const nx = Math.max(4, Math.min(dragState.origLeft + dx, areaRect.width - w - 4));
-      const ny = Math.max(4, Math.min(dragState.origTop + dy, areaRect.height - h - 4));
-      els.localTile.style.left = nx + "px";
-      els.localTile.style.top = ny + "px";
-    });
-
-    function endLocalDrag() {
-      if (!dragState) return;
-      dragState = null;
-      els.localTile.classList.remove("dragging");
-    }
-    els.localTile.addEventListener("pointerup", endLocalDrag);
-    els.localTile.addEventListener("pointercancel", endLocalDrag);
-
-    // Double-click / double-tap on your own tile → make yourself the stage.
-    els.localTile.addEventListener("dblclick", (e) => {
-      if (e.target.closest(".meeting-spotlight-exit")) return;
-      if (state.localTileMoved) {
-        state.localTileMoved = false;
-        return;
-      }
-      if (state.screenPeerId) return; // screen share owns the stage
-      if (state.spotlightId !== "self") setSpotlight("self");
-    });
-
-    // Single click on the self tile switches the spotlight to me (when a
-    // spotlight is active and the tile sits in the filmstrip).
-    els.localTile.addEventListener("click", (e) => {
-      if (els.localTile.classList.contains("minimized")) {
-        if (e.target.closest(".meeting-tile-controls")) return;
-        toggleLocalMinimize();
-        return;
-      }
-      if (state.spotlightId && state.spotlightId !== "self" && !state.screenPeerId) {
-        setSpotlight("self");
-      }
-    });
-  }
-
-  // ─── Spotlight: pin any user (incl. self) as MY main stage ────────────
-  function setSpotlight(id) {
-    if (!id || state.screenPeerId || state.spotlightId === id) return;
-    state.layoutMode = "speaker";
-    state.spotlightId = id;
-    resetLocalTilePosition();
-    els.container.classList.add("spotlight");
-
-    const isSelf = id === "self";
-    const p = isSelf ? null : state.participants[id];
-    const stream = isSelf
-      ? (state.localStream || null)
-      : (p && p.stream ? p.stream : null);
-
-    if (els.screenStage) {
-      els.screenStage.classList.add("spotlight");
-      els.screenStage.style.display = "flex";
-    }
-    if (els.screenVideo) {
-      els.screenVideo.srcObject = stream || null;
-      els.screenVideo.muted = true;
-      const playPromise = els.screenVideo.play();
-      if (playPromise.catch) {
-        playPromise.catch((err) => {
-          console.warn("[Meeting] Spotlight video play failed:", err.message);
-        });
-      }
-    }
-    if (els.screenLabel) {
-      els.screenLabel.textContent = isSelf
-        ? "Your video — Spotlight"
-        : ((p && p.name) || "Participant") + " — Spotlight";
-    }
-
-    toast(isSelf ? "Spotlighted your video" : "Spotlighted " + ((p && p.name) || "participant"), "success");
-    renderGrid();
-  }
-
-  function clearSpotlight() {
-    if (!state.spotlightId) return;
-    state.layoutMode = "gallery";
-    state.spotlightId = null;
-    els.container.classList.remove("spotlight");
-    if (els.screenStage) {
-      els.screenStage.classList.remove("spotlight");
-      if (!state.screenPeerId) els.screenStage.style.display = "none";
-    }
-    if (els.screenVideo && !state.screenPeerId) els.screenVideo.srcObject = null;
-    renderGrid();
-  }
-
-  function exitSpotlight(e) {
-    if (e && e.stopPropagation) e.stopPropagation();
-    clearSpotlight();
-  }
-
-  window.MeetingRoom.setSpotlight = setSpotlight;
-  window.MeetingRoom.exitSpotlight = exitSpotlight;
-  // Back-compat alias for old HTML references
-  window.MeetingRoom.exitSelfMain = exitSpotlight;
-
-  // Clear drag-position inline styles so the stage always fits the frame
-  // (inline left/top from a dragged PiP would otherwise push it out of bounds).
-  function resetLocalTilePosition() {
-    if (!els.localTile) return;
-    els.localTile.style.left = "";
-    els.localTile.style.top = "";
-    els.localTile.style.right = "";
-    els.localTile.style.bottom = "";
-    els.localTile.style.transform = "";
-  }
-
-  // ─── Minimize / restore self-view PiP ─────────────────────────────────
-  function toggleLocalMinimize() {
-    if (!els.localTile) return;
-    const isMinimized = els.localTile.classList.toggle("minimized");
-    // In presentation mode the minus control means “hide my self-view” so
-    // the shared content can occupy the complete stage.  Restore is handled
-    // by the same control and the grid is recalculated in both directions.
-    state.localViewHidden = !!state.screenPeerId && isMinimized;
-    const minBtn = document.getElementById("meeting-local-minimize");
-    const maxBtn = document.getElementById("meeting-local-maximize");
-    if (minBtn) minBtn.style.display = isMinimized ? "none" : "flex";
-    if (maxBtn) maxBtn.style.display = isMinimized ? "flex" : "none";
-    if (isMinimized) {
-      toast("Self-view minimized — click the tile to restore", "success");
-    }
-    renderGrid();
-  }
-  window.MeetingRoom.toggleLocalMinimize = toggleLocalMinimize;
-
-  // ─── Focus mode: hide all chrome, make screen share fill the area ─────
-  let _focusMode = false;
-  function toggleFocusMode() {
-    _focusMode = !_focusMode;
-    if (els.container) els.container.classList.toggle("focus-mode", _focusMode);
-    const btn = document.getElementById("meeting-focus-btn");
-    if (btn) btn.classList.toggle("active", _focusMode);
-    toast(_focusMode ? "Focus mode — only shared screen is visible" : "Focus mode off", "success");
-  }
-
-  // Called when the user clicks the browser "Stop sharing" pill in the
-  // getDisplayMedia picker. Without this, stopping from the browser UI leaves
-  // us with a stale (blank) screen stage and a stuck sharing state.
-  function onScreenTrackEnded() {
-    if (!state.screenPeerId) return;
-    stopScreenShare();
-  }
-  window.MeetingRoom.toggleFocusMode = toggleFocusMode;
-
-  function toggleLayoutMode() {
-    if (state.screenPeerId) {
-      toast("Gallery and speaker layout are unavailable while someone is presenting", "error");
-      return;
-    }
-    const peers = Object.keys(state.participants);
-    if (!peers.length && !state.spotlightId) {
-      toast("Speaker layout needs another participant", "error");
-      return;
-    }
-    if (state.layoutMode === "gallery") {
-      state.layoutMode = "speaker";
-      setSpotlight(peers[0] || "self");
-      toast("Speaker view", "success");
-    } else {
-      state.layoutMode = "gallery";
-      clearSpotlight();
-      toast("Gallery view", "success");
-    }
-    updateLayoutButton();
-  }
-
-  function updateLayoutButton() {
-    const btn = document.getElementById("meeting-layout-btn");
-    if (btn) btn.title = state.layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view";
-  }
-  window.MeetingRoom.toggleLayoutMode = toggleLayoutMode;
-
-  function toggleMeetingMinimize() {
-    state.meetingMinimized = !state.meetingMinimized;
-    if (els.container) {
-      els.container.classList.toggle("meeting-minimized", state.meetingMinimized);
-      // Explicitly set the window geometry as well as the class. This keeps
-      // the control reliable when the meeting container's initial inline
-      // fullscreen styles have higher precedence in older cached builds.
-      if (state.meetingMinimized) {
-        els.container.style.inset = "auto 22px 22px auto";
-        els.container.style.width = "min(440px, calc(100vw - 32px))";
-        els.container.style.height = "260px";
-        els.container.style.borderRadius = "12px";
-      } else {
-        els.container.style.inset = "0";
-        els.container.style.width = "";
-        els.container.style.height = "";
-        els.container.style.borderRadius = "";
-      }
-      requestAnimationFrame(() => renderGrid());
-    }
-    const btn = document.getElementById("meeting-minimize-btn");
-    if (btn) {
-      btn.title = state.meetingMinimized ? "Restore meeting" : "Minimize meeting";
-      btn.setAttribute("aria-label", btn.title);
-      btn.setAttribute("aria-pressed", state.meetingMinimized ? "true" : "false");
-    }
-  }
-  window.MeetingRoom.toggleMeetingMinimize = toggleMeetingMinimize;
-
-  // ─── Raise hand ────────────────────────────────────────────────────────
-  function toggleHand() {
-    state.handRaised = !state.handRaised;
-    updateControlUI();
-    if (els.localHandBadge) {
-      els.localHandBadge.style.display = state.handRaised ? "flex" : "none";
-    }
-    broadcastChatMessage(state.userName, {
-      type: "hand",
-      handUp: state.handRaised,
-      name: state.userName,
-    });
-    addSystemMessage(state.userName + (state.handRaised ? " raised their hand" : " lowered their hand"));
-    if (state.handRaised) toast("You raised your hand ✋", "success");
-    renderParticipants();
-  }
-
-  function handlePeerHand(peerId, up, name) {
-    const p = state.participants[peerId];
-    if (!p) return;
-    p.handUp = up;
-    const tile = document.querySelector(`.meeting-remote-tile[data-peer="${peerId}"]`);
-    const badge = tile && tile.querySelector(".meeting-hand-badge");
-    if (badge) badge.style.display = up ? "flex" : "none";
-    const who = name || p.name || "Someone";
-    if (up) {
-      addSystemMessage(who + " raised a hand");
-      toast(who + " raised a hand ✋", "");
-    } else {
-      toast(who + " lowered their hand", "success");
-    }
-    renderParticipants();
-  }
-
-  // ─── Participants panel (Teams-style) ──────────────────────────────────
-  function toggleParticipants() {
-    state.participantsOpen = !state.participantsOpen;
-    if (els.participantsPanel) {
-      els.participantsPanel.style.display = state.participantsOpen ? "flex" : "none";
-    }
-    els.container.classList.toggle("participants-open", state.participantsOpen);
-    if (state.participantsOpen && state.chatOpen) {
-      state.chatOpen = false;
-      if (els.chatDrawer) els.chatDrawer.style.display = "none";
-      els.container.classList.remove("chat-open");
-    }
-    updateControlUI();
-    if (state.participantsOpen) {
-      if (els.inviteInput) {
-        els.inviteInput.value = state.roomId ? (window.CodeLeafRoomIds ? CodeLeafRoomIds.inviteUrl(state.roomId) : state.roomId) : "";
-      }
-      if (els.participantSearch) els.participantSearch.value = state.participantSearch;
-      renderParticipants();
-    }
-  }
-
-  function renderParticipants() {
-    if (!els.participantList) return;
-    const peers = Object.keys(state.participants);
-    const total = peers.length + 1;
-    if (els.panelSectionTitle) els.panelSectionTitle.textContent = "In this meeting (" + total + ")";
-    els.participantList.innerHTML = "";
-    const query = (state.participantSearch || "").trim().toLowerCase();
-    const selfVideoOn = state.isCamOn && !!(state.localStream && state.localStream.getVideoTracks().length);
-    if (!query || state.userName.toLowerCase().includes(query)) {
-      els.participantList.appendChild(makeParticipantRow(
-        state.userName,
-        state.isHost ? "Organizer" : "Participant",
-        state.isMicOn,
-        selfVideoOn,
-        state.handRaised,
-        true,
-        null,
-      ));
-    }
-    peers.forEach((pid) => {
-      const p = state.participants[pid];
-      const audioTrack = p.stream && p.stream.getAudioTracks()[0];
-      const micOn = p.micOn !== undefined ? p.micOn : (audioTrack ? audioTrack.enabled !== false : true);
-      const name = p.name || "Peer";
-      if (query && !name.toLowerCase().includes(query)) return;
-      const videoTrack = p.stream && p.stream.getVideoTracks()[0];
-      const videoOn = p.videoOn !== undefined ? p.videoOn : !!(videoTrack && videoTrack.enabled !== false);
-      els.participantList.appendChild(makeParticipantRow(name, "Guest", micOn, videoOn, !!p.handUp, false, pid));
-    });
-    updateChatRecipientOptions();
-  }
-
-  function makeParticipantRow(name, role, micOn, videoOn, handUp, isSelf, peerId) {
-    const row = document.createElement("div");
-    row.className = "meeting-participant-row";
-
-    const avatar = document.createElement("div");
-    avatar.className = "meeting-participant-avatar";
-    avatar.textContent = initials(name);
-
-    const info = document.createElement("div");
-    info.className = "meeting-participant-info";
-    const nm = document.createElement("div");
-    nm.className = "meeting-participant-name";
-    nm.textContent = name + (isSelf ? " (You)" : "");
-    const roleEl = document.createElement("div");
-    roleEl.className = "meeting-participant-role";
-    roleEl.textContent = role;
-    info.appendChild(nm);
-    info.appendChild(roleEl);
-
-    const status = document.createElement("div");
-    status.className = "meeting-participant-status";
-    if (handUp) {
-      const hand = document.createElement("span");
-      hand.className = "meeting-participant-hand";
-      hand.textContent = "✋";
-      status.appendChild(hand);
-    }
-    status.appendChild(makeParticipantMediaIcon("audio", micOn));
-    status.appendChild(makeParticipantMediaIcon("video", videoOn));
-    if (!isSelf && peerId) {
-      const chatBtn = document.createElement("button");
-      chatBtn.className = "meeting-participant-chat";
-      chatBtn.title = "Chat with " + name;
-      chatBtn.setAttribute("aria-label", "Chat with " + name);
-      chatBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a7.5 7.5 0 0 1-8 7.5 8.4 8.4 0 0 1-4-.9L4 20l1.2-3.1A7.2 7.2 0 0 1 4 12a7.5 7.5 0 0 1 8-7.5 7.5 7.5 0 0 1 8 7z"></path></svg>';
-      chatBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        openParticipantChat(peerId, name);
-      });
-      status.appendChild(chatBtn);
-    }
-    // Only the persisted host gets a remove control. The API also verifies the
-    // same role so hiding this button is not the security boundary.
-    if (state.isHost && !isSelf && peerId) {
-      const kickBtn = document.createElement("button");
-      kickBtn.className = "meeting-participant-kick";
-      kickBtn.title = "Remove from meeting";
-      kickBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
-      kickBtn.addEventListener("click", () => kickParticipant(peerId, name));
-      status.appendChild(kickBtn);
-    }
-
-    row.appendChild(avatar);
-    row.appendChild(info);
-    row.appendChild(status);
-    return row;
-  }
-
-  function makeMicOffIcon(className) {
-    const span = document.createElement("span");
-    span.className = className;
-    span.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line><line class="meeting-slash" x1="4" y1="4" x2="20" y2="20"></line></svg>';
-    return span;
-  }
-
-  function updateMicIndicators() {
-    // Self tile label
-    if (els.localTileMic) els.localTileMic.style.display = state.isMicOn ? "none" : "inline-flex";
-    // Remote tile labels
-    Object.keys(state.participants).forEach((pid) => {
-      const p = state.participants[pid];
-      const audioTrack = p.stream && p.stream.getAudioTracks()[0];
-      const micOn = p.micOn !== undefined ? p.micOn : (audioTrack ? audioTrack.enabled !== false : true);
-      const tile = document.querySelector(`.meeting-remote-tile[data-peer="${pid}"]`);
-      if (!tile) return;
-      let mic = tile.querySelector(".meeting-tile-mic");
-      if (!mic) {
-        mic = document.createElement("span");
-        mic.className = "meeting-tile-mic";
-        mic.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line><line class="meeting-slash" x1="4" y1="4" x2="20" y2="20"></line></svg>';
-        const label = tile.querySelector(".meeting-user-label");
-        if (label) label.appendChild(mic);
-      }
-      if (mic) mic.style.display = micOn ? "none" : "inline-flex";
-    });
-  }
-
-  // ─── Emoji reactions ───────────────────────────────────────────────────
-  function sendReaction(emoji) {
-    closeMeetingMenus();
-    showReactionBurst(emoji, null, state.userName);
-    broadcastChatMessage(state.userName, { type: "reaction", emoji: emoji, name: state.userName });
-    recordMeetingEvent("reaction", { from: state.userName, emoji: emoji });
-  }
-
-  function makeParticipantMediaIcon(kind, enabled) {
-    const span = document.createElement("span");
-    span.className = "meeting-participant-media-status " + (enabled ? "is-on" : "is-off");
-    const label = kind === "audio" ? (enabled ? "Microphone on" : "Microphone off") : (enabled ? "Camera on" : "Camera off");
-    span.title = label;
-    span.setAttribute("aria-label", label);
-    span.innerHTML = kind === "audio"
-      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"></path>' + (enabled ? "" : '<path class="meeting-slash" d="M4 4l16 16"></path>') + '</svg>'
-      : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10l4.5-2.5v9L15 14"></path><rect x="3" y="6" width="12" height="12" rx="2"></rect>' + (enabled ? "" : '<path class="meeting-slash" d="M4 4l16 16"></path>') + '</svg>';
-    return span;
-  }
-
-  // ─── More actions / Leave menus (Teams-style) ──────────────────────────
-  function toggleMoreMenu() {
-    if (!els.moreMenu) return;
-    const open = els.moreMenu.classList.toggle("open");
-    if (els.moreBtn) els.moreBtn.classList.toggle("active", open);
-    if (els.leaveMenu) els.leaveMenu.classList.remove("open");
-  }
-
-  function toggleLeaveMenu(e) {
-    if (e && e.stopPropagation) e.stopPropagation();
-    if (!els.leaveMenu) return;
-    const open = els.leaveMenu.classList.toggle("open");
-    if (els.moreMenu) els.moreMenu.classList.remove("open");
-    if (els.moreBtn) els.moreBtn.classList.remove("active");
-  }
-
-  function closeMeetingMenus() {
-    if (els.moreMenu) els.moreMenu.classList.remove("open");
-    if (els.moreBtn) els.moreBtn.classList.remove("active");
-    if (els.leaveMenu) els.leaveMenu.classList.remove("open");
-  }
-
-  function showReactionBurst(emoji, peerId, name) {
-    // All reactions pop up in one floating stage at the center-bottom of the
-    // video area (Teams-style), labeled with who sent them.
-    const host = els.videoArea;
-    if (!host) return;
-    let stage = host.querySelector(".meeting-reaction-stage");
-    if (!stage) {
-      stage = document.createElement("div");
-      stage.className = "meeting-reaction-stage";
-      host.appendChild(stage);
-    }
-    const span = document.createElement("span");
-    span.className = "meeting-reaction-burst";
-    const em = document.createElement("span");
-    em.className = "meeting-reaction-emoji";
-    em.textContent = emoji;
-    const nm = document.createElement("span");
-    nm.className = "meeting-reaction-name";
-    nm.textContent = name || (peerId ? "Someone" : "You");
-    span.appendChild(em);
-    span.appendChild(nm);
-    span.style.marginLeft = (Math.random() * 24 - 12) + "px";
-    stage.appendChild(span);
-    // Never let the stage overflow with stale emojis
-    while (stage.children.length > 8) stage.firstElementChild.remove();
-    setTimeout(() => span.remove(), 2400);
-  }
-
-  // ─── Speaking indicator (volume meter per remote peer) ─────────────────
-  function attachVolumeMeter(peerId, stream) {
-    const p = state.participants[peerId];
-    if (!p || p.audioMeter) return;
-    const track = stream.getAudioTracks()[0];
-    if (!track) return;
-    try {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new Ctx();
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      src.connect(analyser);
-      const levels = new Uint8Array(analyser.frequencyBinCount);
-      const timer = setInterval(() => {
-        analyser.getByteFrequencyData(levels);
-        let sum = 0;
-        for (let i = 0; i < levels.length; i++) sum += levels[i];
-        const level = sum / levels.length / 255;
-        const tile = document.querySelector(`.meeting-remote-tile[data-peer="${peerId}"]`);
-        if (tile) tile.classList.toggle("talking", level > 0.05 && track.enabled);
-      }, 200);
-      p.audioMeter = { ctx: ctx, timer: timer };
-      if (ctx.state === "suspended") ctx.resume().catch(() => {});
-    } catch (_) {}
-  }
-
-  function stopVolumeMeter(p) {
-    if (p && p.audioMeter) {
-      clearInterval(p.audioMeter.timer);
-      try { p.audioMeter.ctx.close(); } catch (_) {}
-      p.audioMeter = null;
-    }
-  }
-
-  // ─── Meeting timer ─────────────────────────────────────────────────────
-  let meetingStartTime = 0;
-  let meetingTimer = null;
-
-  function startMeetingTimer() {
-    meetingStartTime = Date.now();
-    if (meetingTimer) clearInterval(meetingTimer);
-    meetingTimer = setInterval(updateMeetingTimer, 1000);
-    updateMeetingTimer();
-  }
-
-  function stopMeetingTimer() {
-    if (meetingTimer) clearInterval(meetingTimer);
-    meetingTimer = null;
-    if (els.timerEl) els.timerEl.textContent = "00:00";
-  }
-
-  function updateMeetingTimer() {
-    if (!els.timerEl) return;
-    const total = Math.max(0, Math.floor((Date.now() - meetingStartTime) / 1000));
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const s = total % 60;
-    const pad = (n) => String(n).padStart(2, "0");
-    els.timerEl.textContent = (h ? pad(h) + ":" : "") + pad(m) + ":" + pad(s);
-  }
-
-  // ─── Fullscreen ────────────────────────────────────────────────────────
-  // Uses the Fullscreen API (document-level) so the OS taskbar is hidden and
-  // the whole app fills the display. The grid is %-based, so it reflows
-  // automatically when the viewport changes.
-  function toggleFullscreen() {
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else if (document.documentElement.requestFullscreen) {
-      document.documentElement.requestFullscreen().catch(() => {
-        toast("Fullscreen is not supported here", "error");
-      });
-    }
-  }
-
-  document.addEventListener("fullscreenchange", () => {
-    const active = !!document.fullscreenElement;
-    if (els.fullscreenBtn) els.fullscreenBtn.classList.toggle("active", active);
-    document.body.classList.toggle("meeting-fullscreen", active);
+    if (mini || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Escape" && panels.current) { event.preventDefault(); panels.close(); return; }
+    if (typing || event.repeat) return;
+    const run = CALL_KEYS[event.key.toLowerCase()];
+    if (run) { event.preventDefault(); run(); }
   });
 
-  // ─── Host: remove participant ─────────────────────────────────────────
-  async function kickParticipant(peerId, name) {
-    if (!peerId) return;
-    if (!state.isHost) {
-      toast("Only the meeting host can remove participants", "error");
-      return;
+  // The meeting screens cover the page, so Tab goes round inside them. The
+  // small window leaves the page usable and does not hold the focus.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+    const exit = $("meeting-exit-screen");
+    const layer = !exit.hidden ? exit : state.inCall ? (stage.view.mini ? null : container) : lobby.screen ? $("meeting-modal") : null;
+    const at = document.activeElement;
+    if (!layer || (at && at !== document.body && !layer.contains(at))) return;
+    const stops = [...layer.querySelectorAll("button, input, select, textarea, a[href], [tabindex='0']")]
+      .filter((node) => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length && getComputedStyle(node).visibility !== "hidden");
+    if (!stops.length) return;
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    if (event.shiftKey ? at === first || at === document.body : at === last || at === document.body) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
     }
-    let response;
-    try {
-      response = await fetch("/api/meeting/remove", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId: state.roomId, peerId: state.peerId, targetPeerId: peerId }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || result.status !== "ok") {
-        toast(result.error || "Unable to remove participant", "error");
-        return;
-      }
-    } catch (_) {
-      toast("Unable to remove participant", "error");
-      return;
-    }
-    // Notify the removed browser after the server has committed the removal.
-    const p = state.participants[peerId];
-    if (p && p.dataConnection && p.dataConnection.open) {
-      try {
-        p.dataConnection.send({ type: "force-leave" });
-      } catch (_) {}
-    }
-    // Clean up locally
-    removeParticipant(peerId);
-    addSystemMessage((name || "Participant") + " was removed from the meeting");
-    toast((name || "Participant") + " removed", "success");
-  }
-  window.MeetingRoom.kickParticipant = kickParticipant;
+  });
 
-  // ─── End meeting ───────────────────────────────────────────────────────
-  function showExitScreen(title, message) {
-    if (!els.exitScreen) return;
-    if (els.exitTitle) els.exitTitle.textContent = title;
-    if (els.exitMessage) els.exitMessage.textContent = message;
-    els.exitScreen.style.display = "flex";
-  }
-
-  function dismissExitScreen() {
-    if (els.exitScreen) els.exitScreen.style.display = "none";
-    if (els.modal) els.modal.classList.remove("active");
-    if (els.container) {
-      els.container.classList.remove("meeting-minimized", "chat-open", "presentation-mode", "screen-share-clean", "focus-mode");
-      els.container.style.inset = "0";
-      els.container.style.width = "";
-      els.container.style.height = "";
-      els.container.style.borderRadius = "";
-      els.container.style.display = "none";
-    }
-    state.meetingMinimized = false;
-    // Return to the actual CodeLeaf welcome view instead of leaving the user
-    // behind an empty meeting layer after the overlay is dismissed.
-    if (typeof window.showView === "function") window.showView("intro");
-    const welcomeButton = document.getElementById("act-welcome");
-    if (welcomeButton) welcomeButton.classList.add("active");
-    window.scrollTo(0, 0);
-  }
-
-  function completeMeetingExit(title, message) {
-    forgetActiveCall();
-    if (document.fullscreenElement && document.exitFullscreen) {
-      document.exitFullscreen().catch(() => {});
-    }
-    document.body.classList.remove("meeting-fullscreen");
-    disconnectPeer();
-    if (els.modal) els.modal.classList.remove("active");
-    if (els.chatDrawer) els.chatDrawer.style.display = "none";
-    state.chatOpen = false;
-    hideStatus();
-    showExitScreen(title, message);
-  }
-
-  function handleMeetingEnded(endedBy) {
-    if (!state.callActive) return;
-    completeMeetingExit(
-      "Meeting ended by the host",
-      "The host ended this meeting for everyone. Thanks for joining CodeLeaf Meeting."
-    );
-    toast("Meeting ended by " + (endedBy || "the host"), "success");
-  }
-
-  async function endMeeting(endForEveryone) {
-    if (!state.callActive && !state.peer) return;
-    closeMeetingMenus();
-
-    if (endForEveryone) {
-      if (!state.isHost) {
-        toast("Only the meeting host can end the meeting for everyone", "error");
-        return;
-      }
-      try {
-        const response = await fetch("/api/meeting/end", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ roomId: state.roomId, peerId: state.peerId }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.status !== "ok") {
-          toast(data.error || "Unable to end the meeting", "error");
-          return;
-        }
-        // Notify connected clients only after the server has committed the
-        // closed state. Clients that miss this message still discover the
-        // same state through the status poll.
-        broadcastChatMessage(null, { type: "meeting-ended", endedBy: state.userName });
-        completeMeetingExit(
-          "Meeting ended by the host",
-      "Thanks for joining CodeLeaf Meeting. The meeting has ended for everyone."
-        );
-      } catch (_) {
-        toast("Unable to end the meeting. Please try again.", "error");
-      }
-      return;
-    }
-
-    notifyMeetingLeave();
-    completeMeetingExit(
-      "Thanks for joining CodeLeaf Meeting",
-      "You have left the meeting. We hope to see you again soon."
-    );
-    toast("You left the meeting", "success");
-  }
-
-  window.MeetingRoom.dismissExitScreen = dismissExitScreen;
-  if (els.exitReturnBtn) els.exitReturnBtn.addEventListener("click", dismissExitScreen);
-
-  window.MeetingRoom.endMeeting = endMeeting;
-
-  // ─── Keyboard shortcuts ────────────────────────────────────────────────
-  function onGlobalKeydown(e) {
-    // Browser/application shortcuts must keep their native meaning. In
-    // particular Ctrl/Cmd+C copies selected text; it must never open chat.
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    // Don't trigger if typing in an input
-    if (
-      e.target &&
-      (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable)
-    ) {
-      // Allow Enter in chat input to send (handled separately)
-      if (e.target === els.chatInput) return;
-      return;
-    }
-
-    if (!state.callActive) {
-      if (e.key === "m" || e.key === "M") {
-        toggleMeeting();
-        e.preventDefault();
-      }
-      return;
-    }
-
-    switch (e.key.toLowerCase()) {
-      case "m":
-        toggleMic();
-        e.preventDefault();
-        break;
-      case "v":
-        toggleCamera();
-        e.preventDefault();
-        break;
-      case "s":
-        toggleScreenShare();
-        e.preventDefault();
-        break;
-      case "e":
-        toggleEditorShare();
-        e.preventDefault();
-        break;
-      case "c":
-        toggleChat();
-        e.preventDefault();
-        break;
-      case "h":
-        toggleHand();
-        e.preventDefault();
-        break;
-      case "p":
-        toggleParticipants();
-        e.preventDefault();
-        break;
-      case "f":
-        toggleFullscreen();
-        e.preventDefault();
-        break;
-      case "escape":
-        if (state.chatOpen) {
-          toggleChat();
-          e.preventDefault();
-        } else if (state.participantsOpen) {
-          toggleParticipants();
-          e.preventDefault();
-        } else if ((els.moreMenu && els.moreMenu.classList.contains("open")) ||
-                   (els.leaveMenu && els.leaveMenu.classList.contains("open"))) {
-          closeMeetingMenus();
-          e.preventDefault();
-        }
-        break;
-    }
-  }
-
-  // ─── Init ──────────────────────────────────────────────────────────────
-  let identityRevealTimer = null;
-  let leaveRevealTimer = null;
-
-  function revealMeetingChrome(event) {
-    if (!els.container || !state.callActive) return;
-    els.container.classList.add("meeting-show-identity");
-    clearTimeout(identityRevealTimer);
-    identityRevealTimer = setTimeout(() => {
-      if (els.container) els.container.classList.remove("meeting-show-identity");
-    }, 1800);
-
-    const rect = els.container.getBoundingClientRect();
-    const nearBottom = event.clientY >= rect.bottom - 132;
-    const nearRight = event.clientX >= rect.right - 340;
-    if (nearBottom && nearRight) {
-      els.container.classList.add("meeting-show-leave");
-      clearTimeout(leaveRevealTimer);
-      leaveRevealTimer = setTimeout(() => {
-        if (els.container) els.container.classList.remove("meeting-show-leave");
-      }, 1800);
-    } else if (!event.target.closest(".meeting-leave-wrap")) {
-      els.container.classList.remove("meeting-show-leave");
-    }
-  }
-
-  function init() {
-    els.chatInput && els.chatInput.addEventListener("keydown", onChatKeydown);
-    document.addEventListener("keydown", onGlobalKeydown);
-    els.chatRecipient && els.chatRecipient.addEventListener("change", (event) => {
-      const peerId = event.target.value || "";
-      if (!peerId) {
-        clearChatTarget();
-        return;
-      }
-      const participant = state.participants[peerId];
-      if (participant) {
-        state.chatTargetPeerId = peerId;
-        state.chatTargetName = participant.name || "Participant";
-        updateChatTargetUI();
-      }
-    });
-    els.participantSearch && els.participantSearch.addEventListener("input", (event) => {
-      state.participantSearch = event.target.value || "";
-      renderParticipants();
-    });
-    els.container && els.container.addEventListener("mousemove", revealMeetingChrome);
-
-    // Draggable self-view + click-to-swap
-    setupLocalTileInteractions();
-
-    // Close the More / Leave menus when clicking anywhere outside them
-    document.addEventListener("click", (e) => {
-      if (els.moreMenu && els.moreMenu.classList.contains("open") && !e.target.closest(".meeting-more-wrap")) {
-        closeMeetingMenus();
-      }
-      if (els.leaveMenu && els.leaveMenu.classList.contains("open") && !e.target.closest(".meeting-leave-wrap")) {
-        closeMeetingMenus();
-      }
-    });
-
-    // Enter key in join form
-    els.roomIdInput && els.roomIdInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") joinMeeting();
-    });
-    els.userNameInput && els.userNameInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        els.roomIdInput.focus();
-      }
-    });
-
-    // Enter key in create form
-    els.createNameInput && els.createNameInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        if (els.createTitleInput) els.createTitleInput.focus();
-      }
-    });
-    els.createTitleInput && els.createTitleInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        createMeeting();
-      }
-    });
-    els.createRoomInput && els.createRoomInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") createMeeting();
-    });
-
-    // Invite URLs arrive at the SPA's welcome view. Open the Join Meeting
-    // flow automatically and preserve the room ID from the URL.
-    openInviteJoin();
-  }
-
-  // Auto-init when DOM ready
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
-
-  return {
-    toggleMeeting,
-    closeMeeting,
-    showChoiceScreen,
-    showCreateScreen,
-    showJoinScreen,
-    createMeeting,
-    joinMeeting,
-    generateRoomId,
-    copyRoomId,
-    openOthers,
-    closeOthers,
-    othersPage,
-    toggleMic,
-    toggleCamera,
-    toggleScreenShare,
-    toggleEditorShare,
-    toggleChat,
-    sendChatMessage,
-    endMeeting,
-    toggleHand,
-    sendReaction,
-    toggleFullscreen,
-    exitSpotlight,
-    toggleParticipants,
-    toggleMoreMenu,
-    toggleLeaveMenu,
-    copyRoomLink,
-    clearChatTarget,
-    openParticipantChat,
-    tryResume,
+  // ─── Wiring ────────────────────────────────────────────────────────────
+  const COMMANDS = {
+    mic: toggleMic, cam: toggleCamera, hand: toggleHand, mini: minimizeMeeting, restore: restoreMeeting,
+    chat: () => panels.toggle("chat"), people: () => panels.toggle("people"), info: () => panels.toggle("info"),
+    react: (button) => openMenu(button, "Reactions", [{ node: reactionRow() }]),
+    view: openViewMenu, more: openMoreMenu, share: openShareMenu, "stop-share": stopShare,
+    "cam-menu": (button) => openDeviceMenu(button, ["cam"]), "mic-menu": (button) => openDeviceMenu(button, ["mic", "speaker"]),
+    leave: () => endMeeting(false), "leave-menu": openLeaveMenu, "close-panel": () => panels.close(),
+    "copy-link": copyInvite, "copy-room": () => copyWithNotice(formatRoom(state.roomId), "Room ID copied."),
+    "ask-mute-all": () => askToMute(),
   };
+  container.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-mt]");
+    if (button) COMMANDS[button.dataset.mt](button);
+  });
+
+  const invited = queryRoom();
+  if (invited) setTimeout(() => showJoinScreen(invited));
+  setTimeout(offerReturn, 600);
+
+  // Also used by routes.js (window.MeetingRoom), which adds the page address
+  // to the ways in; the buttons in the shell use this object without it.
+  const publicApi = {
+    toggleMeeting, closeMeeting, showChoiceScreen, showCreateScreen, showJoinScreen, openInvite, tryResume,
+    generateRoomId: lobby.generateRoomId, minimizeMeeting, restoreMeeting,
+  };
+  window.MeetingRoom = Object.assign({}, publicApi);
+  return publicApi;
 })();

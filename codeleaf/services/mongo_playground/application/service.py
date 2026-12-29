@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
+from codeleaf.common import progress
 from codeleaf.common.errors import NotFound, ValidationFailed
 from codeleaf.common.events import EventBus
 from codeleaf.contracts.datasets import DatasetCatalog
@@ -68,6 +70,7 @@ class MongoPlaygroundService:
             self._events.publish(MongoQueryExecuted(collections=(), ok=False))
             raise
         names = parsed.referenced_collections()
+        progress.report(0.15, "Reading the collections", ", ".join(names), "prepare")
         collections = self._collections_for(parsed, self._decode_custom(custom_collections or {}))
         try:
             result = self._engine.run_parsed(parsed, collections, limit=limit, extended_json=extended_json)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from codeleaf.app.testing import Harness
+from codeleaf.common.ratelimit import RateLimiter
 
 QUERIES = "/api/v1/sql/queries"
 
@@ -78,5 +79,6 @@ def test_sql_errors_are_400(harness: Harness) -> None:
 
 def test_queries_are_rate_limited() -> None:
     harness = Harness(services=["datasets", "sql_playground"], settings={"rate_limits_enabled": True})
+    harness.container.resolve(RateLimiter).update(adaptive={"enabled": False})  # the declared limits, whatever the load
     statuses = [harness.client.post(QUERIES, json={"query": "SELECT 1", "tables": {}}).status_code for _ in range(9)]
     assert statuses.count(200) == 8 and statuses[-1] == 429

@@ -70,7 +70,10 @@ class AccountMeetings(Protocol):
 
 
 class MeetingCatalog(AccountMeetings, Protocol):
-    """Read models for the operations console."""
+    """Read models for the operations console and the platform's join switch."""
+
+    def has_attended(self, room_id: str, account_id: str) -> bool:
+        """Whether the account owns the room, is in it, or was in it before (a reload leaves and rejoins)."""
 
     def list_recent(self, *, before: datetime | None, limit: int, is_open: bool | None = None) -> list[Meeting]:
         """Newest first; ``is_open`` True/False keeps only open / operator-closed rooms."""

@@ -10,6 +10,8 @@ POST   /api/v1/admin/exams/{id}/end      force-end a running exam
 DELETE /api/v1/admin/exams/{id}          purge the exam and its data
 GET    /api/v1/admin/meetings            list (status: open|closed; before|cursor, limit)
 GET    /api/v1/admin/meetings/{id}       room, participants, event log
+GET    /api/v1/admin/meetings/{id}/events            newest stored events (kind, limit) and their counts
+POST   /api/v1/admin/meetings/{id}/participants/{peer}/remove   {"barAccount"?}: take one person out
 POST   /api/v1/admin/meetings/{id}/close close the meeting (kept, closed, until it expires)
 DELETE /api/v1/admin/meetings/{id}       remove the meeting at once
 GET    /api/v1/admin/media/{id}          a stored file's bytes (images open inline)
@@ -22,6 +24,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import StreamingResponse
 
 from codeleaf.common.pagination import clamp_limit
+from codeleaf.services.admin.api.control_schemas import RemovePeerIn
 from codeleaf.services.admin.api.guard import AdminGuard
 from codeleaf.services.admin.api.schemas import TimePageOut
 from codeleaf.services.admin.api.wire import parse_before, to_wire
@@ -86,6 +89,15 @@ def build_meetings_router(meetings: MeetingAdministration, guard: AdminGuard) ->
     @router.get("/{room_id}", dependencies=[Depends(guard.viewer)])
     def meeting_detail(room_id: str) -> dict[str, Any]:
         return to_wire(meetings.detail(room_id))
+
+    @router.get("/{room_id}/events", dependencies=[Depends(guard.viewer)])
+    def meeting_events(room_id: str, kind: str = "", limit: int | None = None) -> dict[str, Any]:
+        return to_wire(meetings.events(room_id, kind=kind[:40], limit=clamp_limit(limit, default=100, maximum=500)))
+
+    @router.post("/{room_id}/participants/{peer_id}/remove", status_code=204)
+    def remove_participant(room_id: str, peer_id: str, body: RemovePeerIn, actor: Operator) -> Response:
+        meetings.remove_participant(actor, room_id, peer_id[:120], bar_account=body.bar_account)
+        return Response(status_code=204)
 
     @router.post("/{room_id}/close", status_code=204)
     def close_meeting(room_id: str, actor: Operator) -> Response:

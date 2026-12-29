@@ -1,4 +1,4 @@
-"""Analytics wiring: indexes from the composition root, and the background executor adapter."""
+"""Analytics wiring: indexes with the first visitor, and the background executor adapter."""
 
 from __future__ import annotations
 
@@ -11,10 +11,12 @@ from codeleaf.services.analytics.infrastructure.background import BackgroundRunn
 from codeleaf.services.analytics.infrastructure.mongo_store import MongoAnalyticsStore
 
 
-def test_register_prepares_the_visitor_indexes() -> None:
+def test_the_first_visitor_creates_the_indexes() -> None:
     harness = Harness(services=["analytics"])
-    indexes = harness.mongo.database("codeleaf_analytics")["visitors"].index_information()
-    assert {"expireAt_ttl", "last_seen"} <= set(indexes)
+    visitors = harness.mongo.database("codeleaf_analytics")["visitors"]
+    assert not visitors.index_information()   # an instance starts without the cluster
+    harness.client.post("/api/v1/analytics/heartbeats", json={"clientId": "visitor-0001"}).raise_for_status()
+    assert {"expireAt_ttl", "last_seen"} <= set(visitors.index_information())
 
 
 def test_building_the_store_does_no_database_work() -> None:

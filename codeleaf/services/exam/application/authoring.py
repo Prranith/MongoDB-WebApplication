@@ -22,11 +22,12 @@ from codeleaf.services.exam.application.access import ExamAccess
 from codeleaf.services.exam.application.ports import ExamEditor
 from codeleaf.services.exam.application.retention import RetentionKeeper
 from codeleaf.services.exam.application.timer import ExamTimer
+from codeleaf.services.exam.domain.errors import ExamEndedError, ExamNotLiveError
 from codeleaf.services.exam.domain.exam import Exam
 from codeleaf.services.exam.domain.lifecycle import ExamStatus, Lifecycle, Operation
 from codeleaf.services.exam.domain.paper import Paper
 from codeleaf.services.exam.domain.schedule import Schedule, SchedulePolicy
-from codeleaf.services.exam.domain.settings import LIVE_EDITABLE, ExamSettings
+from codeleaf.services.exam.domain.settings import LIVE_EDITABLE, ExamSettings, extended
 
 _ALLOCATION_ATTEMPTS = 5
 MAX_TITLE = 120
@@ -51,6 +52,13 @@ class ScheduleRequest:
                         SchedulePolicy.tz_offset(self.tz_offset_minutes), SchedulePolicy.tz_label(self.tz_label))
 
 
+def _title(raw: str) -> str:
+    title = " ".join((raw or "").split())
+    if not 1 <= len(title) <= MAX_TITLE:
+        raise ValidationFailed(f"Title must be 1-{MAX_TITLE} characters", details={"field": "title"})
+    return title
+
+
 class ExamAuthoring:
     """Creates exams (on a reserved or freshly allocated number) and saves their rules and schedule."""
 
@@ -67,9 +75,7 @@ class ExamAuthoring:
     # Creation ---------------------------------------------------------------
     def create(self, principal: Principal, *, title: str, settings: Mapping[str, Any] | None = None,
                room_id: str = "", reservation_token: str = "", schedule: ScheduleRequest | None = None) -> Exam:
-        clean_title = " ".join((title or "").split())
-        if not 1 <= len(clean_title) <= MAX_TITLE:
-            raise ValidationFailed(f"Title must be 1-{MAX_TITLE} characters")
+        clean_title = _title(title)
         now = self._clock.now()
         draft = Exam(room_id="", title=clean_title, mentor_id=principal.user_id,
                      settings=ExamSettings.create(settings), paper=Paper(version=new_id()), created_at=now,
@@ -92,6 +98,26 @@ class ExamAuthoring:
         raise ServiceUnavailable("Could not allocate an exam room number; please try again")
 
     # Rules ------------------------------------------------------------------
+    def rename(self, room_id: str, principal: Principal, title: str) -> Exam:
+        exam = self._access.as_mentor(room_id, principal)
+        self._editor.save_title(exam.room_id, _title(title))
+        return self._access.exam(exam.room_id)
+
+    def extend(self, room_id: str, principal: Principal, minutes: int) -> Exam:
+        """Add time to a timed exam that is running; the booked end moves with it."""
+        exam = self._access.as_mentor(room_id, principal)
+        if exam.status is not ExamStatus.LIVE:
+            raise ExamEndedError() if exam.status is ExamStatus.ENDED else ExamNotLiveError()
+        if not exam.settings.timed:
+            raise Conflict("This exam has no time limit to extend", code="EXAM_NOT_TIMED")
+        if not self._editor.save_settings(exam.room_id, extended(exam.settings, minutes),
+                                          allowed_statuses=(ExamStatus.LIVE,)):
+            raise ExamEndedError()
+        exam = self._access.exam(exam.room_id)
+        self._timer.sync(exam)
+        self._retention.touch(exam, force=True)
+        return exam
+
     def update_settings(self, room_id: str, principal: Principal, changes: Mapping[str, Any]) -> Exam:
         exam = self._access.as_mentor(room_id, principal)
         settings = exam.settings.apply(changes, exam.status)

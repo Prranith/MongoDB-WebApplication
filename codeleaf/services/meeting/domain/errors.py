@@ -40,6 +40,15 @@ class NotHost(Forbidden):
         super().__init__("Only the meeting host can do that")
 
 
+class RemovedFromMeeting(NotFound):
+    """An administrator removed this participant: to them the meeting is gone (their browser leaves the call)."""
+
+    code = "REMOVED_FROM_MEETING"
+
+    def __init__(self) -> None:
+        super().__init__("Meeting not found: an administrator removed you from it")
+
+
 class AccountAlreadyJoined(Forbidden):
     code = "ACCOUNT_ALREADY_JOINED"
 

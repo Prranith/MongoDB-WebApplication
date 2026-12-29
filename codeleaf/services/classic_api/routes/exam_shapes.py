@@ -20,14 +20,21 @@ Stable API (the participant group imports these; keep the signatures):
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 
-from codeleaf.services.classic_api.gateway import ClassicJSONResponse, V1Gateway, V1Reply, relay_cookies
+from codeleaf.services.classic_api.gateway import (
+    ClassicJSONResponse,
+    V1Gateway,
+    V1Reply,
+    classic_stream,
+    relay_cookies,
+    wants_ndjson,
+)
 
 NDJSON = "application/x-ndjson"
 LANGUAGES = ("python", "cpp", "c", "java", "javascript")
@@ -418,13 +425,34 @@ def split_job(job_id: str) -> tuple[str, str]:
     return v1_id, tag
 
 
+def queue_place(job: dict[str, Any]) -> dict[str, Any]:
+    """Where a waiting v1 job stands: ``position`` (jobs ahead) and ``estimatedWaitSeconds``, as far as known."""
+    return {key: job[key] for key in ("position", "estimatedWaitSeconds") if job.get(key) is not None}
+
+
+def is_superseded(status: int, body: Any) -> bool:
+    """Whether a v1 job answer says a newer request replaced the job. Other 409s are failures with their own message."""
+    error = body.get("error") if isinstance(body, dict) else None
+    return status == 409 and isinstance(error, dict) and error.get("code") == "JOB_SUPERSEDED"
+
+
+def limit_facts(error: dict[str, Any]) -> dict[str, Any]:
+    """What a v1 ``RATE_LIMITED`` error says beyond its message, for the classic body.
+
+    ``retryAfter`` (seconds), ``limit`` (``rule``, ``burst``, ``every`` as they are now) and, for limits that
+    follow the load, ``level`` (quiet, normal, busy, very_busy) and ``tightened`` (the load is why).
+    """
+    details = error.get("details") if isinstance(error.get("details"), dict) else {}
+    limit = details.get("limit") if isinstance(details.get("limit"), dict) else {}
+    facts = {"retryAfter": details.get("retryAfter"), "limit": {"rule": details.get("rule", ""), **limit}}
+    return {**facts, **{key: details[key] for key in ("level", "tightened") if key in details}}
+
+
 def classic_job_pending(body: dict[str, Any], tag: str = "") -> dict[str, Any]:
     """A v1 202 ``{"job": {...}}`` as the classic queued answer the UI follows through /api/jobs."""
     job = body.get("job") or {}
-    out = {"status": "queued", "job": job.get("state") or "queued", "jobId": tag_job(job.get("id"), tag)}
-    if job.get("position") is not None:
-        out["position"] = job["position"]
-    return out
+    return {"status": "queued", "job": job.get("state") or "queued", "jobId": tag_job(job.get("id"), tag),
+            **queue_place(job)}
 
 
 # Responses -------------------------------------------------------------------------------------------
@@ -458,9 +486,8 @@ def failure_body(status: int, error: dict[str, Any], messages: dict[str, str] | 
     if status == 401:
         return 401, {"error": "Sign in to continue", "code": "AUTH_REQUIRED"}
     if code == "RATE_LIMITED":
-        details = error.get("details") or {}
         return 429, {"status": "error", "code": "RATE_LIMITED", "error": message, "stderr": message,
-                     "retryAfter": details.get("retryAfter")}
+                     **limit_facts(error)}
     if status == 404 and code in ("NOT_FOUND", "EXAM_NOT_FOUND") and "exam" in message.lower():
         message = (messages or {}).get("EXAM_NOT_FOUND", "'Room not found'")
     if code == "NOT_EXAM_MENTOR":
@@ -500,55 +527,9 @@ async def classic_work(request: Request, path: str, payload: dict[str, Any],
     """POST a v1 work route; answer as classic JSON, or as the classic NDJSON progress stream
     (``{"type":"result","httpStatus":..,"data":..}``) when the browser asked for one."""
     gateway = V1Gateway(request)
-    if NDJSON not in (request.headers.get("accept") or ""):
-        reply = await gateway.call("POST", path, json_body=payload)
-        status, body = work_outcome(reply.status, reply.body, shape, messages, tag)
-        return ClassicJSONResponse(body, status_code=status)
-
-    status, headers, chunks = await gateway.stream("POST", path, json_body=payload, headers={"accept": NDJSON})
-
-    async def lines() -> AsyncIterator[bytes]:
-        yield _line({"type": "progress", "percent": 2, "label": "Request received by the CodeLeaf server",
-                     "stage": "queued"})
-        if NDJSON not in headers.get("content-type", ""):
-            raw = b"".join([chunk async for chunk in chunks])
-            try:
-                body = json.loads(raw or b"null")
-            except ValueError:
-                body = None
-            code, data = work_outcome(status, body, shape, messages, tag)
-            yield _line({"type": "result", "httpStatus": code, "data": data})
-            return
-        buffer = b""
-        async for chunk in chunks:
-            buffer += chunk
-            while b"\n" in buffer:
-                raw, buffer = buffer.split(b"\n", 1)
-                translated = _translate_line(raw, shape, messages, tag)
-                if translated is not None:
-                    yield translated
-        if buffer.strip():
-            translated = _translate_line(buffer, shape, messages, tag)
-            if translated is not None:
-                yield translated
-
-    return StreamingResponse(lines(), media_type=NDJSON,
-                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
-
-
-def _line(item: dict[str, Any]) -> bytes:
-    return (json.dumps(item, separators=(",", ":")) + "\n").encode()
-
-
-def _translate_line(raw: bytes, shape: Callable[[Any], tuple[int, dict[str, Any]]],
-                    messages: dict[str, str] | None, tag: str = "") -> bytes | None:
-    if not raw.strip():
-        return None
-    try:
-        item = json.loads(raw)
-    except ValueError:
-        return None
-    if item.get("type") == "result":
-        code, data = work_outcome(int(item.get("status") or 200), item.get("body"), shape, messages, tag)
-        return _line({"type": "result", "httpStatus": code, "data": data})
-    return raw + b"\n"
+    if wants_ndjson(request):
+        return classic_stream(gateway, path, payload,
+                              lambda status, body: work_outcome(status, body, shape, messages, tag))
+    reply = await gateway.call("POST", path, json_body=payload)
+    status, body = work_outcome(reply.status, reply.body, shape, messages, tag)
+    return ClassicJSONResponse(body, status_code=status)

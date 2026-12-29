@@ -19,6 +19,7 @@ from codeleaf.services.jobs.application.admin_service import JobsAdminService
 from codeleaf.services.jobs.application.drainer import Drainer, WorkerTokens
 from codeleaf.services.jobs.application.execution import HandlerExecutor
 from codeleaf.services.jobs.application.inline import InlineRunner
+from codeleaf.services.jobs.application.pulse import QueuePulse, WaitEstimator
 from codeleaf.services.jobs.application.queue_service import JobQueueService
 from codeleaf.services.jobs.application.registry import HandlerRegistry
 from codeleaf.services.jobs.application.runner import JobRunner
@@ -55,14 +56,16 @@ class Module(ServiceModule):
         runner = JobRunner(repository, MongoSerialLocks(db["locks"]), executor, ctx.clock)
         drainer = Drainer(repository, runner, settings, ctx.clock, WorkerTokens(_instance_id()),
                           enabled=config.run_jobs)
+        pulse = QueuePulse(stores.activity, settings, ctx.clock)
         self._queue = JobQueueService(repository, drainer, InlineRunner(executor, ids, ctx.clock), settings,
-                                      registry, ids, ctx.clock)
+                                      registry, ids, ctx.clock, estimator=WaitEstimator(pulse))
         admin = JobsAdminService(repository, stores.stats, stores.admin, settings, registry, ctx.clock,
                                  drainer=drainer)
 
         ctx.container.provide(JobHandlerRegistry, registry)
         ctx.container.provide(JobQueue, self._queue)
         ctx.container.provide(JobsAdmin, admin)
+        ctx.rate_limiter.observe(pulse)  # the busier the queue, the less room the adaptive limits give
         ctx.rate_limiter.define(POLL_RATE_RULE, RateRule(burst=60, every=0.5, description="Job status polls"))
 
     def routers(self, ctx: ServiceContext):

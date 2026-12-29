@@ -146,3 +146,4 @@ class AuthEvent:
     reason: str = ""
     ip: str = ""
     user_agent: str = ""
+    id: str = ""   # set by the store

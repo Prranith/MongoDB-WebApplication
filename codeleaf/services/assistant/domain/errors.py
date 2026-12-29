@@ -7,6 +7,8 @@ and an HTTP status or short reason, never keys or response bodies.
 
 from __future__ import annotations
 
+import math
+
 from codeleaf.common.errors import PayloadTooLarge, ServiceUnavailable, UpstreamFailed, ValidationFailed
 
 
@@ -14,6 +16,11 @@ from codeleaf.common.errors import PayloadTooLarge, ServiceUnavailable, Upstream
 class EmptyCode(ValidationFailed):
     def __init__(self) -> None:
         super().__init__("Open a file or write code before asking CodeLeaf AI.")
+
+
+class EmptyMessage(ValidationFailed):
+    def __init__(self) -> None:
+        super().__init__("Write a question or a request first.")
 
 
 class CodeTooLarge(PayloadTooLarge):
@@ -35,8 +42,37 @@ class AllProvidersUnavailable(ServiceUnavailable):
 
 
 class ProviderRejected(UpstreamFailed):
-    def __init__(self, attempts: list[str]) -> None:
+    def __init__(self, attempts: list[str], *, status: int = 0, retry_after: float | None = None) -> None:
         super().__init__("AI request failed (" + "; ".join(attempts) + ").", details={"attempts": attempts})
+        self.provider_status = status
+        self.retry_after = retry_after
+
+
+# A conversation turn: the user reads these in the panel, so they say what to do and name no provider.
+class AssistantBusy(ServiceUnavailable):
+    code = "AI_BUSY"
+
+    def __init__(self, retry_after: float | None = None) -> None:
+        wait = max(1, math.ceil(retry_after)) if retry_after else 15
+        super().__init__("CodeLeaf AI is answering many people right now.", details={"retryAfter": wait})
+
+
+class AssistantUnavailable(ServiceUnavailable):
+    code = "AI_UNAVAILABLE"
+
+    def __init__(self) -> None:
+        super().__init__("CodeLeaf AI did not answer. Please try again.")
+
+
+class TooMuchToRead(PayloadTooLarge):
+    code = "AI_FILE_TOO_LARGE"
+
+    def __init__(self) -> None:
+        super().__init__("This file is too long to read at once. Select the part you want help with and ask again.")
+
+
+class TurnCancelled(Exception):
+    """The user pressed Stop or left; nobody is waiting for the answer."""
 
 
 # Provider signals (internal) ------------------------------------------------------
@@ -53,9 +89,10 @@ class ProviderError(Exception):
 class ProviderHttpError(ProviderError):
     """The provider answered with an HTTP error status."""
 
-    def __init__(self, provider: str, status: int) -> None:
+    def __init__(self, provider: str, status: int, *, retry_after: float | None = None) -> None:
         super().__init__(provider, f"HTTP {status}")
         self.status = status
+        self.retry_after = retry_after
 
 
 class ProviderUnavailable(ProviderError):

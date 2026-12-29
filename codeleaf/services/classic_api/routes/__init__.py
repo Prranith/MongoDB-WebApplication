@@ -11,7 +11,8 @@ from importlib import import_module
 from fastapi import APIRouter
 
 #: Route-group modules under this package, mounted in this order.
-GROUPS: tuple[str, ...] = ("playground", "auth_misc", "workspace", "exam_rooms", "exam_participants", "meeting", "admin")
+GROUPS: tuple[str, ...] = ("playground", "auth_misc", "workspace", "exam_rooms", "exam_participants", "meeting",
+                           "assistant", "admin", "admin_control", "platform")
 
 
 def build_routers() -> list[APIRouter]:

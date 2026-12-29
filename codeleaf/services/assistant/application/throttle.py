@@ -28,9 +28,13 @@ class Throttle:
         self._next_start = float("-inf")
 
     @contextmanager
-    def slot(self, provider: str, *, timeout: float) -> Iterator[None]:
-        if not self._slots.acquire(timeout=max(0.0, timeout)):
-            raise ProviderUnavailable(provider, "busy")
+    def slot(self, provider: str, *, timeout: float, on_wait: Callable[[], None] | None = None) -> Iterator[None]:
+        """``on_wait`` is called when every slot is taken, before waiting up to ``timeout`` seconds for one."""
+        if not self._slots.acquire(blocking=False):
+            if on_wait is not None:
+                on_wait()
+            if not self._slots.acquire(timeout=max(0.0, timeout)):
+                raise ProviderUnavailable(provider, "busy")
         try:
             wait = self._reserve_start()
             if wait > 0:

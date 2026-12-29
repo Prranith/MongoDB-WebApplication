@@ -12,7 +12,7 @@ DEFAULT_INSTRUCTION = "Review this code and suggest improvements."
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
 
-def _one_line(value: str, maximum: int, default: str) -> str:
+def one_line(value: str, maximum: int, default: str) -> str:
     cleaned = " ".join(_CONTROL.sub(" ", value or "").split())[:maximum]
     return cleaned or default
 
@@ -34,8 +34,8 @@ class ReviewRequest:
             raise CodeTooLarge(MAX_CODE_CHARS)
         return cls(
             code=code,
-            language=_one_line(language or "", 40, "mongodb"),
-            filename=_one_line(filename or "", 180, "Untitled"),
+            language=one_line(language or "", 40, "mongodb"),
+            filename=one_line(filename or "", 180, "Untitled"),
             instruction=(instruction or "").strip()[:2000] or DEFAULT_INSTRUCTION,
             auto_fix=bool(auto_fix),
         )

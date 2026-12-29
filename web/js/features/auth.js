@@ -1,6 +1,6 @@
 /* CodeLeaf application authentication UI. */
 const Auth = (() => {
-  const state = { user: null, required: false, action: null, mode: 'signin', ready: false, pendingActions: [] };
+  const state = { user: null, required: false, action: null, mode: 'signin', ready: false, pendingActions: [], pendingEmail: '' };
   const $ = id => document.getElementById(id);
   const OTHER_COLLEGE = '__other__';
   let collegeDirectory = [];
@@ -32,8 +32,8 @@ const Auth = (() => {
   }
 
   function refreshCollegeFields() {
-    ['auth', 'profile'].forEach(installCollegeField);
-    ['auth', 'profile'].forEach(prefix => {
+    ['profile'].forEach(installCollegeField);
+    ['profile'].forEach(prefix => {
       const select = $(`${prefix}-college-select`);
       if (!select) return;
       const current = select.value;
@@ -79,130 +79,550 @@ const Auth = (() => {
       const data = await response.json();
       collegeDirectory = Array.isArray(data.colleges) ? data.colleges : [];
       refreshCollegeFields();
-      setMode(state.mode);
       if (state.user) setCollegeValue('profile', state.user.college || '');
     } catch (_) { /* The text input remains available if the directory is unavailable. */ }
   }
 
+  // Sign-in window ---------------------------------------------------------------------------
+  // One dialog with five views. "Confirm email" and "Reset password" are extra editor tabs that
+  // only show while they are needed. Every view is its own <form>, so Enter submits and password
+  // managers see an ordinary sign-in or sign-up form.
+  const PASSWORD_MIN = 10;                       // identity/domain/policies.py: PasswordPolicy
+  const RESEND_WAIT = 30;                        // seconds between two emails to the same person
+  const PENDING_KEY = 'codeleaf-pending-verification';
+  const EMAIL_FIELDS = { signin: 'auth-email', signup: 'auth-signup-email', forgot: 'auth-forgot-email' };
+  const MODES = {
+    signin: { tab: 'auth-tab-signin', title: 'Sign in to CodeLeaf', submit: 'Sign in', busy: 'Signing in…', help: 'account', step: '' },
+    signup: { tab: 'auth-tab-signup', title: 'Create your CodeLeaf account', note: 'We email you a code to confirm your address.', submit: 'Create account', busy: 'Creating account…', help: 'account', step: 'Step 1 of 2: your details' },
+    verify: { tab: 'auth-tab-verify', title: 'Confirm your email', submit: 'Confirm email', busy: 'Checking the code…', help: 'code', step: 'Step 2 of 2: confirm your email' },
+    forgot: { tab: 'auth-tab-password', title: 'Reset your password', note: 'We email a reset link to the address on your account.', submit: 'Send reset link', busy: 'Sending the link…', wait: 'Send again', help: 'link', step: 'Step 1 of 2: get the link' },
+    reset: { tab: 'auth-tab-password', title: 'Choose a new password', submit: 'Set new password', busy: 'Saving…', help: 'link', step: 'Step 2 of 2: new password' },
+  };
+  const view = { busy: false, returnFocus: null, waits: {}, ticker: null, triedCode: '', limited: '', reachable: true };
+
   function overlay() { return $('auth-overlay'); }
-  function setMessage(message, error = false) {
+  function isOpen() { return Boolean(overlay() && !overlay().hidden); }
+  function form(mode = state.mode) { return $(`auth-form-${mode}`); }
+  function submitButton(mode = state.mode) { return form(mode)?.querySelector('[type="submit"]'); }
+
+  function setMessage(message, error = false, link = null) {
     const target = $('auth-message');
-    if (target) { target.textContent = message || ''; target.classList.toggle('error', error); }
+    if (!target) return;
+    target.textContent = message || '';
+    target.classList.toggle('error', Boolean(error));
+    if (message && link) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'au-link'; button.textContent = link.label; button.onclick = link.run;
+      target.append(' ', button);
+    }
+  }
+
+  function setFieldError(id, message) {
+    const input = $(id);
+    const field = input?.closest('.au-field');
+    if (!field) return;
+    let note = $(`${id}-error`);
+    if (!note) {
+      note = document.createElement('p'); note.id = `${id}-error`; note.className = 'au-error';
+      field.appendChild(note);
+      if (input.hasAttribute('aria-describedby')) input.dataset.describedby = input.getAttribute('aria-describedby');
+    }
+    note.textContent = message || '';
+    // A live rule under the field already says it, and turns red with the field.
+    note.hidden = !message || RULE_MESSAGES.includes(message);
+    if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    const described = [input.dataset.describedby, note.hidden ? '' : note.id].filter(Boolean).join(' ');
+    if (described) input.setAttribute('aria-describedby', described); else input.removeAttribute('aria-describedby');
+  }
+
+  function clearErrors(mode) {
+    form(mode)?.querySelectorAll('.au-field input').forEach(input => { if (input.hasAttribute('aria-invalid')) setFieldError(input.id, ''); });
+  }
+
+  const RULE_MESSAGES = [`Use at least ${PASSWORD_MIN} characters.`, 'The passwords do not match.'];
+  // The same rules the server applies (identity/domain/policies.py), checked before sending.
+  const RULES = {
+    email: value => (!value.trim() ? 'Enter your email address.' : value.trim().length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value.trim()) ? 'Enter a valid email address, like you@example.com.' : ''),
+    name: value => (value.trim().length < 2 ? 'Enter your full name (at least 2 characters).' : ''),
+    college: value => (value.trim().length < 2 ? 'Choose your college, or type its name.' : ''),
+    password: value => (!value ? 'Enter your password.' : ''),
+    newPassword: value => (value.length < PASSWORD_MIN ? RULE_MESSAGES[0] : value.length > 1024 ? 'Use at most 1024 characters.' : ''),
+    confirm: value => (value !== $('auth-reset-password').value ? RULE_MESSAGES[1] : ''),
+    code: value => (/^\d{6}$/.test(value) ? '' : 'Enter all six digits.'),
+  };
+  const FIELDS = {
+    signin: { 'auth-email': 'email', 'auth-password': 'password' },
+    signup: { 'auth-name': 'name', 'auth-college': 'college', 'auth-signup-email': 'email', 'auth-signup-password': 'newPassword' },
+    verify: { 'auth-otp': 'code' },
+    forgot: { 'auth-forgot-email': 'email' },
+    reset: { 'auth-reset-password': 'newPassword', 'auth-reset-confirm': 'confirm' },
+  };
+
+  function validate(mode) {
+    let first = null;
+    Object.entries(FIELDS[mode]).forEach(([id, rule]) => {
+      const problem = RULES[rule]($(id)?.value || '');
+      setFieldError(id, problem);
+      if (problem && !first) first = $(id);
+    });
+    first?.focus();
+    return !first;
+  }
+
+  /** Put a server message on the field it is about; anything else goes to the message line. */
+  function showError(mode, error) {
+    const message = error.message;
+    const field = [[/already exists|valid email/i, EMAIL_FIELDS[mode]], [/^name must/i, 'auth-name'], [/^college/i, 'auth-college'],
+      [/^password must/i, mode === 'reset' ? 'auth-reset-password' : 'auth-signup-password'],
+      [/incorrect verification|6-digit code/i, 'auth-otp']].find(([pattern, id]) => id && FIELDS[mode][id] && pattern.test(message))?.[1];
+    if (state.mode !== mode) return;
+    setMessage('');
+    if (!field) { setMessage(message, true); return; }
+    setFieldError(field, message);
+    $(field).focus();
+    if (/already exists/i.test(message)) setMessage('Is this you?', false, { label: 'Sign in with this email', run: () => showMode('signin') });
+  }
+
+  // Waiting times: the server's Retry-After, and the pause between two emails.
+  function setWait(name, seconds) {
+    view.waits[name] = Date.now() + seconds * 1000;
+    renderWaits();
+  }
+  function waitLeft(name) { return Math.max(0, Math.ceil(((view.waits[name] || 0) - Date.now()) / 1000)); }
+  function renderWaits() {
+    Object.keys(MODES).forEach(mode => {
+      const button = submitButton(mode);
+      if (!button) return;
+      const left = waitLeft(mode);
+      if (!left && view.limited === mode) { view.limited = ''; if (state.mode === mode) setMessage(''); }
+      const busy = view.busy && state.mode === mode;
+      button.disabled = busy || left > 0;
+      button.textContent = busy ? MODES[mode].busy : left ? `${MODES[mode].wait || 'Try again'} in ${left} s` : MODES[mode].submit;
+    });
+    const resend = $('auth-resend');
+    if (resend) {
+      const left = waitLeft('resend');
+      resend.disabled = view.busy || left > 0;
+      resend.textContent = left ? `Send a new code in ${left} s` : 'Send a new code';
+    }
+    const waiting = Object.keys(view.waits).some(name => waitLeft(name) > 0);
+    if (waiting && !view.ticker) view.ticker = setInterval(renderWaits, 500);
+    if (!waiting && view.ticker) { clearInterval(view.ticker); view.ticker = null; }
+  }
+
+  function setBusy(busy) {
+    view.busy = busy;
+    form()?.setAttribute('aria-busy', String(busy));
+    $('auth-progress').hidden = !busy;
+    overlay().querySelectorAll('[role="tab"], .au-link[data-mode], #auth-forgot').forEach(control => { control.disabled = busy; });
+    renderWaits();
+  }
+
+  /** Run one request for a view: loading state, waiting time after a 429, errors on the right field. */
+  async function submit(mode, work, waitName = mode) {
+    if (view.busy || waitLeft(waitName)) return;
+    setMessage('');
+    setBusy(true);
+    try {
+      await work();
+    } catch (error) {
+      if (error.retryAfter) { setWait(waitName, error.retryAfter); view.limited = waitName; }
+      setBusy(false);                            // before showError: a disabled control cannot take focus
+      showError(mode, error);
+    } finally {
+      if (view.busy) setBusy(false);
+      renderConnection();
+    }
+  }
+
+  // Status bar
+  function renderConnection() {
+    const target = $('auth-connection');
+    if (!target) return;
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    const secure = location.protocol === 'https:';
+    const down = navigator.onLine === false || !view.reachable;
+    const text = navigator.onLine === false ? 'You are offline' : !view.reachable ? 'Server not reachable' : secure ? 'Secure connection' : local ? 'Local server' : 'Connection is not encrypted';
+    const shape = down ? 'M8 5v3.5M8 11v.2M8 2 1.8 13h12.4z' : secure ? 'M4 7.5h8v6H4zM5.5 7.5v-2a2.5 2.5 0 0 1 5 0v2' : 'M2.5 3.5h11v7h-11zM6 13h4M8 10.5V13';
+    target.className = `au-connection${down ? ' is-down' : !secure && !local ? ' is-warn' : ''}`;
+    target.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${shape}"/></svg><span></span>`;
+    target.lastElementChild.textContent = text;
+  }
+  function renderCapsLock(event) {
+    const on = Boolean(event.getModifierState?.('CapsLock'));
+    const target = $('auth-caps');
+    const text = on ? 'Caps Lock is on' : '';
+    if (target && target.textContent !== text) target.textContent = text;
+  }
+
+  // An address waiting for its code survives a reload of this tab.
+  function pendingVerification() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(PENDING_KEY) || 'null');
+      return saved?.email && Date.now() - saved.at < 60 * 60 * 1000 ? saved : null;
+    } catch (_) { return null; }
+  }
+  function rememberPending(email) {
+    try {
+      if (email) sessionStorage.setItem(PENDING_KEY, JSON.stringify({ email, at: Date.now() }));
+      else sessionStorage.removeItem(PENDING_KEY);
+    } catch (_) { /* Private mode: the tab simply does not come back after a reload. */ }
+    state.pendingEmail = email || '';
+  }
+
+  function leaveResetLink() {
+    if (new URLSearchParams(location.search).has('reset')) history.replaceState({}, '', location.pathname);
   }
 
   function setMode(mode) {
-    const collegeField = $('auth-college-field');
-    const collegeInput = $('auth-college');
-    const collegeSelect = $('auth-college-select');
-    const collegeOther = $('auth-college-other');
-    const syncCollege = visible => {
-      if (collegeField) collegeField.hidden = !visible;
-      if (collegeInput) { collegeInput.required = !collegeSelect && visible; collegeInput.disabled = !visible; if (!visible) collegeInput.value = ''; }
-      if (collegeSelect) { collegeSelect.required = visible; collegeSelect.disabled = !visible; if (!visible) collegeSelect.value = ''; }
-      if (collegeOther) { collegeOther.disabled = !visible; if (!visible) { collegeOther.value = ''; collegeOther.hidden = true; } }
-    };
-    syncCollege(mode === 'signup');
-    if (mode === 'forgot') {
-      state.mode = 'forgot'; $('auth-title').textContent = 'Reset your CodeLeaf password'; $('auth-subtitle').textContent = 'We will email you a secure password reset link.'; $('auth-email-heading').textContent = 'Enter the email address on your account'; $('auth-name-field').hidden = true; $('auth-otp-field').hidden = true; $('auth-password').closest('.auth-field').hidden = true; $('auth-reset-fields').hidden = true; $('auth-submit').textContent = 'Send reset link'; $('auth-submit').onclick = sendResetLink; $('auth-mode-toggle').textContent = 'Back to sign in'; $('auth-mode-toggle').onclick = () => setMode('signin'); $('auth-forgot').hidden = true; return;
+    const next = MODES[mode] ? mode : 'signin';
+    const typed = $(EMAIL_FIELDS[state.mode])?.value.trim();
+    if (state.mode === 'reset' && next !== 'reset') leaveResetLink();
+    state.mode = next;
+    const spec = MODES[next];
+    if (typed) Object.values(EMAIL_FIELDS).forEach(id => { $(id).value = typed; });
+    Object.keys(MODES).forEach(name => { if (form(name)) form(name).hidden = name !== next; });
+    clearErrors(next);
+    setMessage('');
+    const password = next === 'forgot' || next === 'reset';
+    $('auth-tab-verify').hidden = next !== 'verify' && !state.pendingEmail;
+    $('auth-tab-password').hidden = !password;
+    if (password) $('auth-tab-password').dataset.mode = next;
+    overlay().querySelectorAll('[role="tab"]').forEach(tab => {
+      const selected = tab.id === spec.tab;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    });
+    $('auth-panel').setAttribute('aria-labelledby', spec.tab);
+    $('auth-panel').scrollTop = 0;
+    $('auth-title').textContent = spec.title;
+    const note = $('auth-subtitle');
+    note.textContent = spec.note || '';
+    if (next === 'verify') {
+      const address = document.createElement('strong'); address.textContent = state.pendingEmail;
+      const change = document.createElement('button');
+      change.type = 'button'; change.className = 'au-link'; change.textContent = 'Change email';
+      change.onclick = () => { showMode('signup'); $('auth-signup-email').select(); };
+      note.append('Enter the six-digit code we sent to ', address, '. ', change);
     }
-    if (mode === 'reset') {
-      state.mode = 'reset'; $('auth-title').textContent = 'Choose a new password'; $('auth-subtitle').textContent = 'Use a strong password you do not reuse elsewhere.'; $('auth-email-heading').textContent = 'Your reset link is valid for 30 minutes'; $('auth-name-field').hidden = true; $('auth-otp-field').hidden = true; $('auth-password').closest('.auth-field').hidden = true; $('auth-reset-fields').hidden = false; $('auth-submit').textContent = 'Update password'; $('auth-submit').onclick = resetPassword; $('auth-mode-toggle').textContent = 'Back to sign in'; $('auth-mode-toggle').onclick = () => { history.replaceState({}, '', location.pathname); setMode('signin'); }; $('auth-forgot').hidden = true; return;
-    }
-    if (mode === 'verify') {
-      state.mode = 'verify';
-      $('auth-title').textContent = 'Verify your email';
-      $('auth-subtitle').textContent = 'One last step to secure your CodeLeaf account.';
-      $('auth-email-heading').textContent = 'Enter the 6-digit code we sent to your email';
-      $('auth-name-field').hidden = true;
-      $('auth-otp-field').hidden = false;
-      const password = $('auth-password');
-      password.closest('.auth-field').hidden = true;
-      password.required = false;
-      $('auth-submit').textContent = 'Verify email';
-      $('auth-submit').onclick = verifyEmail;
-      $('auth-mode-toggle').textContent = 'Resend code';
-      $('auth-mode-toggle').onclick = resendVerification;
-      return;
-    }
-    state.mode = mode === 'signup' ? 'signup' : 'signin';
-    const signup = state.mode === 'signup';
-    syncCollege(signup);
-    const title = $('auth-title');
-    const nameField = $('auth-name-field');
-    const nameInput = $('auth-name');
-    const otpField = $('auth-otp-field');
-    const passwordField = $('auth-password')?.closest('.auth-field');
-    const submit = $('auth-submit');
-    const toggle = $('auth-mode-toggle');
-    if (title) title.textContent = signup ? 'Create your CodeLeaf account' : 'Sign in to CodeLeaf';
-    const subtitle = $('auth-subtitle');
-    const emailHeading = $('auth-email-heading');
-    if (subtitle) subtitle.textContent = signup ? 'One secure account for your workspace, exams, and meetings.' : 'Welcome back. Sign in to continue securely.';
-    if (emailHeading) emailHeading.textContent = signup ? 'Create your secure CodeLeaf account' : 'Sign in with your CodeLeaf email';
-    if (nameField) nameField.hidden = !signup;
-    if (otpField) otpField.hidden = true;
-    if (passwordField) passwordField.hidden = false;
-    if ($('auth-password')) $('auth-password').required = true;
-    if (nameInput) {
-      nameInput.required = signup;
-      nameInput.disabled = !signup;
-      if (!signup) nameInput.value = '';
-    }
-    if (submit) {
-      submit.textContent = signup ? 'Create account' : 'Sign in';
-      submit.onclick = signup ? register : login;
-    }
-    if (toggle) {
-      toggle.textContent = signup ? 'Use sign in' : 'Create account';
-      toggle.onclick = () => setMode(signup ? 'signin' : 'signup');
-    }
-    if ($('auth-forgot')) $('auth-forgot').hidden = signup;
-    if ($('auth-reset-fields')) $('auth-reset-fields').hidden = true;
+    note.hidden = !note.childNodes.length;
+    overlay().querySelectorAll('[data-help]').forEach(section => { section.hidden = section.dataset.help !== spec.help; });
+    $('auth-step').textContent = spec.step;
+    $('auth-enter-hint').textContent = spec.submit;
+    $('auth-college-list').hidden = true;
+    renderCode();
+    renderRules();
+    renderWaits();
   }
 
-  function open(action, mode = 'signin') {
-    state.action = action || null;
+  /** Switch view for a click: the first empty field takes the focus. */
+  function showMode(mode) {
+    if (view.busy) return;
     setMode(mode);
+    focusForm();
+  }
+  function focusForm() {
+    const inputs = [...(form()?.querySelectorAll('.au-field input') || [])];
+    (inputs.find(input => !input.value) || inputs[inputs.length - 1])?.focus();
+  }
+
+  /** What continues after signing in, in the words of the screen the person came from. */
+  function describeWaiting(resuming) {
+    const invite = window.__CODELEAF_INVITE;
+    const room = invite?.display || invite?.roomId || '';
+    const active = id => Boolean($(id)?.classList.contains('active'));
+    if (resuming && invite?.kind === 'exam') return { title: 'Join the exam', detail: `Room ${room}` };
+    if (resuming && invite?.kind === 'meeting') return { title: 'Join the meeting', detail: `Room ${room}` };
+    if (resuming) {
+      if (/meet/i.test(location.pathname)) return { title: 'Go back to your meeting' };
+      if (/exam|room|leaderboard/i.test(location.pathname)) return { title: 'Go back to your exam' };
+    } else if (active('meeting-modal')) {
+      const joining = $('meeting-screen-join') && $('meeting-screen-join').style.display !== 'none';
+      return joining ? { title: 'Join the meeting', detail: 'The name and room ID you entered are kept.' } : { title: 'Continue with your meeting', detail: 'The details you entered are kept.' };
+    } else if (active('exam-mentor-create-panel')) return { title: 'Continue with your exam room', detail: 'What you entered so far is kept.' };
+    else if (active('exam-student-join-panel')) return { title: 'Join the exam', detail: 'The details you entered are kept.' };
+    else if (active('exam-student-exam-panel')) return { title: 'Go back to your exam' };
+    else if (typeof S !== 'undefined' && S.view === 'ide') return { title: 'Run your code', detail: S.activeFile || '' };
+    return { title: 'Continue where you stopped' };
+  }
+
+  /** `hint` ({title, detail}) says what `action` will do; without it the current screen decides. */
+  function open(action, mode = 'signin', hint = null, resuming = false) {
     const node = overlay();
-    if (node) { node.hidden = false; document.body.classList.add('auth-open'); }
+    if (!node) return;
+    const alreadyOpen = isOpen();
+    state.action = action || null;
+    const waiting = state.action ? hint || describeWaiting(resuming) : null;
+    $('auth-waiting').hidden = !waiting;
+    $('auth-waiting-title').textContent = waiting?.title || '';
+    $('auth-waiting-detail').textContent = waiting?.detail || '';
+    // A second protected action must not wipe a form that is being filled in.
+    if (alreadyOpen && mode === 'signin') return;
+    if (!alreadyOpen) {
+      view.returnFocus = document.activeElement;
+      state.pendingEmail = pendingVerification()?.email || '';
+      node.hidden = false;
+      document.body.classList.add('auth-open');
+      document.addEventListener('keydown', onKeydown, true);
+    }
+    setMode(mode);
+    renderConnection();
     window.WorkspaceAIAssistant?.syncLauncherVisibility?.();
-    setMessage('');
-    $('auth-email')?.focus();
+    focusForm();
   }
 
   function flushPendingActions() {
-    const actions = state.pendingActions.splice(0);
-    if (!actions.length) return;
+    const pending = state.pendingActions.splice(0);
+    if (!pending.length) return;
     if (state.user) {
       close();
-      actions.forEach(action => { try { action(); } catch (_) {} });
+      pending.forEach(({ action }) => { try { action(); } catch (_) {} });
     } else {
       // Keep the most recent protected intent; the auth overlay can only
       // complete one navigation action at a time.
-      open(actions[actions.length - 1]);
+      const last = pending[pending.length - 1];
+      open(last.action, 'signin', last.hint, true);
     }
   }
 
   function close() {
     const node = overlay();
-    if (node) { node.hidden = true; document.body.classList.remove('auth-open'); }
+    if (node && !node.hidden) {
+      node.hidden = true;
+      document.body.classList.remove('auth-open');
+      document.removeEventListener('keydown', onKeydown, true);
+      if (view.returnFocus?.isConnected && view.returnFocus !== document.body) view.returnFocus.focus?.();
+      view.returnFocus = null;
+    }
     window.WorkspaceAIAssistant?.syncLauncherVisibility?.();
   }
 
+  // Keyboard: Escape closes, Tab stays inside, and shortcuts of the page behind stay quiet.
+  function onKeydown(event) {
+    const alertBox = $('app-alert-overlay');
+    if (alertBox && !alertBox.hidden) return;    // an alert on top handles its own keys
+    renderCapsLock(event);
+    if (event.isComposing) return;
+    const key = event.key;
+    if (key === 'Escape') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!$('auth-college-list').hidden) closeColleges(); else close();
+      return;
+    }
+    if (key === 'Tab') {
+      event.preventDefault();
+      const usable = root => [...(root?.querySelectorAll('button, input, a[href]') || [])]
+        .filter(node => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length);
+      // The cookie notice lies over this window, so it stays reachable.
+      const stops = [...usable(overlay()), ...usable(document.querySelector('.cookie-consent'))];
+      const at = stops.indexOf(document.activeElement);
+      const step = event.shiftKey ? -1 : 1;
+      stops[at < 0 ? 0 : (at + step + stops.length) % stops.length]?.focus();
+      return;
+    }
+    const shortcut = (event.ctrlKey || event.metaKey) && ['k', 'b', 's', '`'].includes(key.toLowerCase());
+    if (shortcut || key === 'F1') { event.preventDefault(); event.stopImmediatePropagation(); }
+  }
+
+  function onTabKey(event) {
+    const tabs = [...overlay().querySelectorAll('[role="tab"]')].filter(tab => !tab.hidden && !tab.disabled);
+    const at = tabs.indexOf(event.target);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (at < 0 || to === undefined) return;
+    event.preventDefault();
+    const tab = tabs[(to + tabs.length) % tabs.length];
+    setMode(tab.dataset.mode);
+    tab.focus();
+  }
+
+  // Live password rules
+  function renderRules() {
+    const mark = (list, name, met, text) => {
+      const row = $(list)?.querySelector(`[data-rule="${name}"]`);
+      if (!row) return;
+      row.classList.toggle('is-met', met);
+      if (text) row.querySelector('span').textContent = text;
+    };
+    const length = (list, value) => mark(list, 'length', value.length >= PASSWORD_MIN,
+      value.length && value.length < PASSWORD_MIN ? `At least ${PASSWORD_MIN} characters (${value.length} so far)` : `At least ${PASSWORD_MIN} characters`);
+    const next = $('auth-reset-password')?.value || '';
+    length('auth-signup-rules', $('auth-signup-password')?.value || '');
+    length('auth-reset-rules', next);
+    mark('auth-reset-rules', 'match', Boolean(next) && next === $('auth-reset-confirm').value);
+  }
+
+  // Six-digit code
+  function renderCode() {
+    const input = $('auth-otp');
+    if (!input) return;
+    const cells = overlay().querySelectorAll('.au-otp-cells i');
+    cells.forEach((cell, index) => {
+      cell.textContent = input.value[index] || '';
+      cell.classList.toggle('is-next', index === Math.min(input.value.length, cells.length - 1));
+    });
+  }
+  function enterCode(text) {
+    const input = $('auth-otp');
+    input.value = String(text).replace(/\D/g, '').slice(0, 6);
+    input.setSelectionRange(input.value.length, input.value.length);
+    if (input.hasAttribute('aria-invalid')) setFieldError('auth-otp', '');
+    renderCode();
+    if (input.value.length < 6) view.triedCode = '';
+    else if (input.value !== view.triedCode) verifyEmail();
+  }
+
+  // College search: 1,400 names, so the field filters as you type; any other name is kept as typed.
+  function matchColleges(text) {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = collegeDirectory.filter(name => { const lower = name.toLowerCase(); return words.every(word => lower.includes(word)); });
+    const start = text.trim().toLowerCase();
+    return found.sort((a, b) => Number(b.toLowerCase().startsWith(start)) - Number(a.toLowerCase().startsWith(start)));
+  }
+  function openColleges() {
+    const input = $('auth-college'); const list = $('auth-college-list');
+    const typed = input.value.trim();
+    const found = matchColleges(typed);
+    list.replaceChildren(...found.slice(0, 40).map((name, index) => {
+      const option = document.createElement('div');
+      option.className = 'au-option'; option.id = `auth-college-option-${index}`; option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', 'false'); option.textContent = name;
+      return option;
+    }));
+    if (found.length > 40 || !found.length) {
+      const note = document.createElement('div'); note.className = 'au-list-note';
+      note.textContent = found.length ? `${found.length - 40} more. Keep typing to narrow the list.` : 'No match in our list. You can keep the name you typed.';
+      list.appendChild(note);
+    }
+    const show = collegeDirectory.length > 0;
+    list.hidden = !show; list.scrollTop = 0;
+    input.setAttribute('aria-expanded', String(show));
+    input.removeAttribute('aria-activedescendant');
+    $('auth-college-hint').hidden = true;
+  }
+  function closeColleges() {
+    const input = $('auth-college');
+    $('auth-college-list').hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    const typed = input.value.trim();
+    const known = collegeDirectory.find(name => name.toLowerCase() === typed.toLowerCase());
+    if (known) input.value = known;
+    $('auth-college-hint').hidden = !typed || Boolean(known) || !collegeDirectory.length;
+  }
+  function chooseCollege(name) {
+    $('auth-college').value = name;
+    setFieldError('auth-college', '');
+    closeColleges();
+  }
+  function onCollegeKey(event) {
+    const list = $('auth-college-list');
+    const options = [...list.querySelectorAll('.au-option')];
+    const at = options.findIndex(option => option.getAttribute('aria-selected') === 'true');
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.hidden) { openColleges(); return; }
+      if (!options.length) return;
+      const next = at < 0 ? (event.key === 'ArrowDown' ? 0 : options.length - 1) : (at + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+      options.forEach((option, index) => option.setAttribute('aria-selected', String(index === next)));
+      options[next].scrollIntoView({ block: 'nearest' });
+      event.target.setAttribute('aria-activedescendant', options[next].id);
+    } else if (event.key === 'Enter' && !list.hidden && at >= 0) {
+      event.preventDefault();
+      chooseCollege(options[at].textContent);
+    }
+  }
+
+  function mountPasswordToggle(input) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'au-peek'; button.setAttribute('aria-label', 'Show password');
+    button.setAttribute('aria-pressed', 'false'); button.setAttribute('aria-controls', input.id); button.title = 'Show password';
+    const eye = '<path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.9"/>';
+    button.innerHTML = `<svg class="au-peek-on" viewBox="0 0 16 16" aria-hidden="true">${eye}</svg><svg class="au-peek-off" viewBox="0 0 16 16" aria-hidden="true">${eye}<path d="m3 13 10-10"/></svg>`;
+    button.onclick = () => showPassword(input, input.type === 'password');
+    input.parentNode.appendChild(button);
+  }
+  function showPassword(input, shown) {
+    const button = input.parentNode.querySelector('.au-peek');
+    input.type = shown ? 'text' : 'password';
+    button.setAttribute('aria-pressed', String(shown));
+    button.title = shown ? 'Hide password' : 'Show password';
+  }
+  function clearSecrets() {
+    overlay().querySelectorAll('.au-secret input').forEach(input => { input.value = ''; showPassword(input, false); });
+    $('auth-otp').value = '';
+    view.triedCode = '';
+    renderCode(); renderRules();
+  }
+
+  function mountWindow() {
+    const node = overlay();
+    if (!node) return;
+    const send = { signin: login, signup: register, verify: verifyEmail, forgot: sendResetLink, reset: resetPassword };
+    Object.entries(send).forEach(([mode, run]) => form(mode).addEventListener('submit', event => { event.preventDefault(); run(); }));
+    node.querySelectorAll('[data-mode]').forEach(control => control.addEventListener('click', () => {
+      if (control.getAttribute('aria-selected') !== 'true') showMode(control.dataset.mode);
+    }));
+    node.querySelector('[role="tablist"]').addEventListener('keydown', onTabKey);
+    node.querySelectorAll('.au-secret input').forEach(mountPasswordToggle);
+    $('auth-resend').addEventListener('click', resendVerification);
+    // A corrected field drops its error; a finished email address is checked on the way out.
+    node.addEventListener('input', event => {
+      const rule = FIELDS[state.mode][event.target.id];
+      if (rule && event.target.hasAttribute('aria-invalid') && event.target.id !== 'auth-otp') setFieldError(event.target.id, RULES[rule](event.target.value));
+      renderRules();
+    });
+    node.addEventListener('focusout', event => {
+      // Only on the way to another field: an error line appearing under a click would move the button away.
+      if (FIELDS[state.mode][event.target.id] !== 'email' || !event.target.value.trim() || !event.relatedTarget?.matches?.('input')) return;
+      const problem = RULES.email(event.target.value);
+      if (problem) setFieldError(event.target.id, problem);
+    });
+    node.addEventListener('keyup', renderCapsLock);
+    node.addEventListener('mousedown', renderCapsLock);
+    const code = $('auth-otp');
+    code.addEventListener('input', () => enterCode(code.value));
+    code.addEventListener('paste', event => { event.preventDefault(); enterCode(event.clipboardData?.getData('text') || ''); });
+    ['focus', 'click', 'keyup'].forEach(type => code.addEventListener(type, () => code.setSelectionRange(code.value.length, code.value.length)));
+    const college = $('auth-college'); const list = $('auth-college-list');
+    college.addEventListener('input', openColleges);
+    college.addEventListener('click', () => { if (list.hidden) openColleges(); });
+    college.addEventListener('keydown', onCollegeKey);
+    college.addEventListener('blur', closeColleges);
+    list.addEventListener('mousedown', event => event.preventDefault());   // keep the field focused
+    list.addEventListener('click', event => { const option = event.target.closest('.au-option'); if (option) chooseCollege(option.textContent); });
+    ['online', 'offline'].forEach(type => window.addEventListener(type, renderConnection));
+  }
+
   async function sendResetLink() {
-    const email = $('auth-email')?.value.trim();
-    if (!email) { setMessage('Enter your email address.', true); return; }
-    try { setMessage('Sending reset link…'); const data = await request('/api/auth/forgot-password', { email }); setMessage(data.message || 'If an account exists for that email, a reset link has been sent.'); }
-    catch (error) { setMessage(error.message, true); }
+    if (!validate('forgot')) return;
+    await submit('forgot', async () => {
+      const data = await request('/api/auth/forgot-password', { email: $('auth-forgot-email').value.trim() });
+      setWait('forgot', RESEND_WAIT);
+      setMessage(data.message || 'If an account exists for that email, a reset link has been sent.');
+    });
   }
 
   async function resetPassword() {
-    const password = $('auth-reset-password')?.value || ''; const confirm = $('auth-reset-confirm')?.value || ''; const token = new URLSearchParams(location.search).get('reset');
-    if (!token) { setMessage('This reset link is missing or invalid.', true); return; }
-    if (password.length < 10) { setMessage('Password must contain at least 10 characters.', true); return; }
-    if (password !== confirm) { setMessage('Passwords do not match.', true); return; }
-    try { await request('/api/auth/reset-password', { token, newPassword: password }); history.replaceState({}, '', location.pathname); setMode('signin'); $('auth-email').value = ''; setMessage('Password updated. You can now sign in.'); }
-    catch (error) { setMessage(error.message, true); }
+    const token = new URLSearchParams(location.search).get('reset');
+    const askAgain = { label: 'Send a new link', run: () => showMode('forgot') };
+    if (!token) { setMessage('This reset link is missing or invalid.', true, askAgain); return; }
+    if (!validate('reset')) return;
+    await submit('reset', async () => {
+      try {
+        await request('/api/auth/reset-password', { token, newPassword: $('auth-reset-password').value });
+      } catch (error) {
+        if (!/reset link/i.test(error.message)) throw error;
+        setMessage(error.message, true, askAgain);
+        return;
+      }
+      setBusy(false);
+      setMode('signin');
+      $('auth-email').value = '';
+      clearSecrets();
+      setMessage('Password updated. You can now sign in.');
+      focusForm();
+    });
   }
 
   function renderAccount() {
@@ -420,13 +840,23 @@ const Auth = (() => {
   }
 
   async function request(path, payload) {
-    const response = await fetch(path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin', body: JSON.stringify(payload)
-    });
+    let response;
+    try {
+      response = await fetch(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin', body: JSON.stringify(payload)
+      });
+      view.reachable = true;
+    } catch (_) {
+      view.reachable = false;
+      throw new Error('CodeLeaf could not be reached. Check your connection and try again.');
+    }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Authentication request failed.');
-    return data;
+    if (response.ok) return data;
+    const error = new Error(data.error || 'Authentication request failed.');
+    // Whole seconds, rounded down by the server: one more makes sure the next try is let through.
+    if (response.status === 429) error.retryAfter = Math.ceil(Number(data.retryAfter || response.headers.get('Retry-After')) || 10) + 1;
+    throw error;
   }
 
   function completed(data, { newAccount = false } = {}) {
@@ -435,6 +865,8 @@ const Auth = (() => {
     window.dispatchEvent(new CustomEvent('codeleaf:auth-changed', { detail: state.user }));
     close();
     setMessage('');
+    rememberPending('');
+    clearSecrets();
     if (state.action) { const action = state.action; state.action = null; action(); }
     if (newAccount) {
       window.dispatchEvent(new CustomEvent('codeleaf:account-created', { detail: state.user }));
@@ -443,54 +875,61 @@ const Auth = (() => {
 
   async function login() {
     if (!validate('signin')) return;
-    try {
-      setMessage('Signing you in…');
-      completed(await request('/api/auth/login', { email: $('auth-email')?.value, password: $('auth-password')?.value }));
-    } catch (error) { setMessage(error.message, true); }
+    const email = $('auth-email').value.trim();
+    await submit('signin', async () => {
+      try {
+        completed(await request('/api/auth/login', { email, password: $('auth-password').value }));
+      } catch (error) {
+        if (error.retryAfter || !view.reachable) throw error;
+        setBusy(false);
+        if (state.pendingEmail && state.pendingEmail === email.toLowerCase()) {
+          setMessage('This account still needs the code we emailed you.', true, { label: 'Enter the code', run: () => showMode('verify') });
+          return;
+        }
+        setMessage(error.message, true);
+        $('auth-password').focus();
+        $('auth-password').select();
+      }
+    });
   }
 
   async function register() {
     if (!validate('signup')) return;
-    try {
-      setMessage('Creating your secure account…');
-      const data = await request('/api/auth/register', { name: $('auth-name')?.value, college: getCollegeValue('auth'), email: $('auth-email')?.value, password: $('auth-password')?.value });
-      if (data.verificationRequired) {
-        setMode('verify');
-        setMessage('We sent a verification code to your email.');
-        $('auth-otp')?.focus();
-        return;
-      }
-      completed(data, { newAccount: true });
-    } catch (error) { setMessage(error.message, true); }
+    await submit('signup', async () => {
+      const email = $('auth-signup-email').value.trim();
+      const data = await request('/api/auth/register', { name: $('auth-name').value.trim(), college: $('auth-college').value.trim(), email, password: $('auth-signup-password').value });
+      if (!data.verificationRequired) { completed(data, { newAccount: true }); return; }
+      rememberPending(data.email || email.toLowerCase());
+      $('auth-otp').value = ''; view.triedCode = '';
+      setWait('resend', RESEND_WAIT);
+      setBusy(false);
+      showMode('verify');
+    });
   }
 
   async function verifyEmail() {
-    const email = $('auth-email')?.value.trim();
-    const code = $('auth-otp')?.value.trim();
-    if (!email || !/^\d{6}$/.test(code || '')) { setMessage('Enter the 6-digit verification code.', true); return; }
-    try { completed(await request('/api/auth/verify-email', { email, code }), { newAccount: true }); }
-    catch (error) { setMessage(error.message, true); }
+    if (view.busy || waitLeft('verify') || !validate('verify')) return;
+    const code = $('auth-otp').value;
+    view.triedCode = code;
+    await submit('verify', async () => {
+      try {
+        completed(await request('/api/auth/verify-email', { email: state.pendingEmail, code }), { newAccount: true });
+      } catch (error) {
+        if (/incorrect/i.test(error.message)) { $('auth-otp').value = ''; view.triedCode = ''; renderCode(); }
+        throw error;
+      }
+    });
   }
 
   async function resendVerification() {
-    try { await request('/api/auth/resend-verification', { email: $('auth-email')?.value }); setMessage('A new verification code was sent.'); }
-    catch (error) { setMessage(error.message, true); }
-  }
-
-  function validate(mode) {
-    const email = $('auth-email')?.value.trim();
-    const password = $('auth-password')?.value || '';
-    const name = $('auth-name')?.value.trim();
-    const college = getCollegeValue('auth');
-    if (!email || !password || (mode === 'signup' && (!name || !college))) {
-      setMessage(mode === 'signup' ? 'Enter your name, college, email, and password.' : 'Enter your email and password.', true);
-      return false;
-    }
-    if (mode === 'signup' && password.length < 10) {
-      setMessage('Password must contain at least 10 characters.', true);
-      return false;
-    }
-    return true;
+    await submit('verify', async () => {
+      await request('/api/auth/resend-verification', { email: state.pendingEmail });
+      $('auth-otp').value = ''; view.triedCode = '';
+      setFieldError('auth-otp', ''); renderCode();
+      setWait('resend', RESEND_WAIT);
+      setMessage('A new code is on its way. Earlier codes no longer work.');
+      $('auth-otp').focus();
+    }, 'resend');
   }
 
   async function signOut() {
@@ -511,7 +950,7 @@ const Auth = (() => {
 
   function accountAction() {
     if (!state.ready) {
-      state.pendingActions.push(() => { if (state.user) openProfile(); else open(); });
+      state.pendingActions.push({ action: () => { if (state.user) openProfile(); else open(); }, hint: { title: 'Open your profile' } });
       return;
     }
     if (state.user) {
@@ -530,6 +969,7 @@ const Auth = (() => {
   }
 
   async function init() {
+    mountWindow();
     try {
       const response = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
       const data = await response.json();
@@ -575,11 +1015,12 @@ const Auth = (() => {
   }
 
   return {
-    init, open, close, login, register, signOut, accountAction, openProfile, closeProfile, saveProfile, addProfileLink, chooseAvatar, chooseCover, setEditMode, searchProfiles, clearProfileSearch, setMode, forgotPassword: () => setMode('forgot'),
-    require(action) {
+    init, open, close, login, register, signOut, accountAction, openProfile, closeProfile, saveProfile, addProfileLink, chooseAvatar, chooseCover, setEditMode, searchProfiles, clearProfileSearch, setMode, forgotPassword: () => showMode('forgot'),
+    /** Run `action` now, or right after signing in. `hint` ({title, detail}) tells the person what is waiting. */
+    require(action, hint) {
       if (state.user) return action();
-      if (!state.ready) { state.pendingActions.push(action); return; }
-      open(action);
+      if (!state.ready) { state.pendingActions.push({ action, hint }); return; }
+      open(action, 'signin', hint);
     },
     get user() { return state.user; },
   };

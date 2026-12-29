@@ -6,6 +6,8 @@ classic ``/api``: ``{"error": "...", "code": "NOT_FOUND"}`` (see :mod:`.envelope
 
 from __future__ import annotations
 
+import math
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -21,7 +23,7 @@ log = get_logger(__name__)
 def error_response(error: AppError, path: str = "") -> JSONResponse:
     headers = {}
     if isinstance(error, RateLimited):
-        headers["Retry-After"] = str(max(1, round(error.retry_after)))
+        headers["Retry-After"] = str(max(1, math.ceil(round(error.retry_after, 2))))
     wire = error.to_dict()
     body = error_body_for(path, wire["code"], wire["message"], wire.get("details"))
     return JSONResponse(body, status_code=error.status, headers=headers)

@@ -110,7 +110,7 @@ def _retention(clock: FrozenClock, store: _RoomData) -> RetentionKeeper:
 def test_a_join_that_keeps_losing_races_gives_every_seat_back() -> None:
     clock, seats = FrozenClock(), _CountingSeats()
     participation = Participation(_NoMatches(), _AlwaysRaced(), seats, _Access(_exam()), clock,
-                                  _retention(clock, _RoomData()), capacity=10)
+                                  _retention(clock, _RoomData()), None, capacity=10)   # type: ignore[arg-type]
 
     with pytest.raises(Conflict):
         participation.join(ROOM, Principal("student-1", "Asha", "asha@example.com"), JoinForm("Asha", "21A1", "CSE"))

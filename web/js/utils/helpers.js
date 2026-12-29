@@ -153,20 +153,230 @@ window.CodeLeafRoomIds = (function () {
     return `${window.location.origin}/j/${encodeURIComponent(normalize(value))}`;
   }
 
-  // Ask the server to reserve a free ID while streaming its search, so the
-  // create form can show "Creating room…" until the ID is locked in.
-  // Resolves to { roomId, display, token } or null (e.g. not signed in).
-  async function reserve(url, onStep) {
+  // ── Reserving an ID for a create form ────────────────────────────────────
+  // keep() holds one reservation for a screen for as long as the screen needs
+  // it. A temporary failure (offline, slow cold start, server error, rate
+  // limit) is retried with backoff, and at once when the page becomes visible
+  // or online again; an ID is replaced shortly before its reservation runs out;
+  // only a real "not signed in" answer stops, until the user signs in.
+  //
+  //   const ids = CodeLeafRoomIds.keep('/api/exam/new-room-id', {
+  //     active: () => screenIsOpen,       // false: no retries and no renewals
+  //     onChange: state => render(state),
+  //   });
+  //   ids.start();      // the screen opened: shows the held ID or reserves one
+  //   ids.current();    // for the create request: {roomId, token}, both '' when
+  //                     // none is held (the server then picks an ID itself)
+  //   ids.used();       // the room was created: forget it, the next start() reserves again
+  //   ids.retry();      // "Try again" button
+  //   ids.signIn();     // "Sign in" button: opens sign-in, then reserves
+  //
+  // state: { status, roomId, display, token, message, renewed }
+  //   'idle'        nothing asked yet (or used)
+  //   'reserving'   show a loading state
+  //   'ready'       roomId/display/token are set; renewed is true when this ID
+  //                 replaced one whose reservation ran out
+  //   'waiting'     a temporary problem; message says what and when it retries.
+  //                 Creating the room still works.
+  //   'signed-out'  message is "Sign in to get a room ID"
+  const RESERVED_SECONDS = 30 * 60;      // when the server does not say how long
+  const REQUEST_TIMEOUT_MS = 25000;      // a cold start answers well within this
+  const RETRY_SECONDS = [1, 2, 4, 8, 15, 30];
+
+  const newKey = () => (window.crypto && crypto.randomUUID
+    ? crypto.randomUUID() : `room-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+  // One request. Resolves to {id} or to {problem, retryAfter, answered}:
+  // 'signed-out', 'offline', 'network' (no answer), 'busy' (429) or 'server'.
+  async function requestId(url, key) {
+    if (navigator.onLine === false) return { problem: 'offline' };
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const { data } = await ExecProgress.stream(url, {}, {
-        onProgress: event => { if (onStep) onStep(event); }
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Idempotency-Key': key },
+        body: '{}',
+        signal: abort.signal
       });
-      if (data && data.status === 'ok' && data.roomId) {
-        return { roomId: normalize(data.roomId), display: data.display || format(data.roomId), token: data.token || '' };
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.status === 'ok' && data.roomId) {
+        const seconds = Number(data.expiresInSeconds) > 0 ? Number(data.expiresInSeconds) : RESERVED_SECONDS;
+        return { id: {
+          roomId: normalize(data.roomId), display: data.display || format(data.roomId), token: data.token || '',
+          seconds, expiresAt: Date.now() + seconds * 1000
+        } };
       }
-    } catch (_) { /* the server still assigns an ID at creation */ }
+      if (response.status === 401) return { problem: 'signed-out', answered: true };
+      return {
+        problem: response.status === 429 ? 'busy' : 'server', answered: true,
+        retryAfter: Number(data.retryAfter || response.headers.get('Retry-After')) || 0
+      };
+    } catch (_) {
+      return { problem: navigator.onLine === false ? 'offline' : 'network' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const PROBLEMS = {
+    offline: 'You are offline',
+    network: 'The server did not answer',
+    busy: 'The server is busy',
+    server: 'The server could not reserve an ID'
+  };
+
+  function keep(url, { active = () => true, onChange = () => {} } = {}) {
+    const EMPTY = { status: 'idle', roomId: '', display: '', token: '', message: '', renewed: false };
+    let state = EMPTY;
+    let held = null;       // the reservation, while it is usable
+    let run = 0;           // a newer request or a stop makes older answers void
+    let failures = 0;
+    let timer = null;
+    let key = '';
+    let accountId = '';
+    let watching = false;
+    let replaced = false;  // the ID shown before ran out, so the next one is new to the user
+
+    const set = next => { state = { ...EMPTY, ...next }; onChange(state); };
+    const secondsLeft = () => (held ? (held.expiresAt - Date.now()) / 1000 : 0);
+    const isDue = () => secondsLeft() < Math.min(120, held ? held.seconds / 4 : 0);
+    const later = (fn, seconds) => { clearTimeout(timer); timer = setTimeout(fn, seconds * 1000); };
+    const showHeld = () => set({
+      status: 'ready', roomId: held.roomId, display: held.display, token: held.token, renewed: replaced
+    });
+
+    async function request() {
+      const mine = ++run;
+      clearTimeout(timer);
+      if (held && secondsLeft() <= 0) expire();
+      const replacing = held;
+      if (!replacing) set({ status: 'reserving', message: 'Reserving a room ID…' });
+      key = key || newKey();
+      const result = await requestId(url, key);
+      if (mine !== run) return;
+      // Without an answer the same key is sent again, so a reservation the
+      // server did make is returned instead of a second one.
+      if (result.id || result.answered) key = '';
+      if (result.id) {
+        if (replacing) replaced = true;
+        held = result.id;
+        failures = 0;
+        accountId = signedInId();
+        showHeld();
+        later(renew, Math.max(5, held.seconds - Math.min(120, held.seconds / 4)));
+        return;
+      }
+      if (result.problem === 'signed-out') {
+        held = null;
+        set({ status: 'signed-out', message: 'Sign in to get a room ID' });
+        return;
+      }
+      const step = RETRY_SECONDS[Math.min(failures, RETRY_SECONDS.length - 1)];
+      const wait = Math.max(1, Math.ceil(result.retryAfter || step * (0.85 + Math.random() * 0.3)));
+      failures += 1;
+      if (held && secondsLeft() > 5) { later(renew, Math.min(wait, secondsLeft() - 4)); return; }  // still usable
+      if (held) expire();
+      countDown(result.problem, wait);
+    }
+
+    // "Trying again in 4 s": the seconds tick down, then the request is sent.
+    function countDown(problem, seconds) {
+      const offline = problem === 'offline';
+      set({ status: 'waiting', message: offline
+        ? `${PROBLEMS.offline}. An ID is reserved when you reconnect.`
+        : `${PROBLEMS[problem]}. Trying again in ${seconds} s.` });
+      if (offline) return;               // the 'online' event continues
+      later(() => {
+        if (seconds > 1) countDown(problem, seconds - 1);
+        else if (active()) request();
+      }, 1);
+    }
+
+    function renew() {
+      if (active()) request();
+      // A closed screen lets the reservation run out; start() notices.
+    }
+
+    const signedInId = () => String((window.Auth && Auth.user && Auth.user.id) || '');
+
+    function wake() {
+      if (document.hidden || !active()) return;
+      if (state.status === 'waiting') request();
+      else if (state.status === 'ready' && isDue()) request();
+    }
+
+    function dropHeld() { held = null; key = ''; replaced = false; }
+    function expire() { held = null; replaced = true; }
+
+    // A room ID belongs to the account that reserved it.
+    function onAccount(event) {
+      const user = event.detail;
+      if (!user) {
+        run += 1;
+        clearTimeout(timer);
+        dropHeld();
+        if (state.status !== 'idle') set({ status: 'signed-out', message: 'Sign in to get a room ID' });
+        return;
+      }
+      accountId = accountId || String(user.id || '');
+      if (accountId !== String(user.id || '')) { dropHeld(); accountId = String(user.id || ''); }
+      if (state.status === 'idle') return;
+      if (!active()) { if (!held) set({}); return; }
+      if (!held && state.status !== 'reserving') { failures = 0; request(); }
+    }
+
+    function watch() {
+      if (watching) return;
+      watching = true;
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('online', wake);
+      window.addEventListener('codeleaf:auth-changed', onAccount);
+    }
+
+    return {
+      get state() { return state; },
+      start() {
+        watch();
+        if (held && !isDue()) { showHeld(); return; }
+        if (state.status === 'reserving') { onChange(state); return; }
+        failures = 0;
+        request();
+      },
+      current() {
+        return held && secondsLeft() > 5 ? { roomId: held.roomId, token: held.token } : { roomId: '', token: '' };
+      },
+      used() {
+        run += 1;
+        clearTimeout(timer);
+        dropHeld();
+        set({});
+      },
+      retry() { failures = 0; request(); },
+      signIn() {
+        const reserveNow = () => { if (state.status !== 'ready' && state.status !== 'reserving') { failures = 0; request(); } };
+        if (!window.Auth) return;
+        // A user is still shown but the server refused: the session ran out.
+        if (Auth.user) Auth.open(reserveNow); else Auth.require(reserveNow);
+      }
+    };
+  }
+
+  // A single reservation, for callers without a screen to keep up to date.
+  // Resolves to { roomId, display, token }, or null when signed out or after
+  // several failed tries. Forms should use keep().
+  async function reserve(url, onStep) {
+    let key = newKey();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (onStep) onStep({ type: 'progress', percent: 5, stage: 'reserve', label: 'Reserving a room ID…', detail: 'Looking for a free room ID' });
+      const result = await requestId(url, key);
+      if (result.id) return { roomId: result.id.roomId, display: result.id.display, token: result.id.token };
+      if (result.problem === 'signed-out') return null;
+      if (result.answered) key = newKey();
+      await new Promise(resolve => setTimeout(resolve, (result.retryAfter || RETRY_SECONDS[attempt]) * 1000));
+    }
     return null;
   }
 
-  return { normalize, format, isValid, formatInput, inviteUrl, reserve };
+  return { normalize, format, isValid, formatInput, inviteUrl, keep, reserve };
 })();

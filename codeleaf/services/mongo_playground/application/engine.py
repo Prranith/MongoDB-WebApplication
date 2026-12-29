@@ -6,10 +6,13 @@ exams and grading all run queries through it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Any
 
+from codeleaf.common import progress
 from codeleaf.common.clock import Clock
+from codeleaf.common.errors import AppError
 from codeleaf.contracts.query_engines import MongoQueryResult, QueryFailed
 from codeleaf.services.mongo_playground.application.interpreter import QueryInterpreter
 from codeleaf.services.mongo_playground.application.ports import ExecutionTimedOut, QueryExecutor, SandboxFactory
@@ -44,6 +47,14 @@ class MongoPlaygroundEngine:
 
     def parse(self, query: str) -> ParsedQuery:
         """Parse and fully validate a query without running it."""
+        progress.report(0.05, "Checking the MongoDB query", "", "validate")
+        try:
+            return self._parse(query)
+        except AppError as exc:
+            progress.report(1.0, "The query failed", exc.message, "error")
+            raise
+
+    def _parse(self, query: str) -> ParsedQuery:
         if not isinstance(query, str) or not query.strip():
             raise QueryFailed("The query is empty")
         if len(query) > self._limits.max_query_chars:
@@ -60,17 +71,32 @@ class MongoPlaygroundEngine:
     def run_parsed(self, parsed: ParsedQuery, collections: Mapping[str, Sequence[Mapping[str, Any]]], *,
                    limit: int = 100, extended_json: bool = False) -> MongoQueryResult:
         """``extended_json``: documents as relaxed Extended JSON (``{"$oid": ...}``) instead of plain strings."""
+        try:
+            result = self._run_parsed(parsed, collections, limit=limit, extended_json=extended_json)
+        except AppError as exc:
+            progress.report(1.0, "The query failed", exc.message, "error")
+            raise
+        progress.report(1.0, "Execution finished", f"MongoDB sandbox · {result.duration_ms:.0f} ms", "done")
+        return result
+
+    def _run_parsed(self, parsed: ParsedQuery, collections: Mapping[str, Sequence[Mapping[str, Any]]], *,
+                    limit: int, extended_json: bool) -> MongoQueryResult:
         bounded = max(1, min(int(limit), self._limits.max_limit))
         started = self._clock.monotonic()
 
         def work():
-            return self._interpreter.execute(parsed, self._sandboxes.create(collections), bounded)
+            progress.report(0.3, "Loading the documents into a private database",
+                            _count(sum(len(documents) for documents in collections.values()), "document"), "load")
+            sandbox = self._sandboxes.create(collections)
+            progress.report(0.55, "Running the query", f"{parsed.collection}.{parsed.method.name}", "run")
+            return self._interpreter.execute(parsed, sandbox, bounded)
 
         try:
             outcome = self._executor.submit(work, timeout=self._limits.timeout_seconds)
         except ExecutionTimedOut as exc:
             raise QueryFailed(f"The query took too long (over {self._limits.timeout_seconds:g} s) and was stopped. "
                               "Narrow the filter or add a limit.", details={"reason": "timeout"}) from exc
+        progress.report(0.9, "Preparing the result", _count(len(outcome.documents), "document"), "format")
         return MongoQueryResult(
             documents=(ExtendedJsonEncoder() if extended_json else self._encoder).encode_many(outcome.documents),
             operation=outcome.operation,
@@ -79,3 +105,7 @@ class MongoPlaygroundEngine:
             truncated=outcome.truncated,
             translated=self._formatter.format(parsed),
         )
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number:,} {noun}{'' if number == 1 else 's'}"

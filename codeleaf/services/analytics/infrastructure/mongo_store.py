@@ -1,7 +1,7 @@
 """Analytics counters in MongoDB, used when Upstash is not configured.
 
-:func:`prepare_analytics` creates the indexes once from the composition root,
-so building the adapter does no database work.
+The indexes are created with the first visitor written, so building the adapter
+does no database work and an instance starts while the cluster is out of reach.
 """
 
 from __future__ import annotations
@@ -12,18 +12,10 @@ from pymongo import ReturnDocument
 from pymongo.database import Database
 
 from codeleaf.common.clock import utc_from_timestamp
-from codeleaf.common.persistence.mongo import ensure_index, ensure_ttl_index
+from codeleaf.common.persistence.mongo import LazyIndexes
 from codeleaf.services.analytics.domain.model import AnalyticsSnapshot, ClientId, Counter
 
 _TOTALS_ID = "totals"
-
-
-def prepare_analytics(db: Database) -> Database:
-    """Create the ``visitors`` TTL and ``last_seen`` indexes (idempotent) and return the database."""
-    visitors = db["visitors"]
-    ensure_ttl_index(visitors)
-    ensure_index(visitors, [("lastSeen", -1)], name="last_seen")
-    return db
 
 
 class MongoAnalyticsStore:
@@ -38,6 +30,7 @@ class MongoAnalyticsStore:
     def __init__(self, db: Database) -> None:
         self._counters = db["counters"]
         self._visitors = db["visitors"]
+        self._indexes = LazyIndexes(self._visitors, ttl=True, indexes=[([("lastSeen", -1)], {"name": "last_seen"})])
 
     def record_visit(self, client: ClientId, at: float) -> None:
         self.increment(Counter.LAUNCHES)
@@ -64,6 +57,7 @@ class MongoAnalyticsStore:
         )
 
     def _touch(self, client: ClientId, at: float) -> None:
+        self._indexes.ensure()
         seen = utc_from_timestamp(at)
         self._visitors.find_one_and_update(
             {"_id": client.value},

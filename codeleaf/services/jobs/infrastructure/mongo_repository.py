@@ -1,10 +1,10 @@
 """Jobs in MongoDB: every state change is one atomic update.
 
 One adapter per port (interface segregation): ``MongoJobStore`` (JobStore),
-``MongoJobStats`` (JobStatsReader) and ``MongoJobAdmin`` (JobAdminStore). They
-share one ``JobsCollection``, whose indexes are created lazily on first use,
+``MongoJobStats`` (JobStatsReader), ``MongoQueueActivity`` (QueueActivityReader) and
+``MongoJobAdmin`` (JobAdminStore). They share one ``JobsCollection``, whose indexes are created lazily on first use,
 so an unreachable database never blocks start-up (submissions then degrade to
-inline runs). ``open_job_stores`` builds the three over one collection.
+inline runs). ``open_job_stores`` builds them over one collection.
 """
 
 from __future__ import annotations
@@ -19,10 +19,16 @@ from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
 from codeleaf.common.persistence.mongo import IndexSpec, LazyIndexes
-from codeleaf.contracts.jobs import JobState
+from codeleaf.contracts.jobs import JobError, JobState
 from codeleaf.services.jobs.application.ports import DuplicateJob, FinishedSummary
+from codeleaf.services.jobs.domain.estimate import QueueActivity
 from codeleaf.services.jobs.domain.model import RETENTION, Completion, Job
-from codeleaf.services.jobs.infrastructure.documents import completion_update, from_document, to_document
+from codeleaf.services.jobs.infrastructure.documents import (
+    completion_update,
+    error_document,
+    from_document,
+    to_document,
+)
 from codeleaf.services.jobs.infrastructure.errors import store_call
 
 QUEUED, RUNNING = JobState.QUEUED.value, JobState.RUNNING.value
@@ -54,6 +60,11 @@ class JobsCollection:
 
     def __call__(self) -> Collection:
         self._indexes.ensure()
+        return self._collection
+
+    @property
+    def unprepared(self) -> Collection:
+        """The collection without making sure of its indexes: for reads that must stay one round trip."""
         return self._collection
 
 
@@ -207,8 +218,33 @@ class MongoJobStats(_JobsAdapter):
         return [from_document(doc) for doc in cursor]
 
 
+class MongoQueueActivity(_JobsAdapter):
+    """``QueueActivityReader``: one aggregate over the ``claim_order`` and ``recently_finished`` indexes."""
+
+    MAX_TIME_MS = 800
+
+    @store_call
+    def activity(self, *, now: datetime, since: datetime) -> QueueActivity:
+        dead = {"$and": [{"$eq": ["$state", RUNNING]}, {"$lte": ["$leaseUntil", now]}]}  # its worker is gone
+        # Jobs run while their caller waits: an older one was left behind and takes no capacity.
+        left = {"$and": [{"$eq": ["$state", QUEUED]}, {"$lt": ["$availableAt", since]}]}
+        rows = {row["_id"]: row for row in self._jobs.unprepared.aggregate([
+            {"$match": {"$or": [{"state": {"$in": [QUEUED, RUNNING]}}, {"finishedAt": {"$gte": since}}]}},
+            {"$group": {"_id": "$state", "n": {"$sum": {"$cond": [{"$or": [dead, left]}, 0, 1]}},
+                        "run": {"$avg": "$runMs"}, "wait": {"$avg": "$waitMs"}}},
+        ], maxTimeMS=self.MAX_TIME_MS)}
+        done = rows.get(DONE) or {}
+        return QueueActivity(
+            queued=int((rows.get(QUEUED) or {}).get("n", 0)), running=int((rows.get(RUNNING) or {}).get("n", 0)),
+            average_run_ms=_whole(done.get("run")), average_wait_ms=_whole(done.get("wait")))
+
+
+def _whole(value: float | None) -> int | None:
+    return None if value is None else round(value)
+
+
 class MongoJobAdmin(_JobsAdapter):
-    """``JobAdminStore``: operator actions on finished jobs."""
+    """``JobAdminStore``: operator actions on waiting and finished jobs."""
 
     @store_call
     def requeue(self, job_id: str, *, now: datetime, actor: str) -> Job | None:
@@ -222,15 +258,44 @@ class MongoJobAdmin(_JobsAdapter):
         )
         return from_document(doc) if doc else None
 
+    @store_call
+    def cancel(self, job_id: str, *, now: datetime, actor: str, error: JobError) -> Job | None:
+        # No waitMs/runMs: a job that never ran must not count in the averages.
+        doc = self._jobs().find_one_and_update(
+            {"_id": job_id, "state": QUEUED},
+            {"$set": {"state": FAILED, "error": error_document(error), "finishedAt": now, "updatedAt": now,
+                      "expireAt": now + RETENTION, "cancelledBy": actor}},
+            return_document=ReturnDocument.AFTER,
+        )
+        return from_document(doc) if doc else None
+
+    @store_call
+    def ids_in_state(self, state: str, *, kind: str | None, limit: int, newest_first: bool) -> list[str]:
+        query = {"state": state, **({"kind": kind} if kind else {})}
+        order = DESCENDING if newest_first else ASCENDING
+        return [doc["_id"] for doc in self._jobs().find(query, {"_id": 1}).sort("createdAt", order).limit(limit)]
+
+    @store_call
+    def delete_finished(self, *, before: datetime, states: Iterable[str], limit: int) -> int:
+        ended = [doc["_id"] for doc in self._jobs().find(
+            {"finishedAt": {"$lt": before}, "state": {"$in": list(states)}}, {"_id": 1})
+            .sort("finishedAt", ASCENDING).limit(limit)]
+        if not ended:
+            return 0
+        # The state is checked again: a job retried a moment ago must not be deleted.
+        return self._jobs().delete_many({"_id": {"$in": ended}, "state": {"$in": list(states)}}).deleted_count
+
 
 @dataclass(frozen=True)
 class JobStores:
     store: MongoJobStore
     stats: MongoJobStats
     admin: MongoJobAdmin
+    activity: MongoQueueActivity
 
 
 def open_job_stores(collection: Collection) -> JobStores:
-    """The three role adapters over one collection (one index guard)."""
+    """The role adapters over one collection (one index guard)."""
     jobs = JobsCollection(collection)
-    return JobStores(store=MongoJobStore(jobs), stats=MongoJobStats(jobs), admin=MongoJobAdmin(jobs))
+    return JobStores(store=MongoJobStore(jobs), stats=MongoJobStats(jobs), admin=MongoJobAdmin(jobs),
+                     activity=MongoQueueActivity(jobs))

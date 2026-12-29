@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import threading
 
+from codeleaf.common.errors import ServiceUnavailable
 from codeleaf.common.logging import get_logger
 from codeleaf.contracts.room_ids import RoomDirectory, RoomKind
 
 log = get_logger(__name__)
+
+#: How often one directory is asked again before the check counts as failed.
+_LOOKUP_ATTEMPTS = 2
 
 
 class DirectoryRegistry:
@@ -36,16 +40,22 @@ class DirectoryRegistry:
         return None
 
     def is_used(self, room_id: str) -> bool:
-        """True when any owner has the number. A failing directory counts as
-        "used" so a number is never handed out twice because of an outage."""
-        for kind, directory in self._snapshot():
+        """True when any owner has the number.
+
+        Raises :class:`ServiceUnavailable` when an owner cannot be asked: the
+        number is then never handed out, and the caller answers at once
+        instead of trying every other number against the same outage.
+        """
+        return any(self._owns(kind, directory, room_id) for kind, directory in self._snapshot())
+
+    @staticmethod
+    def _owns(kind: RoomKind, directory: RoomDirectory, room_id: str) -> bool:
+        for _ in range(_LOOKUP_ATTEMPTS):
             try:
-                if directory.room_exists(room_id):
-                    return True
+                return directory.room_exists(room_id)
             except Exception:  # noqa: BLE001
                 log.warning("room_directory_failed", kind=kind.value, exc_info=True)
-                return True
-        return False
+        raise ServiceUnavailable("Room numbers cannot be checked right now; please try again shortly.")
 
     def _snapshot(self) -> list[tuple[RoomKind, RoomDirectory]]:
         with self._lock:

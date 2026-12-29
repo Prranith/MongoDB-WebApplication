@@ -3,7 +3,7 @@
 GET  /api/v1/mongo/collections                  practice collections and sizes
 GET  /api/v1/mongo/collections/{name}/schema    inferred field types
 GET  /api/v1/mongo/collections/{name}/sample    a few documents
-POST /api/v1/mongo/queries                      run a mongo-shell query (rate limited)
+POST /api/v1/mongo/queries                      run a mongo-shell query (rate limited; NDJSON progress on request)
 
 ``?format=extended`` on sample and queries returns documents as relaxed Extended
 JSON (``{"$oid": ...}``, ``{"$date": ...}``) instead of plain strings.
@@ -12,10 +12,11 @@ GET  /api/v1/mongo/snippets                     built-in query snippets
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from codeleaf.common.http.deps import rate_limited
 from codeleaf.common.http.schema import PageOut
+from codeleaf.common.http.streaming import stream_response, wants_stream
 from codeleaf.common.ratelimit import RateLimitGate
 from codeleaf.contracts.query_engines import PLAYGROUND_QUERY_RULE
 from codeleaf.services.mongo_playground.api.schemas import (
@@ -53,9 +54,12 @@ def build_router(service: MongoPlaygroundService, limiter: RateLimitGate) -> API
                                                                    extended_json=format == "extended"))
 
     @router.post("/queries", response_model=QueryOut, dependencies=[Depends(rate_limited(limiter, RATE_RULE))])
-    def run_query(body: QueryIn, format: str = _FORMAT) -> QueryOut:  # noqa: A002 - public query parameter name
-        return QueryOut.of(service.run_query(body.query, limit=body.limit, custom_collections=body.collections,
-                                             extended_json=format == "extended"))
+    def run_query(body: QueryIn, request: Request, format: str = _FORMAT):  # noqa: A002 - public query parameter name
+        def work() -> QueryOut:
+            return QueryOut.of(service.run_query(body.query, limit=body.limit, custom_collections=body.collections,
+                                                 extended_json=format == "extended"))
+
+        return stream_response(work) if wants_stream(request) else work()
 
     @router.get("/snippets", response_model=PageOut[SnippetOut])
     def list_snippets() -> PageOut[SnippetOut]:

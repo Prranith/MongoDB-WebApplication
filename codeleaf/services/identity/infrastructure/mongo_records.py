@@ -115,9 +115,17 @@ class MongoAuthEventLog:
             "success": event.success, "reason": event.reason, "ip": event.ip, "userAgent": event.user_agent,
             "createdAt": event.created_at, "expireAt": event.created_at + self._retention})
 
-    def recent(self, *, limit: int, user_id: str | None = None) -> list[AuthEvent]:
+    def recent(self, *, limit: int, user_id: str | None = None, until: datetime | None = None,
+               since: datetime | None = None, kind: str = "", success: bool | None = None) -> list[AuthEvent]:
         query: dict[str, Any] = {"userId": user_ref(user_id)} if user_id else {}
-        cursor = self._events.find(query).sort("createdAt", DESCENDING).limit(limit)
+        window = {op: at for op, at in (("$lte", until), ("$gte", since)) if at is not None}
+        if window:
+            query["createdAt"] = window
+        if kind:
+            query["kind"] = kind
+        if success is not None:
+            query["success"] = success
+        cursor = self._events.find(query).sort([("createdAt", DESCENDING), ("_id", DESCENDING)]).limit(limit)
         return [_to_event(doc) for doc in cursor]
 
 
@@ -129,4 +137,4 @@ def _to_event(doc: dict[str, Any]) -> AuthEvent:
     return AuthEvent(kind=kind, created_at=aware(doc.get("createdAt")),
                      user_id=str(doc["userId"]) if doc.get("userId") else None, success=bool(doc.get("success")),
                      reason=str(doc.get("reason") or ""), ip=str(doc.get("ip") or ""),
-                     user_agent=str(doc.get("userAgent") or ""))
+                     user_agent=str(doc.get("userAgent") or ""), id=str(doc.get("_id") or ""))

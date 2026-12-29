@@ -34,7 +34,7 @@ FUNCTION_DESTINATION = "/api/index.py"
 ORIGINAL_PATH_PARAM = "__codeleaf_path"
 #: Top-level folders whose files get each cache policy (the rest of the root is listed by name).
 _IMMUTABLE_DIRS = ("assets", BUILT_DIR)
-_CODE_DIRS = ("js",)
+_CODE_DIRS = ("js", "css")
 
 
 def shell_file(route_key: str) -> PurePosixPath:
@@ -75,6 +75,7 @@ def vercel_routing(root_files: Iterable[str], *, tail: list[dict[str, Any]] | No
     ] + [
         _header(rf"/{folder}/.*", policies.SHORT) for folder in _CODE_DIRS
     ] + [
+        _header(rf"/{ADMIN_PREFIX}/.*\.js", policies.SHORT),
         _header(r"/site-pages/.*\.css", policies.SHORT),
         _header(r"/site-pages/.*\.html", policies.REVALIDATE, html=True),
         _header(rf"/{SHELL_DIR}/.*", policies.REVALIDATE, html=True),

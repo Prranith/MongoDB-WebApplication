@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from codeleaf.common.clock import iso
 from codeleaf.contracts.jobs import JobContext, JobRejected
 from codeleaf.services.exam.application.payloads import GradeJobPayload, RunJobPayload, RunOp
 from codeleaf.services.exam.application.run_jobs import RunJobHandler
-from codeleaf.services.exam.tests.conftest import CODING, MCQ, ExamWorld
+from codeleaf.services.exam.tests.conftest import CODING, ECHO, RIGHT, ExamWorld
 
 
 @pytest.mark.parametrize("payload", [
@@ -69,11 +70,12 @@ def test_runs_emit_the_same_payloads_as_before(world: ExamWorld) -> None:
                         "templateType": "scratch", "driverCode": "", "stdins": ["1"]}
 
 
-def test_submissions_emit_the_same_payload_as_before(world: ExamWorld) -> None:
-    world.live_exam(MCQ)
+def test_submissions_say_when_the_answer_was_handed_in(world: ExamWorld) -> None:
+    world.live_exam(ECHO)
     student, sid = world.join()
-    student.post(world.url("/submissions"), json={"questionId": "q1", "answer": {"selectedOptions": [1]},
+    student.post(world.url("/submissions"), json={"questionId": "q1", "answer": RIGHT,
                                                   "dryRun": True})
     assert world.jobs.specs[-1].payload == {
         "roomId": world.room, "studentId": sid, "questionId": "q1",
-        "answer": {"selectedOptions": [1], "code": "", "language": "", "query": ""}, "dryRun": True}
+        "answer": {"selectedOptions": [], **RIGHT, "query": ""}, "dryRun": True,
+        "submittedAt": iso(world.clock.now())}

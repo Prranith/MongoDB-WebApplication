@@ -255,3 +255,85 @@ def test_idempotency_scope_uses_the_trusted_forwarded_ip(monkeypatch) -> None:
     assert first.json() == {"value": 1}
     assert other_ip.status_code == 200 and other_ip.json() == {"value": 2}
     assert replay.headers["Idempotent-Replayed"] == "true" and replay.json() == {"value": 1}
+
+
+# Telemetry of requests nobody waits for ------------------------------------------
+def _observed(app, *, leave_after: float | None = None) -> tuple[list[dict], list[object]]:
+    """Run one request through the telemetry middleware, cancelled after ``leave_after`` seconds:
+    (the rows, the threads they were recorded on)."""
+    import asyncio
+    import threading
+
+    from codeleaf.common.http.middleware import RequestTelemetryMiddleware
+
+    recorded, threads = _Recorded(), []
+
+    class Recorder:
+        def record(self, **fields) -> None:
+            threads.append(threading.current_thread())
+            recorded.record(**fields)
+
+    async def nothing(*_args) -> dict:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run() -> None:
+        scope = {"type": "http", "method": "POST", "path": "/api/v1/executions", "headers": [], "state": {}}
+        task = asyncio.create_task(RequestTelemetryMiddleware(app, recorder=Recorder())(scope, nothing, nothing))
+        if leave_after is not None:
+            await asyncio.sleep(leave_after)
+            task.cancel()
+        await asyncio.wait({task})
+
+    asyncio.run(run())
+    return recorded.rows, threads
+
+
+def test_a_caller_that_leaves_before_the_answer_is_not_a_server_error() -> None:
+    import asyncio
+
+    async def slow(_scope, _receive, send) -> None:
+        await asyncio.sleep(5)
+
+    async def streaming(_scope, _receive, send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await asyncio.sleep(5)
+
+    async def broken(_scope, _receive, _send) -> None:
+        raise RuntimeError("boom")
+
+    left = _observed(slow, leave_after=0.05)[0]
+    assert [(r["status"], r["error"].partition(":")[0]) for r in left] == [(499, "CLIENT_CLOSED")]
+    assert [r["status"] for r in _observed(streaming, leave_after=0.05)[0]] == [200]
+    assert [(r["status"], r["error"]) for r in _observed(broken)[0]] == [(500, "INTERNAL")]
+
+
+def test_telemetry_is_recorded_off_the_event_loop() -> None:
+    import threading
+
+    async def fine(_scope, _receive, send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    rows, threads = _observed(fine)
+    assert len(rows) == 1 and threads != [threading.current_thread()]
+
+
+def test_a_stream_is_recorded_with_the_status_of_its_result_line() -> None:
+    from codeleaf.common.errors import AppError
+    from codeleaf.common.http.streaming import _result_line
+
+    class Broken(AppError):
+        status = 500
+        code = "JOB_FAILED"
+
+    def failing() -> None:
+        raise Broken("no grade")
+
+    def recorded(work) -> list[tuple[int, str]]:
+        async def app(_scope, _receive, send) -> None:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": _result_line(work, 200), "more_body": False})
+
+        return [(row["status"], row["error"]) for row in _observed(app)[0]]
+
+    assert recorded(failing) == [(500, "JOB_FAILED: no grade")]
+    assert recorded(lambda: {"error": "text of the program"}) == [(200, "")]

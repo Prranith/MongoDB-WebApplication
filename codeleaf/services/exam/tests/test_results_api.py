@@ -8,20 +8,20 @@ from codeleaf.common.ids import hmac_hex
 from codeleaf.contracts.events import ExamEnded
 from codeleaf.contracts.exam import ExamAdmin, ExamDirectory
 from codeleaf.contracts.proctoring import ViolationCounts
-from codeleaf.services.exam.tests.conftest import CODING, MCQ, ExamWorld
+from codeleaf.services.exam.tests.conftest import CODING, ECHO, MCQ, RIGHT, ExamWorld
 
 PY = {"language": "python"}
 
 
 def _scored_room(world: ExamWorld) -> dict[str, str]:
     """Four students: B=11 (first), A=11 (later), C=2, D=0."""
-    world.live_exam(MCQ, CODING)
+    world.live_exam(ECHO, CODING)
     clients, sids = {}, {}
     for letter, roll in (("A", "21A10"), ("B", "21A2"), ("C", "21A1"), ("D", "21A3")):
         clients[letter], sids[letter] = world.join(f"user-{letter}", name=f"Student {letter}", roll=roll)
-    plan = [("B", "q1", {"selectedOptions": [1]}), ("B", "q2", {"code": "pass", **PY}),
-            ("A", "q1", {"selectedOptions": [1]}), ("A", "q2", {"code": "pass", **PY}),
-            ("C", "q1", {"selectedOptions": [1]})]
+    plan = [("B", "q1", RIGHT), ("B", "q2", {"code": "pass", **PY}),
+            ("A", "q1", RIGHT), ("A", "q2", {"code": "pass", **PY}),
+            ("C", "q1", RIGHT)]
     for letter, qid, answer in plan:
         world.clock.advance(1)
         response = clients[letter].post(world.url("/submissions"), json={"questionId": qid, "answer": answer})
@@ -78,10 +78,10 @@ def test_removed_students_rank_last_with_zero_unless_score_kept(world: ExamWorld
 
 
 def test_leaderboard_is_cached_briefly(world: ExamWorld) -> None:
-    world.live_exam(MCQ)
+    world.live_exam(ECHO)
     student, _ = world.join()
     assert world.mentor.get(world.url("/leaderboard")).json()["items"][0]["score"] == 0
-    student.post(world.url("/submissions"), json={"questionId": "q1", "answer": {"selectedOptions": [1]}})
+    student.post(world.url("/submissions"), json={"questionId": "q1", "answer": RIGHT})
     assert world.mentor.get(world.url("/leaderboard")).json()["items"][0]["score"] == 0
     world.clock.advance(3)
     assert world.mentor.get(world.url("/leaderboard")).json()["items"][0]["score"] == 2
@@ -118,7 +118,7 @@ def test_directory_contract(world: ExamWorld) -> None:
     directory: ExamDirectory = world.harness.container.resolve(ExamDirectory)
     summary = directory.summary(world.room)
     assert summary.status == "live" and summary.participant_count == 4 and summary.question_count == 2
-    assert summary.total_marks == 11 and summary.question_types == ("mcq", "coding")
+    assert summary.total_marks == 11 and summary.question_types == ("coding",)
     assert summary.languages == ("python",)
     assert directory.summary("00000000000") is None
     assert directory.proctoring_policy(world.room).max_fullscreen_exits == 5

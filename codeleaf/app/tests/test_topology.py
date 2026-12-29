@@ -23,13 +23,14 @@ OWNER = {
     "execution": ENGINE, "jobs": ENGINE, "mongo_playground": ENGINE, "sql_playground": ENGINE, "datasets": ENGINE,
     "meeting": COLLAB, "assistant": COLLAB,
     "identity": CORE, "room_registry": CORE, "analytics": CORE, "admin": CORE, "web": CORE,
+    "platform_controls": CORE,
 }
 #: The original API's route groups (codeleaf/services/classic_api/routes/<group>.py).
 CLASSIC_OWNER = {"exam_rooms": EXAM, "exam_participants": EXAM, "workspace": ENGINE, "playground": ENGINE,
-                 "meeting": COLLAB, "auth_misc": CORE, "admin": CORE}
+                 "meeting": COLLAB, "assistant": COLLAB, "auth_misc": CORE, "admin": CORE,
+                 "admin_control": CORE, "platform": CORE}
 #: Routes served elsewhere than their group: they need what another project has.
 EXCEPTIONS = {
-    "/api/ai/editor-assist": COLLAB,  # the assistant
     "/api/admin/queue/drain": ENGINE, "/api/v1/admin/queue/drain": ENGINE,  # runs queued code jobs
     "/api/admin/services": ENGINE, "/api/v1/admin/services": ENGINE,  # reports the code runtimes
 }

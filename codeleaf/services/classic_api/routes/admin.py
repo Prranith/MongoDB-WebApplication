@@ -11,13 +11,13 @@
 | POST   /users/{id}/sign-out            | POST   /users/{id}/sessions/revoke                                 |
 | POST   /users/{id}/status              | PUT    /users/{id}/status                                          |
 | DELETE /users/{id}                     | DELETE /users/{id}                                                 |
-| GET    /exams                          | GET    /exams (room counts included; + /users/{id} per mentor)     |
-| GET    /exams/{id}                     | GET    /exams/{id} + /paper + /media + /jobs (+ mentor)            |
+| GET    /exams                          | GET    /exams (room counts and mentors included)                   |
+| GET    /exams/{id}                     | GET    /exams/{id} + /paper + /media + /jobs                       |
 | GET    /exams/{id}/media/{media_id}    | GET    /exams/{id}/media (ownership) + GET /media/{media_id}       |
 | POST   /exams/{id}/complete            | POST   /exams/{id}/end                                             |
 | DELETE /exams/{id}                     | DELETE /exams/{id}                                                 |
-| GET    /meetings                       | GET    /meetings (+ /meetings/{id} per occupied row, owners)       |
-| GET    /meetings/{id}                  | GET    /meetings/{id} (+ owner and participant accounts)           |
+| GET    /meetings                       | GET    /meetings (owners and participants included)                |
+| GET    /meetings/{id}                  | GET    /meetings/{id}                                              |
 | POST   /meetings/{id}/complete         | POST   /meetings/{id}/close (kept, closed, until it expires)       |
 | DELETE /meetings/{id}                  | DELETE /meetings/{id}                                              |
 | GET    /queue                          | GET    /jobs + /jobs/stats + /queue/settings                       |
@@ -30,9 +30,13 @@
 | POST   /rate-limits                    | PATCH  /rate-limits                                                |
 | GET    /requests                       | GET    /requests/summary + /requests/failures + /requests (pages   |
 |                                        |        scanned until the classic filters fill the page)            |
+| GET    /requests/log                   | GET    /requests (one page of every request, or minStatus)         |
 | GET    /services                       | GET    /services                                                   |
 | GET    /audit                          | GET    /audit                                                      |
 | GET    /settings                       | GET    /auth/session + /queue/settings                             |
+
+The control routes added later (platform switches, edits, bulk changes, events, exports) are in
+``admin_control.py``.
 
 Sign-in bridge: v1 sets the ``codeleaf_admin`` cookie on ``/api/v1/admin``; the classic
 console calls ``/api/admin``, so the relayed cookie's path is rewritten to ``/api/admin``
@@ -56,10 +60,16 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 
 from codeleaf.common.pagination import encode_cursor
-from codeleaf.services.classic_api.gateway import ClassicJSONResponse, V1Gateway, V1Reply, classic_json
+from codeleaf.services.classic_api.gateway import (
+    ClassicJSONResponse,
+    ClosingStreamingResponse,
+    V1Gateway,
+    V1Reply,
+    classic_json,
+)
 from codeleaf.services.classic_api.routes.exam_shapes import (
     CLASSIC_TYPES,
     classic_participant,
@@ -116,6 +126,7 @@ CLASSIC_ROUTES: dict[str, str] = {
     "POST /api/v1/analytics/launches": "/api/analytics/launch",
     "POST /api/v1/analytics/heartbeats": "/api/analytics/heartbeat",
     "GET /api/v1/analytics/summary": "/api/analytics",
+    "POST /api/v1/assistant/turns": "/api/ai/chat",
     "POST /api/v1/assistant/reviews": "/api/ai/editor-assist",
     "POST /api/v1/executions": "/api/sandbox/run",
     "GET /api/v1/executions/health": "/api/sandbox/health",
@@ -347,7 +358,7 @@ def login_error(reply: V1Reply) -> JSONResponse:
 def request_row(row: dict[str, Any], accounts: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """One v1 request-log row in the classic shape (classic path, user id and ip split out)."""
     user_id, ip = subject_parts(row.get("subject", ""))
-    account = (accounts or {}).get(user_id) or {}
+    account = (accounts or {}).get(user_id) or row.get("user") or {}
     method = str(row.get("method") or "")
     route = str(row.get("route") or "")
     error = re.sub(r"^[A-Z][A-Z0-9_]+: ", "", str(row.get("error") or ""))  # the classic body had no code prefix
@@ -415,9 +426,8 @@ def _moment(value: Any) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
-def failure_report(failures: dict[str, Any], log: dict[str, Any], status_filter: str,
-                   accounts: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
-    accounts = {**failure_accounts(failures), **(accounts or {})}
+def failure_report(failures: dict[str, Any], log: dict[str, Any], status_filter: str) -> dict[str, Any]:
+    accounts = failure_accounts(failures)
     by_user = []
     for caller in failures.get("byCaller") or []:
         user_id, _ = subject_parts(caller.get("subject", ""))
@@ -524,7 +534,21 @@ def classic_rules(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def rate_limit_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     return {"enabled": snapshot.get("enabled"), "rules": classic_rules(snapshot),
-            "updatedAt": snapshot.get("updatedAt"), "updatedBy": snapshot.get("updatedBy")}
+            "updatedAt": snapshot.get("updatedAt"), "updatedBy": snapshot.get("updatedBy"),
+            **classic_load(snapshot)}
+
+
+def classic_load(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """How limits follow the load: the settings, the current reading, and each classic rule as it is now."""
+    if "adaptive" not in snapshot:
+        return {}
+    effective = snapshot.get("effective") or {}
+    names = set((snapshot["adaptive"] or {}).get("rules") or [])
+    return {"adaptive": {**snapshot["adaptive"],
+                         "rules": [name for name, (targets, _) in CLASSIC_RULES.items() if targets[0] in names]},
+            "load": snapshot.get("load"),
+            "effective": {name: effective[targets[0]] for name, (targets, _) in CLASSIC_RULES.items()
+                          if targets[0] in effective}}
 
 
 def rate_limit_view(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -545,6 +569,10 @@ def check_rate_limits(body: dict[str, Any]) -> tuple[dict[str, Any], str | None]
         if not isinstance(body["enabled"], bool):
             return {}, "enabled must be true or false"
         patch["enabled"] = body["enabled"]
+    if "adaptive" in body:
+        if body["adaptive"] is not None and not isinstance(body["adaptive"], dict):
+            return {}, "adaptive must be an object"
+        patch["adaptive"] = body["adaptive"]  # its values are checked by v1
     rules: dict[str, Any] = {}
     raw_rules = body.get("rules") or {}
     if not isinstance(raw_rules, dict):
@@ -623,6 +651,10 @@ def live_view(body: dict[str, Any], settings: dict[str, Any] | None) -> dict[str
     }
 
 
+#: Query parameters of ``GET /users`` that go to v1 as they are.
+USER_FILTERS = ("verified", "college", "createdAfter", "createdBefore", "online", "sort")
+
+
 def user_row(row: dict[str, Any]) -> dict[str, Any]:
     item = {key: row.get(key) for key in ("id", "name", "email", "college", "status", "createdAt", "emailVerified",
                                           "providers", "activeSessions", "online", "lastSeenAt", "requests7d",
@@ -636,7 +668,8 @@ def user_row(row: dict[str, Any]) -> dict[str, Any]:
 def user_page(body: dict[str, Any], limit: int) -> dict[str, Any]:
     cursor = body.get("nextCursor")
     return {"items": [user_row(r) for r in body.get("items") or []],
-            "meta": {"limit": limit, "hasMore": bool(cursor), "nextCursor": cursor, "total": body.get("total")}}
+            "meta": {"limit": limit, "hasMore": bool(cursor), "nextCursor": cursor, "total": body.get("total"),
+                     "matched": body.get("matched")}}
 
 
 def user_detail(body: dict[str, Any], user_id: str) -> dict[str, Any]:
@@ -674,11 +707,12 @@ def user_detail(body: dict[str, Any], user_id: str) -> dict[str, Any]:
 
 
 # Shapers: exams --------------------------------------------------------------------------
-def exam_row(summary: dict[str, Any], mentor: dict[str, Any]) -> dict[str, Any]:
+def exam_row(summary: dict[str, Any]) -> dict[str, Any]:
     """One v1 admin exam row (which carries the room's answer and removal counts) as before."""
     return {
         "id": summary.get("roomId"), "title": summary.get("title") or "Untitled",
-        "status": summary.get("status") or "unknown", "mentorId": summary.get("mentorId") or "", "mentor": mentor,
+        "status": summary.get("status") or "unknown", "mentorId": summary.get("mentorId") or "",
+        "mentor": summary.get("mentor") or {},
         "createdAt": summary.get("createdAt"), "startedAt": summary.get("startedAt"), "endedAt": summary.get("endedAt"),
         "scheduledStart": summary.get("scheduledStartAt"), "duration": summary.get("durationMinutes"),
         "questionCount": summary.get("questionCount", 0),
@@ -729,7 +763,7 @@ def exam_telemetry(totals: dict[str, Any]) -> dict[str, Any]:
 
 
 def exam_detail(room_id: str, detail: dict[str, Any], paper: dict[str, Any], media: list[dict[str, Any]],
-                jobs: list[dict[str, Any]], mentor: dict[str, Any]) -> dict[str, Any]:
+                jobs: list[dict[str, Any]]) -> dict[str, Any]:
     exam, settings = detail.get("exam") or {}, detail.get("settings") or {}
     questions = paper.get("questions") or []
     titles = {str(q.get("id")): q.get("title") or q.get("name") or q.get("id") for q in questions}
@@ -760,7 +794,8 @@ def exam_detail(room_id: str, detail: dict[str, Any], paper: dict[str, Any], med
                            "contentType": m.get("mimeType"), "size": m.get("size"), "createdAt": m.get("createdAt"),
                            "url": f"/api/admin/exams/{room_key}/media/{m.get('id')}"})
     return {
-        "room": room, "mentor": mentor, "questions": [classic_question(q, room_key) for q in questions],
+        "room": room, "mentor": detail.get("mentor") or {},
+        "questions": [classic_question(q, room_key) for q in questions],
         "frozenAnswers": {qid: frozen_text(v) for qid, v in (paper.get("frozenAnswers") or {}).items()},
         "participants": [participant_row(p, titles) for p in detail.get("participants") or []],
         "participantPage": {"page": page, "pageSize": size, "total": total, "pages": max(1, -(-total // size))},
@@ -770,8 +805,8 @@ def exam_detail(room_id: str, detail: dict[str, Any], paper: dict[str, Any], med
 
 
 # Shapers: meetings -----------------------------------------------------------------------
-def meeting_row(summary: dict[str, Any], detail: dict[str, Any] | None, owner: dict[str, Any]) -> dict[str, Any]:
-    people = (detail or {}).get("participants") or []
+def meeting_row(summary: dict[str, Any]) -> dict[str, Any]:
+    people, owner = summary.get("participants") or [], summary.get("owner") or {}
     host = next((p.get("name") for p in people if p.get("isHost")), "") or owner.get("name") or ""
     return {"id": summary.get("roomId"), "title": summary.get("title") or "CodeLeaf Meeting", "hostName": host,
             "ownerAccountId": summary.get("ownerAccountId") or "", "owner": owner,
@@ -779,52 +814,31 @@ def meeting_row(summary: dict[str, Any], detail: dict[str, Any] | None, owner: d
             "createdAt": summary.get("createdAt"), "activeAt": summary.get("activeAt"),
             "endedAt": summary.get("endedAt") or "",
             "participantCount": summary.get("participantCount", 0),
-            "participants": [{k: v for k, v in p.items()} for p in people]}
+            "participants": people}
 
 
-def meeting_detail(detail: dict[str, Any], owner: dict[str, Any],
-                   accounts: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    room = {k: v for k, v in detail.items() if k not in {"participants", "events", "title"}}
+def meeting_detail(detail: dict[str, Any]) -> dict[str, Any]:
+    room = {k: v for k, v in detail.items() if k not in {"owner", "participants", "events", "title"}}
     room = {"_id": detail.get("roomId"), **room, "roomTitle": detail.get("title")}
-    participants = [{**p, "account": accounts.get(str(p.get("accountId") or ""), {})}
-                    for p in detail.get("participants") or []]
+    participants = [{**p, "account": p.get("account") or {}} for p in detail.get("participants") or []]
     events = [{"at": e.get("createdAt"), "id": e.get("id"), "payload": e.get("payload"), "peerId": e.get("peerId"),
                "senderName": e.get("senderName"), "type": e.get("kind")}
               for e in reversed(detail.get("events") or [])]
-    return {"room": room, "owner": owner, "participants": participants, "events": events}
+    return {"room": room, "owner": detail.get("owner") or {}, "participants": participants, "events": events}
 
 
 # The router ------------------------------------------------------------------------------
 class Console:
-    """v1 admin calls for one classic request: forwards the console's CSRF header and caches
-    account lookups (mentor and owner names) for the request."""
+    """v1 admin calls for one classic request: forwards the console's CSRF header."""
 
     def __init__(self, request: Request) -> None:
         self.request = request
         self.gateway = V1Gateway(request)
         token = request.headers.get(CSRF_HEADER)
         self._headers = {CSRF_HEADER: token} if token else None
-        self._accounts: dict[str, asyncio.Task[dict[str, Any]]] = {}
 
     async def call(self, method: str, path: str, **kwargs: Any) -> V1Reply:
         return await self.gateway.call(method, f"/admin{path}", headers=self._headers, **kwargs)
-
-    async def account(self, user_id: str) -> dict[str, Any]:
-        """``{"name", "email"}`` of an account ({} when unknown)."""
-        if not user_id:
-            return {}
-        if user_id not in self._accounts:
-            async def lookup() -> dict[str, Any]:
-                reply = await self.call("GET", f"/users/{quote(user_id, safe='')}")
-                user = _body(reply).get("user") or {} if reply.ok else {}
-                return {"name": user.get("name"), "email": user.get("email")} if user else {}
-            self._accounts[user_id] = asyncio.ensure_future(lookup())
-        return await self._accounts[user_id]
-
-    async def accounts(self, user_ids: list[str]) -> dict[str, dict[str, Any]]:
-        ids = list(dict.fromkeys(i for i in user_ids if i))
-        found = await asyncio.gather(*(self.account(i) for i in ids))
-        return dict(zip(ids, found, strict=True))
 
 
 def _q(value: str) -> str:
@@ -893,7 +907,8 @@ def _add_user_routes(router: APIRouter) -> None:
         args = request.query_params
         limit = _int_arg(args.get("limit"), 50, 1, 500)
         params = {"q": str(args.get("q") or "").strip()[:80], "status": str(args.get("status") or "").strip(),
-                  "cursor": args.get("cursor"), "limit": limit}
+                  "cursor": args.get("cursor"), "limit": limit,
+                  **{name: args[name] for name in USER_FILTERS if args.get(name)}}
         reply = await Console(request).call("GET", "/users", params=params)
         if not reply.ok:
             if reply.status in (400, 422) and args.get("cursor"):
@@ -957,9 +972,7 @@ def _add_exam_routes(router: APIRouter) -> None:
                                                             "limit": limit, **page_params(args.get("before"))})
         if not reply.ok:
             return admin_error(reply)
-        rows = _items(reply)
-        mentors = await console.accounts([str(r.get("mentorId") or "") for r in rows])
-        items = [exam_row(r, mentors.get(str(r.get("mentorId") or ""), {})) for r in rows]
+        items = [exam_row(r) for r in _items(reply)]
         cursor = _body(reply).get("nextCursor")
         return classic_json({"items": items, "meta": {"count": len(items), "hasMore": bool(cursor),
                                                       "nextBefore": cursor, "asOf": _now_iso()}})
@@ -979,10 +992,8 @@ def _add_exam_routes(router: APIRouter) -> None:
             console.call("GET", f"/exams/{room}/jobs", params={"limit": 100}))
         if not detail.ok:
             return admin_error(detail, not_found="Exam room not found")
-        body = _body(detail)
-        mentor = await console.account(str((body.get("exam") or {}).get("mentorId") or ""))
-        return classic_json(exam_detail(room_id.strip().upper(), body, _body(paper) if paper.ok else {},
-                                        _items(media), _items(jobs), mentor))
+        return classic_json(exam_detail(room_id.strip().upper(), _body(detail), _body(paper) if paper.ok else {},
+                                        _items(media), _items(jobs)))
 
     @router.get("/exams/{room_id}/media/{media_id}")
     async def exam_media(room_id: str, media_id: str, request: Request) -> Response:
@@ -1001,7 +1012,7 @@ def _add_exam_routes(router: APIRouter) -> None:
                                                  "x-content-type-options", "content-security-policy")
                 if name in headers}
         keep["Cache-Control"] = "private, max-age=300"
-        return StreamingResponse(chunks, media_type=headers.get("content-type", "application/octet-stream"),
+        return ClosingStreamingResponse(chunks, media_type=headers.get("content-type", "application/octet-stream"),
                                  headers=keep)
 
     @router.post("/exams/{room_id}/complete")
@@ -1025,35 +1036,23 @@ def _add_meeting_routes(router: APIRouter) -> None:
     @router.get("/meetings")
     async def meetings(request: Request) -> Response:
         args = request.query_params
-        console = Console(request)
         status = str(args.get("status") or "")
         params = {"status": status if status in {"open", "closed"} else "",
                   "limit": _int_arg(args.get("limit"), 50, 1, 200), **page_params(args.get("before"))}
-        reply = await console.call("GET", "/meetings", params=params)
+        reply = await Console(request).call("GET", "/meetings", params=params)
         if not reply.ok:
             return admin_error(reply)
-        rows = _items(reply)
-        occupied = [r for r in rows if r.get("participantCount")]
-        details = await _gather(*(console.call("GET", f"/meetings/{_q(r.get('roomId'))}") for r in occupied))
-        by_room = {r.get("roomId"): _body(d) for r, d in zip(occupied, details, strict=True) if d.ok}
-        owners = await console.accounts([str(r.get("ownerAccountId") or "") for r in rows])
-        items = [meeting_row(r, by_room.get(r.get("roomId")), owners.get(str(r.get("ownerAccountId") or ""), {}))
-                 for r in rows]
+        items = [meeting_row(r) for r in _items(reply)]
         cursor = _body(reply).get("nextCursor")
         return classic_json({"items": items, "meta": {"count": len(items), "hasMore": bool(cursor),
                                                       "nextBefore": cursor, "asOf": _now_iso()}})
 
     @router.get("/meetings/{room_id}")
     async def meeting(room_id: str, request: Request) -> Response:
-        console = Console(request)
-        reply = await console.call("GET", f"/meetings/{_q(room_id.strip().upper())}")
+        reply = await Console(request).call("GET", f"/meetings/{_q(room_id.strip().upper())}")
         if not reply.ok:
             return admin_error(reply, not_found="Meeting room not found")
-        body = _body(reply)
-        owner_id = str(body.get("ownerAccountId") or "")
-        accounts = await console.accounts([owner_id, *(str(p.get("accountId") or "")
-                                                       for p in body.get("participants") or [])])
-        return classic_json(meeting_detail(body, accounts.get(owner_id, {}), accounts))
+        return classic_json(meeting_detail(_body(reply)))
 
     async def change(room_id: str, request: Request, method: str, path: str, answer: str) -> Response:
         room = room_id.strip().upper()
@@ -1188,10 +1187,7 @@ def _add_system_routes(router: APIRouter) -> None:
         log = await failed_requests(console, args, since)
         if isinstance(log, V1Reply):
             return admin_error(log)
-        known = failure_accounts(_body(failures))
-        missing = [u for u in dict.fromkeys(subject_parts(r.get("subject", ""))[0] for r in log["items"])
-                   if u and u not in known]
-        report = failure_report(_body(failures), log, "", await console.accounts(missing))
+        report = failure_report(_body(failures), log, "")
         return classic_json({"summary": request_summary(_body(summary)), "failures": report, "asOf": _now_iso()})
 
     async def failed_requests(console: Console, args: Any, since: datetime) -> dict[str, Any] | V1Reply:
@@ -1224,6 +1220,19 @@ def _add_system_routes(router: APIRouter) -> None:
             return {"items": matched, "nextCursor": cursor}
         more = len(matched) > limit
         return {"items": matched[:limit], "nextCursor": row_cursor(matched[limit - 1]) if more else None}
+
+    @router.get("/requests/log")
+    async def request_log(request: Request) -> Response:
+        """The newest requests, failed or not, as one cheap read the console can poll."""
+        args = request.query_params
+        user_id = str(args.get("userId") or "").strip()
+        params = {"limit": _int_arg(args.get("limit"), 50, 1, 500), "minStatus": args.get("minStatus") or None,
+                  "subject": f"user:{user_id}" if user_id else "", **page_params(args.get("before"))}
+        reply = await Console(request).call("GET", "/requests", params=params)
+        if not reply.ok:
+            return admin_error(reply)
+        return classic_json({"items": [{**request_row(row), "id": row.get("id")} for row in _items(reply)],
+                             "nextBefore": _body(reply).get("nextCursor"), "asOf": _now_iso()})
 
     @router.get("/services")
     async def services(request: Request) -> Response:

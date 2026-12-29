@@ -33,6 +33,10 @@ CODING = {"id": "q2", "type": "coding", "text": "Echo", "marks": 9,
                      "testCases": [{"input": "1", "expectedOutput": "out:1", "isSample": True},
                                    {"input": "SECRET-IN-1", "expectedOutput": "hidden-expected-a"},
                                    {"input": "SECRET-IN-2", "expectedOutput": "hidden-expected-b"}]}}
+#: A small graded question. (A multiple-choice answer is only graded when the exam is handed in or ends.)
+ECHO = {**CODING, "id": "q1", "marks": 2}
+RIGHT = {"code": "pass", "language": "python"}
+WRONG = {"code": "fail", "language": "python"}
 
 
 class ExamWorld:

@@ -2,7 +2,8 @@
 
 A settings document lives in MongoDB and each instance caches it briefly, so
 an administrator's change reaches every serverless instance within
-``refresh_seconds`` without a redeploy.
+``refresh_seconds`` without a redeploy. While the cluster is out of reach the
+last known values stay in use and are not asked for again each time.
 
 Readers always receive a private deep copy of the cached document, so a
 caller that edits what it read (to build an update, say) can never change
@@ -18,15 +19,17 @@ from typing import Any
 from pymongo.collection import Collection
 
 from codeleaf.common.clock import Clock, SystemClock
+from codeleaf.common.persistence.mongo import Outage
 
 
 class LiveSettings:
     def __init__(self, collection: Collection, doc_id: str, *, refresh_seconds: float = 10.0,
-                 clock: Clock | None = None) -> None:
+                 clock: Clock | None = None, outage: Outage | None = None) -> None:
         self._collection = collection
         self._doc_id = doc_id
         self._refresh = refresh_seconds
         self._clock = clock or SystemClock()
+        self._outage = outage or Outage(self._clock)
         self._cached: dict[str, Any] = {}
         self._loaded_at = float("-inf")
         self._lock = threading.Lock()
@@ -35,9 +38,10 @@ class LiveSettings:
         """The stored overrides (fields set by an operator), as a private deep copy."""
         now = self._clock.monotonic()
         with self._lock:
-            if now - self._loaded_at >= self._refresh:
+            if now - self._loaded_at >= self._refresh and not self._outage.skip():
                 try:
-                    doc = self._collection.find_one({"_id": self._doc_id}) or {}
+                    with self._outage.watch():
+                        doc = self._collection.find_one({"_id": self._doc_id}) or {}
                 except Exception:  # noqa: BLE001 - keep the last known values
                     doc = None
                 if doc is not None:
@@ -52,7 +56,8 @@ class LiveSettings:
         update: dict[str, Any] = {"$set": {**set_fields, "updatedBy": actor, "updatedAt": self._clock.now()}}
         if unset_fields:
             update["$unset"] = unset_fields
-        self._collection.update_one({"_id": self._doc_id}, update, upsert=True)
+        with self._outage.watch():   # an administrator's change is always tried
+            self._collection.update_one({"_id": self._doc_id}, update, upsert=True)
         with self._lock:
             self._loaded_at = float("-inf")
         return self.overrides()

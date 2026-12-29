@@ -73,9 +73,11 @@ class RateLimitAdministration:
         return {**self._limiter.snapshot(), "blockedLastHour": self._blocked_last_hour()}
 
     def update(self, actor: AdminActor, *, enabled: bool | None,
-               rules: Mapping[str, Mapping[str, Any] | None] | None) -> dict[str, Any]:
-        if enabled is None and not rules:
-            raise ValidationFailed("Provide enabled or at least one rule to change")
+               rules: Mapping[str, Mapping[str, Any] | None] | None,
+               adaptive: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """``adaptive`` holds only the load settings to change; ``None`` as a value resets that one."""
+        if enabled is None and not rules and not adaptive:
+            raise ValidationFailed("Provide enabled, adaptive or at least one rule to change")
         snapshot = self._limiter.snapshot()
         if enabled is None and snapshot.get("envEnabled", True):
             # The limiter stores {"enabled": None} as "remove the override",
@@ -84,11 +86,13 @@ class RateLimitAdministration:
         changes = {name: (dict(rule) if rule is not None else None) for name, rule in (rules or {}).items()}
 
         def apply() -> dict[str, Any]:
-            self._limiter.update(enabled=enabled, rules=changes, actor=actor.email)
+            self._limiter.update(enabled=enabled, rules=changes, adaptive=adaptive, actor=actor.email)
             return self.view()
 
-        return self._auditor.perform(actor, "rate_limits.update", "rate_limits", apply,
-                                     metadata={"enabled": enabled, "rules": changes})
+        metadata: dict[str, Any] = {"enabled": enabled, "rules": changes}
+        if adaptive:
+            metadata["adaptive"] = dict(adaptive)
+        return self._auditor.perform(actor, "rate_limits.update", "rate_limits", apply, metadata=metadata)
 
     def _blocked_last_hour(self) -> list[dict[str, Any]]:
         since = self._clock.now() - self.BLOCKED_WINDOW

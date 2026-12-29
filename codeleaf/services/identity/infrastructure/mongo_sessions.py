@@ -91,6 +91,10 @@ class MongoSessionActivity:
     def count_seen_since(self, since: datetime) -> int:
         return len(self._sessions.distinct("userId", {"lastSeenAt": {"$gt": since}}))
 
+    def users_seen_since(self, since: datetime, *, limit: int) -> list[str]:
+        found = self._sessions.distinct("userId", {"lastSeenAt": {"$gt": since}})
+        return [str(user_id) for user_id in found[:limit] if user_id]
+
 
 def _to_session(doc: dict[str, Any]) -> Session:
     created = aware(doc.get("createdAt"))

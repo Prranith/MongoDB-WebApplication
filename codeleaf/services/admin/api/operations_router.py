@@ -2,9 +2,11 @@
 
 GET   /api/v1/admin/overview      live dashboard (window seconds), incl. the request timeline and instances
 GET   /api/v1/admin/instances     this process and every warm instance: CPU, memory, uptime, requests
-GET   /api/v1/admin/rate-limits   rules, defaults, who was blocked in the last hour
-PATCH /api/v1/admin/rate-limits   {"enabled"?: bool, "rules"?: {name: {burst, every} | null}}
-GET   /api/v1/admin/requests      request log (limit, cursor, subject, path, minStatus); rows carry ``error``
+GET   /api/v1/admin/rate-limits   rules, defaults, load settings, current load and effective rules, who was blocked
+PATCH /api/v1/admin/rate-limits   {"enabled"?: bool, "rules"?: {name: {burst, every} | null},
+                                   "adaptive"?: {setting: value | null} | null}   (null: back to the default)
+GET   /api/v1/admin/requests      request log (limit, cursor, subject, path, minStatus); rows carry ``error``, ``user``;
+                                  from minStatus 500 on without refusals by a switch or maintenance
 GET   /api/v1/admin/requests/summary   totals, latency, routes, timeline (window seconds)
 GET   /api/v1/admin/requests/failures  failed requests by caller and by route (hours: 1, 6, 24, 72, 168)
 GET   /api/v1/admin/services      database, enabled services, integrations, deployment
@@ -59,7 +61,8 @@ def _add_rate_limit_routes(router: APIRouter, rate_limits: RateLimitAdministrati
 
     @router.patch("/rate-limits")
     def update_rate_limits(body: RateLimitsPatchIn, actor: Operator) -> dict[str, Any]:
-        return to_wire(rate_limits.update(actor, enabled=body.enabled, rules=body.rule_changes()))
+        return to_wire(rate_limits.update(actor, enabled=body.enabled, rules=body.rule_changes(),
+                                          adaptive=body.adaptive_changes()))
 
 
 def _add_request_routes(router: APIRouter, requests: RequestExplorer, viewer: list) -> None:

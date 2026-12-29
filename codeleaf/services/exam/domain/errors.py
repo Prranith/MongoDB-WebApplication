@@ -30,8 +30,8 @@ class NotParticipant(Forbidden):
 class ParticipantRemoved(Forbidden):
     code = "PARTICIPANT_REMOVED"
 
-    def __init__(self, reason: str) -> None:
-        super().__init__("You have been removed from this exam", details={"reason": reason})
+    def __init__(self, reason: str, by: str) -> None:
+        super().__init__("You have been removed from this exam", details={"reason": reason, "by": by})
 
 
 class AlreadySubmitted(Conflict):

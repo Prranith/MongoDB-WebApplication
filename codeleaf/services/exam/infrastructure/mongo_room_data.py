@@ -6,6 +6,7 @@ can extend or delete everything a room owns in one place.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime
 
 from pymongo import ASCENDING, ReturnDocument
@@ -60,19 +61,40 @@ class MongoSubmissionRepository:
             upsert=True)
 
     def record_grade(self, room_id: str, student_id: str, question_id: str, question_type: str,
-                     answer: SubmittedAnswer, graded: GradedAttempt, *, at: datetime, expire_at: datetime) -> None:
-        self._subs.update_one(
-            {"_id": self._id(room_id, student_id, question_id)},
-            {"$set": {"answer": codec.answer_to_doc(answer), "graded": codec.graded_to_doc(graded),
-                      "submittedAt": at, "questionType": question_type, "expireAt": expire_at},
-             "$setOnInsert": {"room": room_id, "sid": student_id, "questionId": question_id, "draftSavedAt": None}},
-            upsert=True)
+                     answer: SubmittedAnswer, graded: GradedAttempt, *, at: datetime, expire_at: datetime,
+                     handed_in_at: datetime | None = None) -> None:
+        # A record without ``handedInAt`` (a draft, or graded before it was kept) is older than any submission.
+        not_newer = {"_id": self._id(room_id, student_id, question_id),
+                     "handedInAt": {"$not": {"$gt": handed_in_at}} if handed_in_at else {"$exists": False}}
+        no_newer_draft = {**not_newer, "draftSavedAt": {"$not": {"$gt": handed_in_at}} if handed_in_at else None}
+        grade = {"graded": codec.graded_to_doc(graded), "submittedAt": at, "questionType": question_type,
+                 "expireAt": expire_at, **({"handedInAt": handed_in_at} if handed_in_at else {})}
+        with_answer = {"$set": {**grade, "answer": codec.answer_to_doc(answer)}}
+        new = {"$setOnInsert": {"room": room_id, "sid": student_id, "questionId": question_id, "draftSavedAt": None}}
+        try:
+            self._subs.update_one(no_newer_draft, {**with_answer, **new}, upsert=True)
+        except DuplicateKeyError:   # newer work is on record, or a first draft was saved at the same moment
+            if not self._subs.update_one(no_newer_draft, with_answer).matched_count:
+                self._subs.update_one(not_newer, {"$set": grade})
 
     def for_student(self, room_id: str, student_id: str) -> list[SubmissionRecord]:
         return [codec.submission_from_doc(d) for d in self._subs.find({"room": room_id, "sid": student_id})]
 
     def for_room(self, room_id: str) -> list[SubmissionRecord]:
         return [codec.submission_from_doc(d) for d in self._subs.find({"room": room_id})]
+
+    def record_choices(self, records: list[SubmissionRecord]) -> None:
+        # Choices are right, wrong or partly right: a whole room needs only a few distinct updates.
+        same: dict[tuple[GradedAttempt | None, datetime | None], list[str]] = defaultdict(list)
+        for r in records:
+            same[r.graded, r.submitted_at].append(self._id(r.room_id, r.student_id, r.question_id))
+        for (graded, at), ids in same.items():
+            self._subs.update_many({"_id": {"$in": ids}},
+                                   {"$set": {"graded": codec.graded_to_doc(graded) if graded else None, "submittedAt": at}})
+
+    def outcomes(self, room_id: str) -> list[SubmissionRecord]:
+        found = self._subs.find({"room": room_id}, {"answer.code": 0, "answer.query": 0})
+        return [codec.submission_from_doc(d) for d in found]
 
 
 class MongoRevealBudgetRepository:

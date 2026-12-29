@@ -10,12 +10,12 @@ import pytest
 from codeleaf.app.testing import Harness
 from codeleaf.contracts.assessment import Grader
 from codeleaf.contracts.execution import CodeExecutor
-from codeleaf.contracts.jobs import JobHandlerRegistry, JobQueue
+from codeleaf.contracts.jobs import JobHandlerRegistry, JobQueue, JobsAdmin, JobSpec
 from codeleaf.contracts.media import MediaLibrary, MediaScopes
 from codeleaf.contracts.query_engines import MongoQueryEngine, SqlQueryEngine
 from codeleaf.contracts.room_ids import RoomIdRegistry
 from codeleaf.services.classic_api.routes import exam_participants as shapes
-from codeleaf.services.exam.tests.conftest import CODING, MCQ
+from codeleaf.services.exam.tests.conftest import CODING, ECHO, MCQ, RIGHT
 from codeleaf.services.exam.tests.fakes import (
     FakeExecutor,
     FakeGrader,
@@ -87,12 +87,15 @@ def test_status_reports_kicked_and_finished_for_the_caller(world: World) -> None
     student, sid = world.join()
     body = student.get(world.url(f"/status?studentId={sid}")).json()
     assert body["status"] == "ok" and body["roomStatus"] == "live" and body["kicked"] == {}
+    stranger = world.harness.login_as("next-at-this-computer")   # the browser still holds the student's saved exam
+    assert body["joined"] is True and body["kickedBy"] is None
+    assert stranger.get(world.url(f"/status?studentId={sid}")).json()["joined"] is False
     assert body["finished"] is False and isinstance(body["startedAt"], int) and body["participantCount"] == 1
     assert isinstance(body["serverTime"], int) and body["scheduleReady"] is False and body["paperVersion"]
     assert world.mentor.delete(world.url(f"/student/{sid}?keepInLeaderboard=0")).json() == {
         "status": "ok", "studentId": sid}
     after = student.get(world.url(f"/status?studentId={sid}")).json()
-    assert after["kicked"] == {sid: "Removed by Mentor"}
+    assert after["kicked"] == {sid: "Removed by Mentor"} and after["kickedBy"] == "mentor"
     gone = student.get("/api/exam/room/99999999999/status")
     assert gone.status_code == 404 and "not found" in gone.json()["error"].lower()
 
@@ -130,9 +133,10 @@ def test_mcq_submit_leaderboard_and_submissions(world: World) -> None:
     saved = student.post(world.url("/submit"), json={"studentId": sid, "questionId": "q1", "type": "mcq",
                                                     "selectedOption": 0, "isAutoSave": True}).json()
     assert saved == {"status": "ok", "score": 0, "maxMarks": 2, "autoSaved": True}
-    graded = student.post(world.url("/submit"), json={"studentId": sid, "questionId": "q1", "type": "mcq",
-                                                     "selectedOption": 1, "marks": 2}).json()
-    assert graded == {"status": "ok", "score": 2, "maxMarks": 2, "correct": True}
+    sent = student.post(world.url("/submit"), json={"studentId": sid, "questionId": "q1", "type": "mcq",
+                                                   "selectedOption": 1, "marks": 2}).json()
+    assert sent == saved                                          # graded with the hand-in, never earlier
+    assert student.post(world.url(f"/student/{sid}/finish")).json() == {"status": "ok"}
     board = world.mentor.get(world.url("/leaderboard?limit=10&offset=0&sort=score")).json()
     assert board["status"] == "ok" and board["total"] == 1 and board["maxScore"] == 11 and board["totalQuestions"] == 2
     row = board["leaderboard"][0]
@@ -141,8 +145,8 @@ def test_mcq_submit_leaderboard_and_submissions(world: World) -> None:
     subs = world.mentor.get(world.url(f"/student/{sid}/submissions?mentorId=x")).json()
     assert subs["submissions"]["q1"]["selectedOption"] == 1 and subs["submissions"]["q1"]["score"] == 2
     assert subs["submissions"]["q1"]["isAutoSave"] is False and subs["submissions"]["q1"]["type"] == "mcq"
-    own = student.get(world.url(f"/student/{sid}/submissions?isStudent=1")).json()
-    assert own["submissions"]["q1"]["selectedOption"] == 1
+    own = student.get(world.url(f"/student/{sid}/submissions?isStudent=1")).json()["submissions"]["q1"]
+    assert own["selectedOption"] == 1 and own["score"] == 0 and own["isAutoSave"] is True   # the exam is still live
     assert student.post(world.url("/submit"), json={"questionId": "q1"}).status_code == 400
     assert student.post(world.url("/submit"), json={"studentId": sid, "questionId": "q1", "marks": "x"}).status_code == 400
     bad_cursor = world.mentor.get(world.url("/leaderboard?cursor=nonsense"))
@@ -167,15 +171,15 @@ def test_coding_submit_and_run_shapes(world: World) -> None:
 
 
 def test_submit_streams_progress_with_the_classic_result_line(world: World) -> None:
-    world.exam(MCQ)
+    world.exam(ECHO)
     student, sid = world.join()
     response = student.post(world.url("/submit"), headers={"Accept": "application/x-ndjson"},
-                            json={"studentId": sid, "questionId": "q1", "type": "mcq", "selectedOption": 1})
+                            json={"studentId": sid, "questionId": "q1", "type": "coding", **RIGHT})
     assert response.headers["content-type"].startswith("application/x-ndjson")
     lines = [json.loads(line) for line in response.text.splitlines() if line.strip()]
     result = lines[-1]
     assert result["type"] == "result" and result["httpStatus"] == 200
-    assert result["data"] == {"status": "ok", "score": 2, "maxMarks": 2, "correct": True}
+    assert {"status": "ok", "score": 2, "maxMarks": 2, "correct": True}.items() <= result["data"].items()
 
 
 def test_removed_student_work_answers_kicked(world: World) -> None:
@@ -223,6 +227,20 @@ def test_queries_answer_documents_and_require_input(world: World) -> None:
     body = student.post(world.url("/query"), json={"datasetIds": [did], "query": "db.users.find({})",
                                                   "limit": 100}).json()
     assert body["status"] == "ok" and isinstance(body["results"], list) and body["results"] == body["data"]
+
+
+def test_a_streamed_query_shows_stages_and_ends_with_the_json_answer(world: World) -> None:
+    world.exam(start=False)
+    did = world.mentor.post(world.v1("/datasets"), json={"name": "Users", "documents": USERS}).json()["datasetId"]
+    world.mentor.post(world.v1("/start"))
+    student, _ = world.join()
+    query = {"datasetIds": [did], "query": "db.users.find({})"}
+    plain = student.post(world.url("/query"), json=query)
+    streamed = student.post(world.url("/query"), json=query, headers={"Accept": "application/x-ndjson"})
+    lines = [json.loads(line) for line in streamed.text.splitlines() if line.strip()]
+    labels = [line["label"] for line in lines if line["type"] == "progress"]
+    assert labels[:2] == ["Request received by the CodeLeaf server", "Loading the question's datasets"]
+    assert lines[-1] == {"type": "result", "httpStatus": plain.status_code, "data": plain.json()}
 
 
 def test_media_is_streamed_from_the_media_service(world: World) -> None:
@@ -280,14 +298,15 @@ def _follow(client, queued: dict) -> tuple[int, dict]:
 def test_queued_exam_work_is_answered_in_its_route_shape_through_api_jobs(queued_world) -> None:
     _, mentor, student, room, sid = queued_world
     submit = student.post(f"/api/exam/room/{room}/submit",
-                          json={"studentId": sid, "questionId": "Q1", "type": "mcq", "selectedOption": 1}).json()
+                          json={"studentId": sid, "questionId": "Q2", "type": "coding", "language": "python",
+                                "code": "print(input())"}).json()
     status, body = _follow(student, submit)
     assert status == 200
-    assert body == {"status": "ok", "score": 2, "maxMarks": 2, "correct": True, "job": "done",
-                    "jobId": submit["jobId"]}
+    assert body["status"] == "ok" and body["maxMarks"] == 5 and body["totalCount"] == 1 and body["cases"]
+    assert body["job"] == "done" and body["jobId"] == submit["jobId"]
     # The legacy grading route answers the same.
     again = student.get(f"/api/exam/room/{room}/grading/{submit['jobId']}").json()
-    assert again["score"] == 2 and again["job"] == "done"
+    assert again["score"] == body["score"] and again["job"] == "done"
 
     run = student.post(f"/api/exam/room/{room}/run", json={
         "studentId": sid, "questionId": "Q2", "language": "python", "code": "print(input())",
@@ -313,10 +332,26 @@ def test_queued_exam_work_is_answered_in_its_route_shape_through_api_jobs(queued
     assert mentor.get(f"/api/jobs/{submit['jobId']}").json() == {"status": "error", "error": "Job not found"}
 
 
+@pytest.mark.parametrize("tag", ["", "~verify", "~submit"])
+def test_a_job_an_administrator_cancelled_is_not_called_superseded(queued_world, tag: str) -> None:
+    h, _, student, _, _ = queued_world
+    queue = h.container.resolve(JobQueue)
+    spec = {"kind": "execution.run", "payload": {}, "owner": "user:student-1", "supersede_scope": "s"}
+    old = queue.submit(JobSpec(**spec), wait_seconds=0)
+    new = queue.submit(JobSpec(**spec), wait_seconds=0)
+    h.container.resolve(JobsAdmin).cancel(new.id, actor="ops")
+
+    assert student.get(f"/api/jobs/{old.id}{tag}").json()["status"] == "superseded"
+    answer = student.get(f"/api/jobs/{new.id}{tag}").json()
+    assert answer["status"] == "error" and answer["job"] == "failed"
+    assert answer["error"] == "An administrator cancelled this job. Please try again."
+
+
 def test_a_queued_submit_of_a_removed_student_follows_to_kicked(queued_world) -> None:
     _, mentor, student, room, sid = queued_world
     submit = student.post(f"/api/exam/room/{room}/submit",
-                          json={"studentId": sid, "questionId": "Q1", "type": "mcq", "selectedOption": 1}).json()
+                          json={"studentId": sid, "questionId": "Q2", "type": "coding", "language": "python",
+                                "code": "print(input())"}).json()
     mentor.delete(f"/api/exam/room/{room}/student/{sid}")
     status, body = _follow(student, submit)
     assert status in (200, 403)

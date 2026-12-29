@@ -6,11 +6,12 @@ Every adapter lives in ``infrastructure``; platform objects that already fit
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
 from codeleaf.services.admin.domain.model import AdminAccount, AdminSession, AuditEntry
+from codeleaf.services.admin.domain.stream import EventQuestion
 
 
 class AccountDirectory(Protocol):
@@ -44,6 +45,26 @@ class AuditLog(Protocol):
 
     def recent(self, limit: int) -> list[AuditEntry]: ...
 
+    def search(self, question: EventQuestion, *, limit: int) -> list[AuditEntry]:
+        """Newest first; ``question.source`` is not looked at."""
+
+    def forget_account(self, user_id: str, email: str) -> None:
+        """Erase the name and e-mail of a deleted account; what was done to it, when and by whom stays."""
+
+
+class PlatformEventLog(Protocol):
+    """What happened on the platform, kept from announced domain events."""
+
+    def append(self, *, action: str, target: str, actor_id: str, at: datetime, details: Mapping[str, Any]) -> None: ...
+
+    def search(self, question: EventQuestion, *, limit: int) -> list[dict[str, Any]]:
+        """Newest first: ``{"id", "at", "action", "target", "actorId", "details"}``."""
+
+
+class ClusterProbe(Protocol):
+    def clusters(self) -> list[dict[str, Any]]:
+        """Per database cluster: ``{"name", "status", "pingMs", "databases", "usedBytes", ...}``."""
+
 
 class RequestHistory(Protocol):
     """Platform request telemetry (``codeleaf.common.telemetry.RequestLog``)."""
@@ -57,7 +78,8 @@ class RequestHistory(Protocol):
     def recent(self, *, limit: int = 100, before: datetime | None = None, before_id: str | None = None,
                subject: str | None = None, path: str | None = None,
                min_status: int | None = None) -> list[dict[str, Any]]:
-        """Newest first by ``(at, id)``; ``before`` + ``before_id`` continue after that row."""
+        """Newest first by ``(at, id)``; ``before`` + ``before_id`` continue after that row.
+        From ``min_status`` 500 on, only answers where the server failed: no refusals by a switch."""
 
     def subject_activity(self, subject: str, *, limit: int = 50) -> list[dict[str, Any]]: ...
 
@@ -78,7 +100,8 @@ class RateLimitControl(Protocol):
 
     def snapshot(self) -> dict[str, Any]: ...
 
-    def update(self, *, enabled: bool | None = None, rules: dict[str, dict] | None = None, actor: str = "") -> None: ...
+    def update(self, *, enabled: bool | None = None, rules: dict[str, dict] | None = None,
+               adaptive: Mapping[str, Any] | None = None, actor: str = "") -> None: ...
 
 
 class DatabaseProbe(Protocol):

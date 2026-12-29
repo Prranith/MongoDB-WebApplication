@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
+from codeleaf.common import progress
 from codeleaf.common.clock import Clock
+from codeleaf.common.errors import AppError
 from codeleaf.contracts.query_engines import QueryFailed, SqlQueryResult
 from codeleaf.services.sql_playground.application.ports import (
     ExecutionGate,
@@ -45,19 +48,37 @@ class SqlPlaygroundEngine:
     def run(self, script: str, tables: Mapping[str, Sequence[Mapping[str, Any]]], *, limit: int = 500,
             aliases: Mapping[str, str] | None = None, snapshot: bool = False) -> SqlQueryResult:
         """``snapshot=True`` also returns every resulting table (the playground keeps state in the browser)."""
+        try:
+            result = self._run(script, tables, limit=limit, aliases=aliases or {}, snapshot=snapshot)
+        except AppError as exc:
+            progress.report(1.0, "The query failed", exc.message, "error")
+            raise
+        progress.report(1.0, "Execution finished", f"SQLite · {result.duration_ms:.0f} ms", "done")
+        return result
+
+    def _run(self, script: str, tables: Mapping[str, Any], *, limit: int, aliases: Mapping[str, str],
+             snapshot: bool) -> SqlQueryResult:
+        progress.report(0.05, "Checking the SQL", _count(len(script.strip().splitlines()), "line"), "validate")
         statements = self._validator.validate(script)
         plan = [(item, self._dialect.normalize(item)) for item in statements]
+        progress.report(0.15, "Reading the tables", _count(len(tables), "table"), "prepare")
         specs = self._parse_tables(tables)
-        views = self._views(aliases or {}, tables, specs)
+        views = self._views(aliases, tables, specs)
         bounded = max(1, min(int(limit), self.MAX_LIMIT))
         started = self._clock.monotonic()
         with self._gate.slot():
+            progress.report(0.3, "Loading the data into a private SQLite database",
+                            _count(sum(len(spec.rows) for spec in specs), "row"), "load")
             sandbox = self._open(specs, views)
             try:
                 last, affected = self._execute(sandbox, plan, bounded)
+                if snapshot:
+                    progress.report(0.85, "Saving the state of your tables", "", "save")
                 tables_out = self._snapshot(sandbox) if snapshot else None
             finally:
                 sandbox.close()
+        shown = _count(min(len(last.rows), bounded), "row") if last.columns else _count(affected, "row") + " changed"
+        progress.report(0.95, "Preparing the result", shown, "format")
         return SqlQueryResult(
             columns=last.columns,
             rows=[[_json_safe(value) for value in row] for row in last.rows[:bounded]],
@@ -109,6 +130,9 @@ class SqlPlaygroundEngine:
         last = StatementOutcome(columns=[], rows=[])
         for index, (item, sql) in enumerate(plan):
             fetch = limit + 1 if index == len(plan) - 1 else 0
+            progress.report(0.5 + 0.35 * index / len(plan),
+                            "Running the query" if len(plan) == 1 else f"Running statement {index + 1}/{len(plan)}",
+                            item.kind.upper(), "run")
             try:
                 last = sandbox.execute(sql, fetch=fetch)
             except SandboxTimedOut as exc:
@@ -130,6 +154,10 @@ class SqlPlaygroundEngine:
             return sandbox.snapshot()
         except SandboxFailed as exc:
             raise QueryFailed(str(exc)) from exc
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number:,} {noun}{'' if number == 1 else 's'}"
 
 
 def _json_safe(value: Any) -> Any:

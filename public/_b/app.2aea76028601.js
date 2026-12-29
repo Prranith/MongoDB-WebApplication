@@ -114,7 +114,7 @@ const S = {
   lastRaw: '',
   files: [], // { name, path, content, type: 'file'/'folder' }
   activeFile: null, // path of currently open file
-  activeFolder: null, // selected folder; activeFile remains the single selected item
+  activeFolder: null, // selected in the Explorer ('' is the root); null: the open file is the selected item
   tabs: [], // paths of open files
   history: [], // query runs
   dbRootOpen: true,
@@ -183,73 +183,273 @@ let editor;
   };
 })();
 
-// Rate limits: the server answers 429 {code:'RATE_LIMITED', retryAfter}. A
-// small banner at the top of the page says why, counts down, and the Run /
-// Submit buttons stay dimmed until a token is back (like LeetCode's
-// "You have attempted to run code too soon").
+// Small notifications above the console (bottom right where there is none), so
+// they never cover Run, the tabs or the output. Shared by the two kinds of
+// waiting below. `card` returns one card's element and how to close it.
+const WaitDock = (() => {
+  const GAP = 8, STATUS_BAR = 30;
+  let dock = null;
+  const consoles = ['student-console-panel', 'console'];
+  const actions = ['student-submit-mcq-btn', 'btn-student-submit-exam'];   // buttons in the corner of the exam page
+  function place() {
+    if (!dock || !dock.childElementCount) return;
+    const open = consoles.map((id) => document.getElementById(id)).find((el) => el && el.offsetParent && el.offsetHeight > 40);
+    const box = open && open.getBoundingClientRect();
+    // A console that fills the screen leaves no room above it: use its lower corner then.
+    const above = box && box.top > dock.offsetHeight + 110;
+    const button = actions.map((id) => document.getElementById(id)).find((el) => el && el.offsetParent);
+    const floor = button ? window.innerHeight - button.getBoundingClientRect().top + GAP : STATUS_BAR;
+    dock.style.bottom = `${above ? window.innerHeight - box.top + GAP : Math.max(STATUS_BAR, floor)}px`;
+    dock.style.right = `${box ? Math.max(GAP, window.innerWidth - box.right + GAP) : GAP + 4}px`;
+  }
+  function card() {
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.className = 'rl-dock';
+      document.body.appendChild(dock);
+      window.addEventListener('resize', place);
+    }
+    const el = document.createElement('section');
+    el.className = 'rl-card';
+    dock.appendChild(el);
+    return { el, close() { el.remove(); } };
+  }
+  return { card, place };
+})();
+
+// Rate limits: the server answers {code:'RATE_LIMITED', retryAfter, level,
+// tightened, limit:{rule, burst, every}}. The limits follow how busy the
+// platform is, so the card says which limit was reached, why, and counts down.
+// It can press the same button again when the time is up. The buttons the limit
+// applies to show the remaining seconds; other actions stay available.
 const RateLimitNotice = (() => {
-  let timer = null, until = 0, node = null;
-  function ensure() {
-    if (node) return node;
-    node = document.createElement('div');
-    node.className = 'rl-notice';
-    node.setAttribute('role', 'alert');
-    node.innerHTML = '<span class="rl-icon" aria-hidden="true">!</span><div class="rl-text"><b class="rl-title">Slow down</b><span class="rl-msg"></span></div><span class="rl-count"></span><button class="rl-close" aria-label="Dismiss">\u00d7</button><i class="rl-bar"></i>';
-    node.querySelector('.rl-close').addEventListener('click', () => hide(true));
-    document.body.appendChild(node);
-    return node;
+  const RUN_BUTTON = '.tbtn-run:not(#student-run-btn):not(#student-submit-query-btn)';
+  const isQueryFile = () => typeof getWorkspaceLanguage === 'function' && /^(sql|mongodb)$/.test(getWorkspaceLanguage());
+  // `again` names the action in "Run again in 8 s"; `once` marks what must not be repeated on its own.
+  const ACTIONS = {
+    'execution.run': { again: 'Run', noun: 'runs', buttons: RUN_BUTTON, applies: () => !isQueryFile() },
+    'playground.query': { again: 'Run', noun: 'queries', buttons: `${RUN_BUTTON}, .sql-notebook-icon[aria-label="Run cell"]`, applies: isQueryFile },
+    'exam.run': { again: 'Run', noun: 'runs', buttons: '#student-run-btn' },
+    'exam.query': { again: 'Run', noun: 'queries', buttons: '#student-run-btn' },
+    'exam.submit': { again: 'Submit', noun: 'submissions', buttons: '#student-submit-query-btn, #student-submit-mcq-btn', once: true },
+  };
+  const OTHER = { again: 'Try', noun: 'requests', buttons: '', once: true };
+  const LEVELS = { busy: 'busy', very_busy: 'very busy' };
+  const SPARE_MS = 250;      // the server's clock decides; arrive just after it
+
+  const waits = new Map();   // rule -> { action, data, until, card, dismissed, armed, place, repeat }
+  let timer = null;
+  let pressed = null;        // how to press the last run button again
+
+  // The file or question on screen: an automatic run must not start for another one.
+  const place = () => {
+    const question = document.getElementById('student-q-text');
+    return `${typeof S !== 'undefined' && S ? S.activeFile || '' : ''}\n${question && question.offsetParent ? question.textContent : ''}`;
+  };
+  const visible = (el) => Boolean(el && el.isConnected && el.offsetParent);
+  const cellButton = (cell) => {
+    const index = cell.dataset.cellIndex;
+    return () => document.querySelector(`.sql-notebook-cell[data-cell-index="${index}"] [aria-label="Run cell"]`);
+  };
+
+  function repeatFor(action) {
+    if (action.once) return null;
+    const cell = document.activeElement && document.activeElement.closest('.sql-notebook-cell');   // Ctrl+Enter in a cell
+    const find = (pressed && Date.now() - pressed.at < 60000 && pressed.find)
+      || (cell && cellButton(cell))
+      || (() => [...document.querySelectorAll(action.buttons)].find(visible));
+    return find !== pressed?.none && visible(find()) ? find : null;
   }
-  function hide(keepCooldown) {
-    if (node) node.classList.remove('show');
-    if (!keepCooldown) { document.body.classList.remove('rl-cooldown'); clearInterval(timer); timer = null; }
+
+  function reason(data, action) {
+    const every = Number(data.limit && data.limit.every), burst = Number(data.limit && data.limit.burst);
+    const pace = every >= 1 ? `one every ${Math.round(every)} seconds` : '';
+    if (!pace) return `Too many ${action.noun} in a short time.`;
+    if (data.tightened) return `CodeLeaf is ${LEVELS[data.level] || 'busy'} right now, so ${action.noun} are limited to ${pace}.`;
+    return `You can make ${burst} ${action.noun} in a row, then ${pace}.`;
   }
+
+  const secondsLeft = (wait) => Math.max(0, Math.ceil((wait.until - Date.now()) / 1000));
+
   function show(data) {
-    const seconds = Math.max(1, Number(data && data.retryAfter) || 1);
-    const what = /submit/i.test((data && data.error) || '') ? 'submitting' : /quer/i.test((data && data.error) || '') ? 'running queries' : 'running code';
-    until = Date.now() + seconds * 1000;
-    const n = ensure();
-    n.querySelector('.rl-msg').textContent = `You're ${what} too fast — try again in`;
-    const bar = n.querySelector('.rl-bar');
-    bar.style.transition = 'none'; bar.style.transform = 'scaleX(1)';
-    requestAnimationFrame(() => { bar.style.transition = `transform ${seconds}s linear`; bar.style.transform = 'scaleX(0)'; });
-    n.classList.add('show');
-    document.body.classList.add('rl-cooldown');
-    clearInterval(timer);
-    const tick = () => {
-      const left = Math.ceil((until - Date.now()) / 1000);
-      if (left <= 0) { hide(false); return; }
-      n.querySelector('.rl-count').textContent = `${left}s`;
-    };
+    const rule = (data && data.limit && data.limit.rule) || '';
+    const action = ACTIONS[rule] || OTHER;
+    const before = waits.get(rule);
+    if (before && before.card) before.card.close();
+    const wait = { action, data, until: Date.now() + Math.max(1, Number(data && data.retryAfter) || 1) * 1000, armed: false,
+      card: null, dismissed: false, place: place(), repeat: repeatFor(action) };
+    waits.set(rule, wait);
+    if (!timer) timer = setInterval(tick, 250);
     tick();
-    timer = setInterval(tick, 250);
   }
+
+  // Dismissed cards stay away, and a limit says nothing where it does not apply (another kind of file).
+  const wanted = ({ dismissed, action }) => !dismissed && (!action.applies || action.applies());
+
+  function open(wait) {
+    const card = wait.card = WaitDock.card();
+    card.el.setAttribute('role', 'status');
+    card.el.innerHTML = `
+      <div class="rl-head">
+        <svg class="rl-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.6"/></svg>
+        <b class="rl-title"><span class="rl-again"></span> <span class="rl-left" aria-hidden="true"></span><span class="rl-spoken"></span></b>
+        <button type="button" class="ide-btn ide-btn-icon rl-close" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>
+      </div>
+      <p class="rl-why"></p>
+      <div class="rl-actions" hidden><button type="button" class="ide-btn rl-auto"></button></div>`;
+    card.el.querySelector('.rl-why').textContent = reason(wait.data, wait.action);
+    card.el.querySelector('.rl-spoken').textContent = `${secondsLeft(wait)} second${secondsLeft(wait) === 1 ? '' : 's'}`;
+    card.el.querySelector('.rl-close').addEventListener('click', () => { wait.armed = false; wait.dismissed = true; close(wait); });
+    card.el.querySelector('.rl-auto').addEventListener('click', () => { wait.armed = !wait.armed; paint(wait); });
+  }
+
+  function close(wait) {
+    if (wait.card) wait.card.close();
+    wait.card = null;
+  }
+
+  function paint(wait) {
+    if (!wanted(wait)) { close(wait); return; }
+    if (!wait.card) open(wait);
+    const el = wait.card.el;
+    const set = (selector, text) => { const node = el.querySelector(selector); if (node.textContent !== text) node.textContent = text; };
+    const { again } = wait.action;
+    set('.rl-again', wait.armed ? `${again}s by itself in` : `${again} again in`);
+    set('.rl-left', `${secondsLeft(wait)} s`);
+    set('.rl-auto', wait.armed ? 'Cancel' : 'Run when ready');
+    el.querySelector('.rl-actions').hidden = !wait.repeat || wait.place !== place();
+    WaitDock.place();
+  }
+
+  function mark() {
+    const marked = new Set();
+    waits.forEach((wait) => {
+      const { buttons, applies } = wait.action;
+      if (!buttons || (applies && !applies())) return;
+      document.querySelectorAll(buttons).forEach((button) => {
+        if (button.classList.contains('running')) return;    // it is a Stop button now
+        marked.add(button);
+        button.classList.add('rl-waiting');
+        button.setAttribute('aria-disabled', 'true');
+        button.dataset.rlLeft = `${secondsLeft(wait)} s`;
+      });
+    });
+    document.querySelectorAll('.rl-waiting').forEach((button) => {
+      if (marked.has(button)) return;
+      button.classList.remove('rl-waiting');
+      button.removeAttribute('aria-disabled');
+      delete button.dataset.rlLeft;
+    });
+  }
+
+  function tick() {
+    const due = [];
+    waits.forEach((wait, rule) => {
+      if (wait.armed && wait.place !== place()) wait.armed = false;
+      if (Date.now() >= wait.until + (wait.armed ? SPARE_MS : 0)) { waits.delete(rule); close(wait); due.push(wait); } else paint(wait);
+    });
+    mark();
+    if (!waits.size) { clearInterval(timer); timer = null; }
+    due.filter((wait) => wait.armed).forEach((wait) => {
+      const button = wait.repeat();
+      if (visible(button) && !button.disabled && !button.classList.contains('running')) button.click();
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && waits.size) tick(); });   // timers sleep in hidden tabs
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest && event.target.closest('button');
+    if (!button) return;
+    if (button.classList.contains('rl-waiting')) {       // too early: say why instead of asking the server again
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      waits.forEach((wait) => { if (wait.action.buttons && button.matches(wait.action.buttons)) wait.dismissed = false; });
+      tick();
+      return;
+    }
+    const cell = button.matches('[aria-label="Run cell"]') && button.closest('.sql-notebook-cell');
+    const none = () => null;
+    if (cell) pressed = { at: Date.now(), find: cellButton(cell) };
+    else if (button.matches('.sql-notebook-action')) pressed = { at: Date.now(), find: none, none };   // "Run all" stops midway
+    else if (button.matches(`${RUN_BUTTON}, #student-run-btn`)) pressed = { at: Date.now(), find: () => button };
+  }, true);
+
+  const hide = () => { waits.forEach(close); waits.clear(); mark(); clearInterval(timer); timer = null; };
   const check = (data) => { if (data && data.code === 'RATE_LIMITED') show(data); return data; };
   return { show, hide, check };
 })();
 window.RateLimitNotice = RateLimitNotice;
 
 // Every program run, query and graded submission is a job in the server's
-// execution queue. When all slots are busy the server answers
-// {status:'queued', jobId, position}; this follows the job (each check also
-// lets the server run waiting jobs) until it has a result.
+// execution queue. When all slots are busy the server answers {status:'queued',
+// jobId, position, estimatedWaitSeconds}; this follows the job (each check also
+// lets the server run waiting jobs) until it has a result. The place in the queue
+// goes to `onProgress`; callers without a progress line get a card.
 const JOB_DELAYS = [700, 1000, 1500, 2200, 3200, 4500, 6000, 8000];
+
+function queuePlace(res) {
+  if (res.job === 'running') return { running: true, text: 'Running on the server' };
+  const ahead = Number(res.position) || 0, wait = Number(res.estimatedWaitSeconds) || 0;
+  return { ahead, wait, text: `Queued: ${ahead ? `${ahead} job${ahead === 1 ? '' : 's'} ahead of yours` : 'first in line'}`, detail: wait ? `about ${wait} s` : '' };
+}
+
+// The card for a queued job: its place, and the estimate counting down between checks.
+function queueCard() {
+  let card = null, timer = null, startsAt = 0, place = {};
+  function paint() {
+    const left = Math.ceil((startsAt - Date.now()) / 1000);
+    const next = place.ahead ? `${place.ahead} job${place.ahead === 1 ? '' : 's'} ahead of yours.` : 'First in line.';
+    const when = !place.wait ? '' : left > 0 ? ` Starts in about ${left} s.` : ' Starting shortly.';
+    card.el.querySelector('.rl-title').textContent = place.running ? 'Running on the server' : 'Waiting in the queue';
+    card.el.querySelector('.rl-why').textContent = place.running ? 'The result appears here as soon as it is ready.' : next + when;
+    WaitDock.place();
+  }
+  return {
+    update(res) {
+      place = queuePlace(res);
+      startsAt = Date.now() + (place.wait || 0) * 1000;
+      if (!card) {
+        card = WaitDock.card();
+        card.el.setAttribute('role', 'status');
+        card.el.innerHTML = '<div class="rl-head"><span class="rl-spin" aria-hidden="true"></span><b class="rl-title"></b></div><p class="rl-why"></p>';
+        timer = setInterval(paint, 1000);
+      }
+      paint();
+    },
+    close() { clearInterval(timer); if (card) card.close(); card = null; },
+  };
+}
+
 async function followJob(data, options = {}) {
-  let res = data;
+  const card = options.onProgress ? null : queueCard();
+  try {
+    return await waitForJob(data, options, card);
+  } finally {
+    if (card) card.close();
+  }
+}
+
+async function waitForJob(data, options, card) {
+  let res = data, shown = '';
   const started = Date.now();
   const limit = options.timeoutMs || 15 * 60 * 1000;
+  const pause = (ms) => new Promise((resolve, reject) => {
+    const stop = () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); };
+    const t = setTimeout(() => { if (options.signal) options.signal.removeEventListener('abort', stop); resolve(); }, ms);
+    if (options.signal) options.signal.addEventListener('abort', stop, { once: true });
+  });
   for (let attempt = 0; res && res.status === 'queued' && res.jobId && Date.now() - started < limit; attempt++) {
-    if (options.onProgress) {
-      const ahead = Number(res.position) || 0;
-      const running = res.job === 'running';
-      options.onProgress({
-        type: 'progress', stage: 'queue', percent: running ? 50 : 8,
-        label: running ? 'Running on the server' : (ahead > 0 ? `Queued: ${ahead} job${ahead === 1 ? '' : 's'} ahead of yours` : 'Queued: yours is next'),
-      });
+    const place = queuePlace(res);
+    if (card) card.update(res);
+    else if (place.text + place.detail !== shown) {
+      shown = place.text + place.detail;
+      options.onProgress({ type: 'progress', stage: place.running ? 'run' : 'queue', percent: place.running ? 50 : 8, label: place.text,
+        detail: place.detail, waitSeconds: place.wait });
     }
-    await new Promise((resolve, reject) => {
-      const t = setTimeout(resolve, JOB_DELAYS[Math.min(attempt, JOB_DELAYS.length - 1)]);
-      if (options.signal) options.signal.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
-    });
+    // A free slot goes to whoever asks first, so the first in line asks often.
+    const slowest = place.running || place.ahead ? JOB_DELAYS.length - 1 : 1;
+    const step = JOB_DELAYS[Math.min(attempt, slowest)];
+    await pause(place.wait ? Math.min(step, Math.max(JOB_DELAYS[0], place.wait * 1000)) : step);   // be there when it starts
     let next = null, httpStatus = 200;
     try {
       const r = await fetch(`/api/jobs/${encodeURIComponent(res.jobId)}`, { signal: options.signal, headers: { Accept: 'application/json' } });
@@ -260,6 +460,10 @@ async function followJob(data, options = {}) {
       continue;                                   // network blip: keep waiting
     }
     if (httpStatus === 503) continue;
+    if (httpStatus === 429 && next && next.code === 'RATE_LIMITED') {   // the check was too early, not the job
+      await pause(Math.max(1, Number(next.retryAfter) || 1) * 1000);
+      continue;
+    }
     if (next && next.status) { res = next; res.__httpStatus = httpStatus; }
   }
   if (res && res.status === 'queued') {
@@ -500,20 +704,175 @@ async function loadSnippets() {
 }
 
 ;
-/* js/ui/exec_progress.js */
-// Live execution progress for every coding console (workspace and exam).
-//
-// The server streams real progress events (NDJSON) while it prepares the
-// runtime, compiles, runs each test case and, when needed, falls back to an
-// external provider. `ExecProgress.stream` reads that stream and
-// `ExecProgress.create` renders it as a thin IDE-style progress bar with a
-// percentage, the current phase and an elapsed-time counter.
-const ExecProgress = (() => {
-  const STAGE_NAMES = {
-    queued: 'QUEUED', connect: 'CONNECT', validate: 'VALIDATE', prepare: 'PREPARE',
-    compile: 'COMPILE', link: 'LINK', load: 'LOAD', run: 'RUN', remote: 'REMOTE',
-    fallback: 'FALLBACK', grade: 'GRADE', done: 'DONE', error: 'ERROR', stopped: 'STOPPED'
+/* js/ui/platform_notice.js */
+// ═══════════════════════════════════════════════════════════════════
+// PLATFORM NOTICE
+// ═══════════════════════════════════════════════════════════════════
+// A slim bar at the top of the window with what an administrator wants everyone to know: maintenance,
+// an announcement and paused features. The text comes from GET /api/platform/status, a small answer
+// cached at the edge, read on load, when the tab is shown again and every few minutes while it is.
+// PlatformNotice.refresh() reads it at once.
+window.PlatformNotice = (() => {
+  const STATUS_URL = '/api/platform/status';
+  const EVERY_MS = 5 * 60 * 1000;
+  const ON_RETURN_MS = 60 * 1000;      // a tab shown again sooner than this keeps what it has
+  const DISMISSED_KEY = 'codeleaf_notice_dismissed';
+  const LONGEST_TIMER = 6 * 60 * 60 * 1000;
+  const ICONS = {
+    info: '<circle cx="8" cy="8" r="6.25"/><path d="M8 7.25v3.5M8 5.1v.1"/>',
+    warning: '<path d="M8 2.2 14.3 13.2H1.7L8 2.2z"/><path d="M8 6.6v3M8 11.3v.1"/>',
+    critical: '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.9v3.7M8 10.9v.1"/>',
   };
+
+  let status = null, readAt = 0, reading = null, edgeTimer = 0, bar = null, sizes = null;
+
+  // What was closed. An announcement stays closed on this browser; the others for this visit, because
+  // the same maintenance message may come back another day.
+  const store = (kind) => (kind === 'announcement' ? window.localStorage : window.sessionStorage);
+  function closed(notice) {
+    try { return store(notice.kind).getItem(`${DISMISSED_KEY}.${notice.kind}`) === notice.key; } catch (_) { return false; }
+  }
+  function close(notice) {
+    try { store(notice.kind).setItem(`${DISMISSED_KEY}.${notice.kind}`, notice.key); } catch (_) { notice.gone = true; }
+  }
+
+  function announcementNow(announcement) {
+    if (!announcement || !announcement.text) return null;
+    const now = Date.now(), starts = Date.parse(announcement.startsAt), ends = Date.parse(announcement.endsAt);
+    const next = [starts, ends].filter((at) => at > now).sort((a, b) => a - b)[0];
+    clearTimeout(edgeTimer);
+    if (next) edgeTimer = setTimeout(render, Math.min(next - now + 500, LONGEST_TIMER));
+    return starts > now || ends <= now ? null : announcement;
+  }
+
+  function notices() {
+    if (!status) return [];
+    const found = [];
+    const { maintenance, disabledFeatures } = status;
+    if (maintenance && maintenance.enabled) {
+      // Whoever is inside a running exam or call must not take the message for them and leave.
+      const goesOn = maintenance.includeRunning === false, message = maintenance.message || 'CodeLeaf is being updated. Try again soon.';
+      found.push({
+        kind: 'maintenance', key: `${goesOn ? 'on' : 'all'}:${message}`, level: goesOn ? 'warning' : 'critical', title: 'Maintenance',
+        text: goesOn ? `If you are in an exam or a call, go on as normal. Everyone else: ${message}` : message,
+      });
+    }
+    const announcement = announcementNow(status.announcement);
+    if (announcement) {
+      const level = ICONS[announcement.level] ? announcement.level : 'info';
+      found.push({ kind: 'announcement', key: String(announcement.id || announcement.text), level, title: '', text: announcement.text });
+    }
+    if (!(maintenance && maintenance.enabled) && Array.isArray(disabledFeatures) && disabledFeatures.length) {
+      const one = disabledFeatures.length === 1 ? disabledFeatures[0] : null;
+      found.push({
+        kind: 'paused', key: disabledFeatures.map((f) => `${f.feature}:${f.message}`).join('|'), level: 'warning',
+        title: 'Paused',
+        text: one ? `${one.label}. ${one.message || ''}`.trim() : disabledFeatures.map((f) => f.label).join(', '),
+        details: one ? '' : disabledFeatures.map((f) => `${f.label}: ${f.message}`).join('\n'),
+      });
+    }
+    return found.filter((notice) => !closed(notice));
+  }
+
+  function row(notice) {
+    const line = document.createElement('div');
+    line.className = `pn-row is-${notice.level}`;
+    line.innerHTML = `<svg class="pn-kind" viewBox="0 0 16 16" aria-hidden="true">${ICONS[notice.level]}</svg>`
+      + '<p class="pn-text"></p>'
+      + '<button type="button" class="pn-close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>';
+    const text = line.querySelector('.pn-text');
+    if (notice.title) {
+      const title = document.createElement('strong');
+      title.textContent = notice.title;
+      text.append(title, ' ');
+    }
+    text.append(notice.text);
+    if (notice.details) text.title = notice.details;
+    const button = line.querySelector('.pn-close');
+    button.title = 'Dismiss';
+    button.setAttribute('aria-label', `Dismiss: ${notice.title || 'announcement'}`);
+    button.addEventListener('click', () => { close(notice); render(notice); });
+    return line;
+  }
+
+  function measure() {
+    const height = bar && bar.isConnected ? bar.offsetHeight : 0;
+    document.documentElement.classList.toggle('pn-open', height > 0);
+    document.documentElement.style.setProperty('--pn-height', `${height}px`);
+  }
+
+  function render(justClosed) {
+    const shown = notices().filter((n) => !(justClosed && justClosed.gone && n.key === justClosed.key));
+    const signature = JSON.stringify(shown);
+    if (bar ? bar.dataset.shown === signature : !shown.length) return;   // an unchanged bar is not announced again
+    const hadFocus = bar && bar.contains(document.activeElement);
+    if (!bar) {
+      bar = document.createElement('section');
+      bar.className = 'pn-bar';
+      bar.setAttribute('aria-label', 'Platform notices');
+      bar.setAttribute('aria-live', 'polite');
+      if (window.ResizeObserver) { sizes = new ResizeObserver(measure); sizes.observe(bar); }
+      document.body.prepend(bar);
+    }
+    bar.dataset.shown = signature;
+    bar.replaceChildren(...shown.map(row));
+    measure();
+    if (hadFocus) { const next = bar.querySelector('.pn-close'); if (next) next.focus(); }
+    // Editors size themselves on a window resize only.
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  function refresh() {
+    if (reading) return reading;
+    readAt = Date.now();
+    // no-cache: the edge answers, never this browser's own older copy.
+    reading = fetch(STATUS_URL, { headers: { Accept: 'application/json' }, cache: 'no-cache' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body) => { if (body && body.status) { status = body; render(); } })
+      .catch(() => {})   // the bar is a courtesy: without an answer the last one stays
+      .finally(() => { reading = null; });
+    return reading;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - readAt > ON_RETURN_MS) refresh();
+  });
+  setInterval(() => { if (!document.hidden) refresh(); }, EVERY_MS);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', refresh);
+  else refresh();
+
+  return { refresh };
+})();
+
+;
+/* js/ui/exec_progress.js */
+// Live execution progress for every run: programs, SQL, MongoDB and exam work.
+//
+// The server streams real stages (NDJSON) as each step starts: validate,
+// prepare, compile, link, load, run, finish. `stream` reads them, `create`
+// shows them as one line in a console header, and `begin` ties both to a log
+// so every run looks and reads the same.
+const ExecProgress = (() => {
+  // One word per stage, shown when the line is too narrow for the full label.
+  const STAGE_WORDS = {
+    queued: 'Received', queue: 'Queued', connect: 'Connecting', start: 'Starting', validate: 'Checking', prepare: 'Preparing',
+    compile: 'Compiling', link: 'Linking', load: 'Loading', run: 'Running', remote: 'Running', save: 'Saving',
+    format: 'Finishing', grade: 'Grading', done: 'Finished', error: 'Failed', stopped: 'Stopped', limited: 'Not run'
+  };
+  const ICONS = {
+    running: '<path d="M8 2.2a5.8 5.8 0 1 1-5.8 5.8"/>',
+    done: '<path d="m3.5 8.5 3 3 6-7"/>',
+    error: '<path d="m4.5 4.5 7 7m0-7-7 7"/>',
+    stopped: '<path d="M4.5 4.5h7v7h-7z"/>',
+    limited: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.6"/>'
+  };
+  const ENGINES = {
+    'codeleaf-vercel': 'CodeLeaf built-in runtime', quickjs: 'CodeLeaf JavaScript sandbox',
+    javascript: 'CodeLeaf JavaScript sandbox', sql: 'CodeLeaf SQL sandbox', mongodb: 'CodeLeaf MongoDB sandbox'
+  };
+  // A run shorter than this never shows the running line, only how it ended.
+  const SHOW_AFTER_MS = 120;
+  const SERVER_START_MS = 1500;
 
   function escapeHtml(value) {
     return String(value == null ? '' : value)
@@ -522,88 +881,142 @@ const ExecProgress = (() => {
   }
 
   function formatElapsed(ms) {
-    return ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`;
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    return ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
   }
 
-  // Render a progress bar into `host` (replacing its contents) and return a
-  // controller. The bar only ever shows percentages reported by the server;
-  // between events it eases toward the last reported value and the elapsed
-  // timer keeps ticking so long phases (a cold compile) visibly stay alive.
-  function create(host, options = {}) {
+  // The progress line in `host` (replacing its contents). It shows only what
+  // was reported: the current stage and its percentage never move on their
+  // own, while the timer shows that a long stage (a cold compile) is alive.
+  // A stage reported with `waitSeconds` (the queue) counts that time down.
+  function create(host) {
     if (!host) return null;
     const started = performance.now();
-    host.innerHTML = `
-      <div class="exec-progress is-running${options.compact ? ' is-compact' : ''}" role="progressbar"
-           aria-label="Execution progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <span class="exec-progress-stage">CONNECT</span>
-        <span class="exec-progress-label">Connecting to the execution service…</span>
-        <span class="exec-progress-track"><span class="exec-progress-fill"></span></span>
-        <span class="exec-progress-pct">0%</span>
-        <span class="exec-progress-time">0.0s</span>
-      </div>`;
-    const root = host.querySelector('.exec-progress');
-    const stageEl = root.querySelector('.exec-progress-stage');
-    const labelEl = root.querySelector('.exec-progress-label');
-    const fillEl = root.querySelector('.exec-progress-fill');
-    const pctEl = root.querySelector('.exec-progress-pct');
-    const timeEl = root.querySelector('.exec-progress-time');
-    let target = 0;
-    let shown = 0;
-    let finished = false;
-    let frame = null;
+    const line = { state: 'running', percent: 0, stage: 'connect', label: 'Connecting', detail: '' };
+    let waitUntil = 0;     // when the wait for a turn should be over; 0 when there is none
+    let root = null;
+    let clock = null;
 
-    const paint = () => {
-      frame = null;
-      const gap = target - shown;
-      shown = Math.abs(gap) < 0.2 ? target : shown + gap * 0.25;
-      fillEl.style.width = `${shown.toFixed(2)}%`;
-      const rounded = Math.floor(shown);
-      pctEl.textContent = `${rounded}%`;
-      root.setAttribute('aria-valuenow', String(rounded));
-      if (shown !== target) frame = requestAnimationFrame(paint);
-    };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
-    const clock = setInterval(() => {
+    function mount() {
+      clearTimeout(delay);
+      host.innerHTML = `
+        <div class="run-line" role="progressbar" aria-label="Execution progress" aria-valuemin="0" aria-valuemax="100">
+          <div class="run-line-row">
+            <svg class="run-line-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></svg>
+            <span class="run-line-label"></span>
+            <span class="run-line-word"></span>
+            <span class="run-line-detail"></span>
+            <span class="run-line-pct"></span>
+            <span class="run-line-time"></span>
+          </div>
+          <span class="run-line-track"><span class="run-line-fill"></span></span>
+        </div>`;
+      root = host.querySelector('.run-line');
+      paint();
+      if (line.state === 'running') clock = setInterval(tick, 100);
+    }
+    const delay = setTimeout(mount, SHOW_AFTER_MS);
+    const part = name => root.querySelector(`.run-line-${name}`);
+    const setText = (name, text) => { const node = part(name); if (node.textContent !== text) node.textContent = text; };
+
+    // A new estimate only brings the end nearer, unless the last one has run out: the time never jumps up midway.
+    function setWait(seconds) {
+      const now = performance.now(), until = now + seconds * 1000;
+      if (!(seconds > 0)) waitUntil = 0;
+      else if (waitUntil <= now || until < waitUntil) waitUntil = until;
+    }
+
+    function labelText() {
+      if (!waitUntil || line.state !== 'running') return line.label;
+      const left = Math.ceil((waitUntil - performance.now()) / 1000);
+      return `${line.label}, ${left > 0 ? `about ${left} s` : 'starting shortly'}`;
+    }
+
+    function tick() {
       if (!root.isConnected) { clearInterval(clock); return; }
-      timeEl.textContent = formatElapsed(performance.now() - started);
-    }, 100);
-
-    function setStage(stage) {
-      const key = String(stage || '').toLowerCase();
-      stageEl.textContent = STAGE_NAMES[key] || (key ? key.toUpperCase() : 'RUN');
-      root.classList.toggle('is-fallback', key === 'fallback' || key === 'remote');
+      setText('label', labelText());
+      part('time').textContent = formatElapsed(Math.floor((performance.now() - started) / 100) * 100);
     }
 
-    function update(event = {}) {
-      if (finished || !root.isConnected) return;
-      const percent = Math.max(0, Math.min(99, Number(event.percent) || 0));
-      if (percent > target) target = percent;
-      if (event.stage) setStage(event.stage);
-      const scope = event.scope ? `${event.scope} · ` : '';
-      const label = `${scope}${event.label || ''}`;
-      if (label.trim()) labelEl.textContent = label;
-      root.title = event.detail ? `${label}\n${event.detail}` : label;
-      schedule();
-    }
-
-    function finish(state = 'done', label = '') {
-      if (finished) return;
-      finished = true;
-      clearInterval(clock);
-      timeEl.textContent = formatElapsed(performance.now() - started);
-      root.classList.remove('is-running', 'is-fallback');
-      root.classList.add(state === 'done' ? 'is-done' : state === 'stopped' ? 'is-stopped' : 'is-error');
-      setStage(state);
-      if (label) labelEl.textContent = label;
-      if (state === 'done') target = 100;
-      schedule();
+    function paint() {
+      if (!root || !root.isConnected) return;
+      const running = line.state === 'running';
+      root.className = `run-line is-${line.state}`;
+      part('icon').innerHTML = ICONS[line.state];
+      setText('label', labelText());
+      part('word').textContent = (running ? STAGE_WORDS[line.stage] : line.label.length > 14 && STAGE_WORDS[line.state]) || line.label;
+      part('detail').textContent = line.detail;
+      part('pct').textContent = running ? `${line.percent}%` : '';
+      part('fill').style.transform = `scaleX(${line.percent / 100})`;
+      root.setAttribute('aria-valuenow', String(line.percent));
+      root.setAttribute('aria-valuetext', line.label);
+      root.title = line.detail ? `${line.label}\n${line.detail}` : line.label;
+      if (running) tick();
     }
 
     return {
-      update,
-      finish,
-      get percent() { return target; },
+      update(event = {}) {
+        if (line.state !== 'running') return;
+        line.percent = Math.max(line.percent, Math.min(100, Math.floor(Number(event.percent) || 0)));
+        if (event.stage) line.stage = String(event.stage).toLowerCase();
+        if (event.label) {
+          line.label = event.scope ? `${event.scope}: ${event.label}` : event.label;
+          setWait(Number(event.waitSeconds) || 0);
+          line.detail = waitUntil ? '' : event.detail || '';   // the detail is the estimate, which the label counts down
+        }
+        paint();
+      },
+      // `state` is done, error, stopped or limited (never started); the line stays as the run's status.
+      finish(state = 'done', label = '', detail = '') {
+        if (line.state !== 'running') return;
+        const elapsed = performance.now() - started;
+        clearInterval(clock);
+        line.state = ICONS[state] ? state : 'error';
+        line.label = label || STAGE_WORDS[line.state];
+        line.detail = detail;
+        if (state === 'done') line.percent = 100;
+        if (root) root.setAttribute('role', 'status');
+        if (!root) mount(); else paint();
+        if (root.isConnected) part('time').textContent = formatElapsed(elapsed);
+      },
+      get percent() { return line.percent; },
       get elapsedMs() { return performance.now() - started; }
+    };
+  }
+
+  // One run from start to end: the progress line in `host`, and every stage as
+  // a line passed to `log`. `noun` is what is sent: a program, a query, an answer.
+  function begin({ host = null, log = null, noun = 'program' } = {}) {
+    const bar = create(host);
+    const started = performance.now();
+    const write = text => { if (log) log(`[codeleaf] ${text}`); };
+    let ended = false;     // the server reported the last stage itself
+    let closed = false;
+    let failure = '';      // and how it named a failed run ("Compilation failed")
+    const onProgress = event => {
+      if (closed) return;
+      failure = event.stage === 'error' ? event.label || '' : '';
+      if (bar) bar.update(event);
+      write(logLine(event));
+      if (Number(event.percent) >= 100) ended = true;
+    };
+    write(`Sending the ${noun} to the CodeLeaf execution service…`);
+    onProgress({ percent: 0, label: 'Connecting to the CodeLeaf execution service', stage: 'connect' });
+    return {
+      onProgress,
+      get closed() { return closed; },
+      get failure() { return failure; },
+      stream: (url, body, options = {}) => stream(url, body, { ...options, onProgress }),
+      // `label` and `detail` go on the line; `error` and `engine` close the log.
+      finish(state = 'done', { label = '', detail = '', error = '', engine = '' } = {}) {
+        if (closed) return;
+        closed = true;
+        if (bar) bar.finish(state, label, detail);
+        if (state === 'stopped') write('Stopped by you');
+        else if (error) write(`[error] ${error}`);
+        else if (!ended) write(logLine({ percent: 100, label: noun === 'answer' ? 'Answer graded' : 'Execution finished', detail: formatElapsed(performance.now() - started) }));
+        if (engine) write(`Executed by: ${engine}`);
+      }
     };
   }
 
@@ -623,11 +1036,29 @@ const ExecProgress = (() => {
   }
 
   async function streamOnce(url, body, options = {}) {
+    // The server answers its first line at once, so a silent start means it is being started.
+    const starting = setTimeout(() => {
+      if (options.onProgress && navigator.onLine !== false) {
+        options.onProgress({ type: 'progress', stage: 'start', percent: 0, label: 'The server is starting',
+          detail: 'the first request after a quiet time takes a few seconds' });
+      }
+    }, SERVER_START_MS);
+    try {
+      return await readStream(url, body, options, () => clearTimeout(starting));
+    } finally {
+      clearTimeout(starting);
+    }
+  }
+
+  async function readStream(url, body, options, onFirstByte) {
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson, application/json' },
       body: JSON.stringify(body || {}),
       signal: options.signal
+    }).catch(error => {
+      if (error && error.name === 'AbortError') throw error;
+      throw new Error('Could not reach the server. Check your connection and run again.');
     });
     const type = response.headers.get('Content-Type') || '';
     const requestId = response.headers.get('X-Correlation-ID');
@@ -635,6 +1066,7 @@ const ExecProgress = (() => {
 
     if (!type.includes('ndjson') || !response.body || !response.body.getReader) {
       const text = await response.text();
+      onFirstByte();
       try {
         return { data: JSON.parse(text), httpStatus: response.status };
       } catch (_) {
@@ -661,6 +1093,7 @@ const ExecProgress = (() => {
     };
     for (;;) {
       const { value, done } = await reader.read();
+      onFirstByte();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let newline;
@@ -678,18 +1111,27 @@ const ExecProgress = (() => {
 
   function logLine(event) {
     const pct = String(Math.floor(Number(event.percent) || 0)).padStart(3, ' ');
-    const scope = event.scope ? `${event.scope} · ` : '';
+    const scope = event.scope ? `${event.scope}: ` : '';
     return `[${pct}%] ${scope}${event.label || ''}${event.detail ? ` — ${event.detail}` : ''}`;
   }
 
-  return { create, stream, logLine, escapeHtml };
+  // Log lines as HTML, for every place a run's log is shown.
+  function logHtml(lines) {
+    return lines.map(line =>
+      `<div class="run-log-line${/^\[codeleaf\] \[error\]/.test(line) ? ' is-error' : ''}">${escapeHtml(line)}</div>`).join('');
+  }
+
+  // What ran it, for the log's last line ('' when nothing did). `name` is an engine or a query language.
+  const engineName = name => ENGINES[name] || '';
+
+  return { engineName, create, begin, stream, logLine, logHtml, escapeHtml };
 })();
 
 ;
 /* js/features/auth.js */
 /* CodeLeaf application authentication UI. */
 const Auth = (() => {
-  const state = { user: null, required: false, action: null, mode: 'signin', ready: false, pendingActions: [] };
+  const state = { user: null, required: false, action: null, mode: 'signin', ready: false, pendingActions: [], pendingEmail: '' };
   const $ = id => document.getElementById(id);
   const OTHER_COLLEGE = '__other__';
   let collegeDirectory = [];
@@ -721,8 +1163,8 @@ const Auth = (() => {
   }
 
   function refreshCollegeFields() {
-    ['auth', 'profile'].forEach(installCollegeField);
-    ['auth', 'profile'].forEach(prefix => {
+    ['profile'].forEach(installCollegeField);
+    ['profile'].forEach(prefix => {
       const select = $(`${prefix}-college-select`);
       if (!select) return;
       const current = select.value;
@@ -768,130 +1210,550 @@ const Auth = (() => {
       const data = await response.json();
       collegeDirectory = Array.isArray(data.colleges) ? data.colleges : [];
       refreshCollegeFields();
-      setMode(state.mode);
       if (state.user) setCollegeValue('profile', state.user.college || '');
     } catch (_) { /* The text input remains available if the directory is unavailable. */ }
   }
 
+  // Sign-in window ---------------------------------------------------------------------------
+  // One dialog with five views. "Confirm email" and "Reset password" are extra editor tabs that
+  // only show while they are needed. Every view is its own <form>, so Enter submits and password
+  // managers see an ordinary sign-in or sign-up form.
+  const PASSWORD_MIN = 10;                       // identity/domain/policies.py: PasswordPolicy
+  const RESEND_WAIT = 30;                        // seconds between two emails to the same person
+  const PENDING_KEY = 'codeleaf-pending-verification';
+  const EMAIL_FIELDS = { signin: 'auth-email', signup: 'auth-signup-email', forgot: 'auth-forgot-email' };
+  const MODES = {
+    signin: { tab: 'auth-tab-signin', title: 'Sign in to CodeLeaf', submit: 'Sign in', busy: 'Signing in…', help: 'account', step: '' },
+    signup: { tab: 'auth-tab-signup', title: 'Create your CodeLeaf account', note: 'We email you a code to confirm your address.', submit: 'Create account', busy: 'Creating account…', help: 'account', step: 'Step 1 of 2: your details' },
+    verify: { tab: 'auth-tab-verify', title: 'Confirm your email', submit: 'Confirm email', busy: 'Checking the code…', help: 'code', step: 'Step 2 of 2: confirm your email' },
+    forgot: { tab: 'auth-tab-password', title: 'Reset your password', note: 'We email a reset link to the address on your account.', submit: 'Send reset link', busy: 'Sending the link…', wait: 'Send again', help: 'link', step: 'Step 1 of 2: get the link' },
+    reset: { tab: 'auth-tab-password', title: 'Choose a new password', submit: 'Set new password', busy: 'Saving…', help: 'link', step: 'Step 2 of 2: new password' },
+  };
+  const view = { busy: false, returnFocus: null, waits: {}, ticker: null, triedCode: '', limited: '', reachable: true };
+
   function overlay() { return $('auth-overlay'); }
-  function setMessage(message, error = false) {
+  function isOpen() { return Boolean(overlay() && !overlay().hidden); }
+  function form(mode = state.mode) { return $(`auth-form-${mode}`); }
+  function submitButton(mode = state.mode) { return form(mode)?.querySelector('[type="submit"]'); }
+
+  function setMessage(message, error = false, link = null) {
     const target = $('auth-message');
-    if (target) { target.textContent = message || ''; target.classList.toggle('error', error); }
+    if (!target) return;
+    target.textContent = message || '';
+    target.classList.toggle('error', Boolean(error));
+    if (message && link) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'au-link'; button.textContent = link.label; button.onclick = link.run;
+      target.append(' ', button);
+    }
+  }
+
+  function setFieldError(id, message) {
+    const input = $(id);
+    const field = input?.closest('.au-field');
+    if (!field) return;
+    let note = $(`${id}-error`);
+    if (!note) {
+      note = document.createElement('p'); note.id = `${id}-error`; note.className = 'au-error';
+      field.appendChild(note);
+      if (input.hasAttribute('aria-describedby')) input.dataset.describedby = input.getAttribute('aria-describedby');
+    }
+    note.textContent = message || '';
+    // A live rule under the field already says it, and turns red with the field.
+    note.hidden = !message || RULE_MESSAGES.includes(message);
+    if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    const described = [input.dataset.describedby, note.hidden ? '' : note.id].filter(Boolean).join(' ');
+    if (described) input.setAttribute('aria-describedby', described); else input.removeAttribute('aria-describedby');
+  }
+
+  function clearErrors(mode) {
+    form(mode)?.querySelectorAll('.au-field input').forEach(input => { if (input.hasAttribute('aria-invalid')) setFieldError(input.id, ''); });
+  }
+
+  const RULE_MESSAGES = [`Use at least ${PASSWORD_MIN} characters.`, 'The passwords do not match.'];
+  // The same rules the server applies (identity/domain/policies.py), checked before sending.
+  const RULES = {
+    email: value => (!value.trim() ? 'Enter your email address.' : value.trim().length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value.trim()) ? 'Enter a valid email address, like you@example.com.' : ''),
+    name: value => (value.trim().length < 2 ? 'Enter your full name (at least 2 characters).' : ''),
+    college: value => (value.trim().length < 2 ? 'Choose your college, or type its name.' : ''),
+    password: value => (!value ? 'Enter your password.' : ''),
+    newPassword: value => (value.length < PASSWORD_MIN ? RULE_MESSAGES[0] : value.length > 1024 ? 'Use at most 1024 characters.' : ''),
+    confirm: value => (value !== $('auth-reset-password').value ? RULE_MESSAGES[1] : ''),
+    code: value => (/^\d{6}$/.test(value) ? '' : 'Enter all six digits.'),
+  };
+  const FIELDS = {
+    signin: { 'auth-email': 'email', 'auth-password': 'password' },
+    signup: { 'auth-name': 'name', 'auth-college': 'college', 'auth-signup-email': 'email', 'auth-signup-password': 'newPassword' },
+    verify: { 'auth-otp': 'code' },
+    forgot: { 'auth-forgot-email': 'email' },
+    reset: { 'auth-reset-password': 'newPassword', 'auth-reset-confirm': 'confirm' },
+  };
+
+  function validate(mode) {
+    let first = null;
+    Object.entries(FIELDS[mode]).forEach(([id, rule]) => {
+      const problem = RULES[rule]($(id)?.value || '');
+      setFieldError(id, problem);
+      if (problem && !first) first = $(id);
+    });
+    first?.focus();
+    return !first;
+  }
+
+  /** Put a server message on the field it is about; anything else goes to the message line. */
+  function showError(mode, error) {
+    const message = error.message;
+    const field = [[/already exists|valid email/i, EMAIL_FIELDS[mode]], [/^name must/i, 'auth-name'], [/^college/i, 'auth-college'],
+      [/^password must/i, mode === 'reset' ? 'auth-reset-password' : 'auth-signup-password'],
+      [/incorrect verification|6-digit code/i, 'auth-otp']].find(([pattern, id]) => id && FIELDS[mode][id] && pattern.test(message))?.[1];
+    if (state.mode !== mode) return;
+    setMessage('');
+    if (!field) { setMessage(message, true); return; }
+    setFieldError(field, message);
+    $(field).focus();
+    if (/already exists/i.test(message)) setMessage('Is this you?', false, { label: 'Sign in with this email', run: () => showMode('signin') });
+  }
+
+  // Waiting times: the server's Retry-After, and the pause between two emails.
+  function setWait(name, seconds) {
+    view.waits[name] = Date.now() + seconds * 1000;
+    renderWaits();
+  }
+  function waitLeft(name) { return Math.max(0, Math.ceil(((view.waits[name] || 0) - Date.now()) / 1000)); }
+  function renderWaits() {
+    Object.keys(MODES).forEach(mode => {
+      const button = submitButton(mode);
+      if (!button) return;
+      const left = waitLeft(mode);
+      if (!left && view.limited === mode) { view.limited = ''; if (state.mode === mode) setMessage(''); }
+      const busy = view.busy && state.mode === mode;
+      button.disabled = busy || left > 0;
+      button.textContent = busy ? MODES[mode].busy : left ? `${MODES[mode].wait || 'Try again'} in ${left} s` : MODES[mode].submit;
+    });
+    const resend = $('auth-resend');
+    if (resend) {
+      const left = waitLeft('resend');
+      resend.disabled = view.busy || left > 0;
+      resend.textContent = left ? `Send a new code in ${left} s` : 'Send a new code';
+    }
+    const waiting = Object.keys(view.waits).some(name => waitLeft(name) > 0);
+    if (waiting && !view.ticker) view.ticker = setInterval(renderWaits, 500);
+    if (!waiting && view.ticker) { clearInterval(view.ticker); view.ticker = null; }
+  }
+
+  function setBusy(busy) {
+    view.busy = busy;
+    form()?.setAttribute('aria-busy', String(busy));
+    $('auth-progress').hidden = !busy;
+    overlay().querySelectorAll('[role="tab"], .au-link[data-mode], #auth-forgot').forEach(control => { control.disabled = busy; });
+    renderWaits();
+  }
+
+  /** Run one request for a view: loading state, waiting time after a 429, errors on the right field. */
+  async function submit(mode, work, waitName = mode) {
+    if (view.busy || waitLeft(waitName)) return;
+    setMessage('');
+    setBusy(true);
+    try {
+      await work();
+    } catch (error) {
+      if (error.retryAfter) { setWait(waitName, error.retryAfter); view.limited = waitName; }
+      setBusy(false);                            // before showError: a disabled control cannot take focus
+      showError(mode, error);
+    } finally {
+      if (view.busy) setBusy(false);
+      renderConnection();
+    }
+  }
+
+  // Status bar
+  function renderConnection() {
+    const target = $('auth-connection');
+    if (!target) return;
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    const secure = location.protocol === 'https:';
+    const down = navigator.onLine === false || !view.reachable;
+    const text = navigator.onLine === false ? 'You are offline' : !view.reachable ? 'Server not reachable' : secure ? 'Secure connection' : local ? 'Local server' : 'Connection is not encrypted';
+    const shape = down ? 'M8 5v3.5M8 11v.2M8 2 1.8 13h12.4z' : secure ? 'M4 7.5h8v6H4zM5.5 7.5v-2a2.5 2.5 0 0 1 5 0v2' : 'M2.5 3.5h11v7h-11zM6 13h4M8 10.5V13';
+    target.className = `au-connection${down ? ' is-down' : !secure && !local ? ' is-warn' : ''}`;
+    target.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${shape}"/></svg><span></span>`;
+    target.lastElementChild.textContent = text;
+  }
+  function renderCapsLock(event) {
+    const on = Boolean(event.getModifierState?.('CapsLock'));
+    const target = $('auth-caps');
+    const text = on ? 'Caps Lock is on' : '';
+    if (target && target.textContent !== text) target.textContent = text;
+  }
+
+  // An address waiting for its code survives a reload of this tab.
+  function pendingVerification() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(PENDING_KEY) || 'null');
+      return saved?.email && Date.now() - saved.at < 60 * 60 * 1000 ? saved : null;
+    } catch (_) { return null; }
+  }
+  function rememberPending(email) {
+    try {
+      if (email) sessionStorage.setItem(PENDING_KEY, JSON.stringify({ email, at: Date.now() }));
+      else sessionStorage.removeItem(PENDING_KEY);
+    } catch (_) { /* Private mode: the tab simply does not come back after a reload. */ }
+    state.pendingEmail = email || '';
+  }
+
+  function leaveResetLink() {
+    if (new URLSearchParams(location.search).has('reset')) history.replaceState({}, '', location.pathname);
   }
 
   function setMode(mode) {
-    const collegeField = $('auth-college-field');
-    const collegeInput = $('auth-college');
-    const collegeSelect = $('auth-college-select');
-    const collegeOther = $('auth-college-other');
-    const syncCollege = visible => {
-      if (collegeField) collegeField.hidden = !visible;
-      if (collegeInput) { collegeInput.required = !collegeSelect && visible; collegeInput.disabled = !visible; if (!visible) collegeInput.value = ''; }
-      if (collegeSelect) { collegeSelect.required = visible; collegeSelect.disabled = !visible; if (!visible) collegeSelect.value = ''; }
-      if (collegeOther) { collegeOther.disabled = !visible; if (!visible) { collegeOther.value = ''; collegeOther.hidden = true; } }
-    };
-    syncCollege(mode === 'signup');
-    if (mode === 'forgot') {
-      state.mode = 'forgot'; $('auth-title').textContent = 'Reset your CodeLeaf password'; $('auth-subtitle').textContent = 'We will email you a secure password reset link.'; $('auth-email-heading').textContent = 'Enter the email address on your account'; $('auth-name-field').hidden = true; $('auth-otp-field').hidden = true; $('auth-password').closest('.auth-field').hidden = true; $('auth-reset-fields').hidden = true; $('auth-submit').textContent = 'Send reset link'; $('auth-submit').onclick = sendResetLink; $('auth-mode-toggle').textContent = 'Back to sign in'; $('auth-mode-toggle').onclick = () => setMode('signin'); $('auth-forgot').hidden = true; return;
+    const next = MODES[mode] ? mode : 'signin';
+    const typed = $(EMAIL_FIELDS[state.mode])?.value.trim();
+    if (state.mode === 'reset' && next !== 'reset') leaveResetLink();
+    state.mode = next;
+    const spec = MODES[next];
+    if (typed) Object.values(EMAIL_FIELDS).forEach(id => { $(id).value = typed; });
+    Object.keys(MODES).forEach(name => { if (form(name)) form(name).hidden = name !== next; });
+    clearErrors(next);
+    setMessage('');
+    const password = next === 'forgot' || next === 'reset';
+    $('auth-tab-verify').hidden = next !== 'verify' && !state.pendingEmail;
+    $('auth-tab-password').hidden = !password;
+    if (password) $('auth-tab-password').dataset.mode = next;
+    overlay().querySelectorAll('[role="tab"]').forEach(tab => {
+      const selected = tab.id === spec.tab;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    });
+    $('auth-panel').setAttribute('aria-labelledby', spec.tab);
+    $('auth-panel').scrollTop = 0;
+    $('auth-title').textContent = spec.title;
+    const note = $('auth-subtitle');
+    note.textContent = spec.note || '';
+    if (next === 'verify') {
+      const address = document.createElement('strong'); address.textContent = state.pendingEmail;
+      const change = document.createElement('button');
+      change.type = 'button'; change.className = 'au-link'; change.textContent = 'Change email';
+      change.onclick = () => { showMode('signup'); $('auth-signup-email').select(); };
+      note.append('Enter the six-digit code we sent to ', address, '. ', change);
     }
-    if (mode === 'reset') {
-      state.mode = 'reset'; $('auth-title').textContent = 'Choose a new password'; $('auth-subtitle').textContent = 'Use a strong password you do not reuse elsewhere.'; $('auth-email-heading').textContent = 'Your reset link is valid for 30 minutes'; $('auth-name-field').hidden = true; $('auth-otp-field').hidden = true; $('auth-password').closest('.auth-field').hidden = true; $('auth-reset-fields').hidden = false; $('auth-submit').textContent = 'Update password'; $('auth-submit').onclick = resetPassword; $('auth-mode-toggle').textContent = 'Back to sign in'; $('auth-mode-toggle').onclick = () => { history.replaceState({}, '', location.pathname); setMode('signin'); }; $('auth-forgot').hidden = true; return;
-    }
-    if (mode === 'verify') {
-      state.mode = 'verify';
-      $('auth-title').textContent = 'Verify your email';
-      $('auth-subtitle').textContent = 'One last step to secure your CodeLeaf account.';
-      $('auth-email-heading').textContent = 'Enter the 6-digit code we sent to your email';
-      $('auth-name-field').hidden = true;
-      $('auth-otp-field').hidden = false;
-      const password = $('auth-password');
-      password.closest('.auth-field').hidden = true;
-      password.required = false;
-      $('auth-submit').textContent = 'Verify email';
-      $('auth-submit').onclick = verifyEmail;
-      $('auth-mode-toggle').textContent = 'Resend code';
-      $('auth-mode-toggle').onclick = resendVerification;
-      return;
-    }
-    state.mode = mode === 'signup' ? 'signup' : 'signin';
-    const signup = state.mode === 'signup';
-    syncCollege(signup);
-    const title = $('auth-title');
-    const nameField = $('auth-name-field');
-    const nameInput = $('auth-name');
-    const otpField = $('auth-otp-field');
-    const passwordField = $('auth-password')?.closest('.auth-field');
-    const submit = $('auth-submit');
-    const toggle = $('auth-mode-toggle');
-    if (title) title.textContent = signup ? 'Create your CodeLeaf account' : 'Sign in to CodeLeaf';
-    const subtitle = $('auth-subtitle');
-    const emailHeading = $('auth-email-heading');
-    if (subtitle) subtitle.textContent = signup ? 'One secure account for your workspace, exams, and meetings.' : 'Welcome back. Sign in to continue securely.';
-    if (emailHeading) emailHeading.textContent = signup ? 'Create your secure CodeLeaf account' : 'Sign in with your CodeLeaf email';
-    if (nameField) nameField.hidden = !signup;
-    if (otpField) otpField.hidden = true;
-    if (passwordField) passwordField.hidden = false;
-    if ($('auth-password')) $('auth-password').required = true;
-    if (nameInput) {
-      nameInput.required = signup;
-      nameInput.disabled = !signup;
-      if (!signup) nameInput.value = '';
-    }
-    if (submit) {
-      submit.textContent = signup ? 'Create account' : 'Sign in';
-      submit.onclick = signup ? register : login;
-    }
-    if (toggle) {
-      toggle.textContent = signup ? 'Use sign in' : 'Create account';
-      toggle.onclick = () => setMode(signup ? 'signin' : 'signup');
-    }
-    if ($('auth-forgot')) $('auth-forgot').hidden = signup;
-    if ($('auth-reset-fields')) $('auth-reset-fields').hidden = true;
+    note.hidden = !note.childNodes.length;
+    overlay().querySelectorAll('[data-help]').forEach(section => { section.hidden = section.dataset.help !== spec.help; });
+    $('auth-step').textContent = spec.step;
+    $('auth-enter-hint').textContent = spec.submit;
+    $('auth-college-list').hidden = true;
+    renderCode();
+    renderRules();
+    renderWaits();
   }
 
-  function open(action, mode = 'signin') {
-    state.action = action || null;
+  /** Switch view for a click: the first empty field takes the focus. */
+  function showMode(mode) {
+    if (view.busy) return;
     setMode(mode);
+    focusForm();
+  }
+  function focusForm() {
+    const inputs = [...(form()?.querySelectorAll('.au-field input') || [])];
+    (inputs.find(input => !input.value) || inputs[inputs.length - 1])?.focus();
+  }
+
+  /** What continues after signing in, in the words of the screen the person came from. */
+  function describeWaiting(resuming) {
+    const invite = window.__CODELEAF_INVITE;
+    const room = invite?.display || invite?.roomId || '';
+    const active = id => Boolean($(id)?.classList.contains('active'));
+    if (resuming && invite?.kind === 'exam') return { title: 'Join the exam', detail: `Room ${room}` };
+    if (resuming && invite?.kind === 'meeting') return { title: 'Join the meeting', detail: `Room ${room}` };
+    if (resuming) {
+      if (/meet/i.test(location.pathname)) return { title: 'Go back to your meeting' };
+      if (/exam|room|leaderboard/i.test(location.pathname)) return { title: 'Go back to your exam' };
+    } else if (active('meeting-modal')) {
+      const joining = $('meeting-screen-join') && $('meeting-screen-join').style.display !== 'none';
+      return joining ? { title: 'Join the meeting', detail: 'The name and room ID you entered are kept.' } : { title: 'Continue with your meeting', detail: 'The details you entered are kept.' };
+    } else if (active('exam-mentor-create-panel')) return { title: 'Continue with your exam room', detail: 'What you entered so far is kept.' };
+    else if (active('exam-student-join-panel')) return { title: 'Join the exam', detail: 'The details you entered are kept.' };
+    else if (active('exam-student-exam-panel')) return { title: 'Go back to your exam' };
+    else if (typeof S !== 'undefined' && S.view === 'ide') return { title: 'Run your code', detail: S.activeFile || '' };
+    return { title: 'Continue where you stopped' };
+  }
+
+  /** `hint` ({title, detail}) says what `action` will do; without it the current screen decides. */
+  function open(action, mode = 'signin', hint = null, resuming = false) {
     const node = overlay();
-    if (node) { node.hidden = false; document.body.classList.add('auth-open'); }
+    if (!node) return;
+    const alreadyOpen = isOpen();
+    state.action = action || null;
+    const waiting = state.action ? hint || describeWaiting(resuming) : null;
+    $('auth-waiting').hidden = !waiting;
+    $('auth-waiting-title').textContent = waiting?.title || '';
+    $('auth-waiting-detail').textContent = waiting?.detail || '';
+    // A second protected action must not wipe a form that is being filled in.
+    if (alreadyOpen && mode === 'signin') return;
+    if (!alreadyOpen) {
+      view.returnFocus = document.activeElement;
+      state.pendingEmail = pendingVerification()?.email || '';
+      node.hidden = false;
+      document.body.classList.add('auth-open');
+      document.addEventListener('keydown', onKeydown, true);
+    }
+    setMode(mode);
+    renderConnection();
     window.WorkspaceAIAssistant?.syncLauncherVisibility?.();
-    setMessage('');
-    $('auth-email')?.focus();
+    focusForm();
   }
 
   function flushPendingActions() {
-    const actions = state.pendingActions.splice(0);
-    if (!actions.length) return;
+    const pending = state.pendingActions.splice(0);
+    if (!pending.length) return;
     if (state.user) {
       close();
-      actions.forEach(action => { try { action(); } catch (_) {} });
+      pending.forEach(({ action }) => { try { action(); } catch (_) {} });
     } else {
       // Keep the most recent protected intent; the auth overlay can only
       // complete one navigation action at a time.
-      open(actions[actions.length - 1]);
+      const last = pending[pending.length - 1];
+      open(last.action, 'signin', last.hint, true);
     }
   }
 
   function close() {
     const node = overlay();
-    if (node) { node.hidden = true; document.body.classList.remove('auth-open'); }
+    if (node && !node.hidden) {
+      node.hidden = true;
+      document.body.classList.remove('auth-open');
+      document.removeEventListener('keydown', onKeydown, true);
+      if (view.returnFocus?.isConnected && view.returnFocus !== document.body) view.returnFocus.focus?.();
+      view.returnFocus = null;
+    }
     window.WorkspaceAIAssistant?.syncLauncherVisibility?.();
   }
 
+  // Keyboard: Escape closes, Tab stays inside, and shortcuts of the page behind stay quiet.
+  function onKeydown(event) {
+    const alertBox = $('app-alert-overlay');
+    if (alertBox && !alertBox.hidden) return;    // an alert on top handles its own keys
+    renderCapsLock(event);
+    if (event.isComposing) return;
+    const key = event.key;
+    if (key === 'Escape') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!$('auth-college-list').hidden) closeColleges(); else close();
+      return;
+    }
+    if (key === 'Tab') {
+      event.preventDefault();
+      const usable = root => [...(root?.querySelectorAll('button, input, a[href]') || [])]
+        .filter(node => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length);
+      // The cookie notice lies over this window, so it stays reachable.
+      const stops = [...usable(overlay()), ...usable(document.querySelector('.cookie-consent'))];
+      const at = stops.indexOf(document.activeElement);
+      const step = event.shiftKey ? -1 : 1;
+      stops[at < 0 ? 0 : (at + step + stops.length) % stops.length]?.focus();
+      return;
+    }
+    const shortcut = (event.ctrlKey || event.metaKey) && ['k', 'b', 's', '`'].includes(key.toLowerCase());
+    if (shortcut || key === 'F1') { event.preventDefault(); event.stopImmediatePropagation(); }
+  }
+
+  function onTabKey(event) {
+    const tabs = [...overlay().querySelectorAll('[role="tab"]')].filter(tab => !tab.hidden && !tab.disabled);
+    const at = tabs.indexOf(event.target);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (at < 0 || to === undefined) return;
+    event.preventDefault();
+    const tab = tabs[(to + tabs.length) % tabs.length];
+    setMode(tab.dataset.mode);
+    tab.focus();
+  }
+
+  // Live password rules
+  function renderRules() {
+    const mark = (list, name, met, text) => {
+      const row = $(list)?.querySelector(`[data-rule="${name}"]`);
+      if (!row) return;
+      row.classList.toggle('is-met', met);
+      if (text) row.querySelector('span').textContent = text;
+    };
+    const length = (list, value) => mark(list, 'length', value.length >= PASSWORD_MIN,
+      value.length && value.length < PASSWORD_MIN ? `At least ${PASSWORD_MIN} characters (${value.length} so far)` : `At least ${PASSWORD_MIN} characters`);
+    const next = $('auth-reset-password')?.value || '';
+    length('auth-signup-rules', $('auth-signup-password')?.value || '');
+    length('auth-reset-rules', next);
+    mark('auth-reset-rules', 'match', Boolean(next) && next === $('auth-reset-confirm').value);
+  }
+
+  // Six-digit code
+  function renderCode() {
+    const input = $('auth-otp');
+    if (!input) return;
+    const cells = overlay().querySelectorAll('.au-otp-cells i');
+    cells.forEach((cell, index) => {
+      cell.textContent = input.value[index] || '';
+      cell.classList.toggle('is-next', index === Math.min(input.value.length, cells.length - 1));
+    });
+  }
+  function enterCode(text) {
+    const input = $('auth-otp');
+    input.value = String(text).replace(/\D/g, '').slice(0, 6);
+    input.setSelectionRange(input.value.length, input.value.length);
+    if (input.hasAttribute('aria-invalid')) setFieldError('auth-otp', '');
+    renderCode();
+    if (input.value.length < 6) view.triedCode = '';
+    else if (input.value !== view.triedCode) verifyEmail();
+  }
+
+  // College search: 1,400 names, so the field filters as you type; any other name is kept as typed.
+  function matchColleges(text) {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = collegeDirectory.filter(name => { const lower = name.toLowerCase(); return words.every(word => lower.includes(word)); });
+    const start = text.trim().toLowerCase();
+    return found.sort((a, b) => Number(b.toLowerCase().startsWith(start)) - Number(a.toLowerCase().startsWith(start)));
+  }
+  function openColleges() {
+    const input = $('auth-college'); const list = $('auth-college-list');
+    const typed = input.value.trim();
+    const found = matchColleges(typed);
+    list.replaceChildren(...found.slice(0, 40).map((name, index) => {
+      const option = document.createElement('div');
+      option.className = 'au-option'; option.id = `auth-college-option-${index}`; option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', 'false'); option.textContent = name;
+      return option;
+    }));
+    if (found.length > 40 || !found.length) {
+      const note = document.createElement('div'); note.className = 'au-list-note';
+      note.textContent = found.length ? `${found.length - 40} more. Keep typing to narrow the list.` : 'No match in our list. You can keep the name you typed.';
+      list.appendChild(note);
+    }
+    const show = collegeDirectory.length > 0;
+    list.hidden = !show; list.scrollTop = 0;
+    input.setAttribute('aria-expanded', String(show));
+    input.removeAttribute('aria-activedescendant');
+    $('auth-college-hint').hidden = true;
+  }
+  function closeColleges() {
+    const input = $('auth-college');
+    $('auth-college-list').hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    const typed = input.value.trim();
+    const known = collegeDirectory.find(name => name.toLowerCase() === typed.toLowerCase());
+    if (known) input.value = known;
+    $('auth-college-hint').hidden = !typed || Boolean(known) || !collegeDirectory.length;
+  }
+  function chooseCollege(name) {
+    $('auth-college').value = name;
+    setFieldError('auth-college', '');
+    closeColleges();
+  }
+  function onCollegeKey(event) {
+    const list = $('auth-college-list');
+    const options = [...list.querySelectorAll('.au-option')];
+    const at = options.findIndex(option => option.getAttribute('aria-selected') === 'true');
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (list.hidden) { openColleges(); return; }
+      if (!options.length) return;
+      const next = at < 0 ? (event.key === 'ArrowDown' ? 0 : options.length - 1) : (at + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+      options.forEach((option, index) => option.setAttribute('aria-selected', String(index === next)));
+      options[next].scrollIntoView({ block: 'nearest' });
+      event.target.setAttribute('aria-activedescendant', options[next].id);
+    } else if (event.key === 'Enter' && !list.hidden && at >= 0) {
+      event.preventDefault();
+      chooseCollege(options[at].textContent);
+    }
+  }
+
+  function mountPasswordToggle(input) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'au-peek'; button.setAttribute('aria-label', 'Show password');
+    button.setAttribute('aria-pressed', 'false'); button.setAttribute('aria-controls', input.id); button.title = 'Show password';
+    const eye = '<path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.9"/>';
+    button.innerHTML = `<svg class="au-peek-on" viewBox="0 0 16 16" aria-hidden="true">${eye}</svg><svg class="au-peek-off" viewBox="0 0 16 16" aria-hidden="true">${eye}<path d="m3 13 10-10"/></svg>`;
+    button.onclick = () => showPassword(input, input.type === 'password');
+    input.parentNode.appendChild(button);
+  }
+  function showPassword(input, shown) {
+    const button = input.parentNode.querySelector('.au-peek');
+    input.type = shown ? 'text' : 'password';
+    button.setAttribute('aria-pressed', String(shown));
+    button.title = shown ? 'Hide password' : 'Show password';
+  }
+  function clearSecrets() {
+    overlay().querySelectorAll('.au-secret input').forEach(input => { input.value = ''; showPassword(input, false); });
+    $('auth-otp').value = '';
+    view.triedCode = '';
+    renderCode(); renderRules();
+  }
+
+  function mountWindow() {
+    const node = overlay();
+    if (!node) return;
+    const send = { signin: login, signup: register, verify: verifyEmail, forgot: sendResetLink, reset: resetPassword };
+    Object.entries(send).forEach(([mode, run]) => form(mode).addEventListener('submit', event => { event.preventDefault(); run(); }));
+    node.querySelectorAll('[data-mode]').forEach(control => control.addEventListener('click', () => {
+      if (control.getAttribute('aria-selected') !== 'true') showMode(control.dataset.mode);
+    }));
+    node.querySelector('[role="tablist"]').addEventListener('keydown', onTabKey);
+    node.querySelectorAll('.au-secret input').forEach(mountPasswordToggle);
+    $('auth-resend').addEventListener('click', resendVerification);
+    // A corrected field drops its error; a finished email address is checked on the way out.
+    node.addEventListener('input', event => {
+      const rule = FIELDS[state.mode][event.target.id];
+      if (rule && event.target.hasAttribute('aria-invalid') && event.target.id !== 'auth-otp') setFieldError(event.target.id, RULES[rule](event.target.value));
+      renderRules();
+    });
+    node.addEventListener('focusout', event => {
+      // Only on the way to another field: an error line appearing under a click would move the button away.
+      if (FIELDS[state.mode][event.target.id] !== 'email' || !event.target.value.trim() || !event.relatedTarget?.matches?.('input')) return;
+      const problem = RULES.email(event.target.value);
+      if (problem) setFieldError(event.target.id, problem);
+    });
+    node.addEventListener('keyup', renderCapsLock);
+    node.addEventListener('mousedown', renderCapsLock);
+    const code = $('auth-otp');
+    code.addEventListener('input', () => enterCode(code.value));
+    code.addEventListener('paste', event => { event.preventDefault(); enterCode(event.clipboardData?.getData('text') || ''); });
+    ['focus', 'click', 'keyup'].forEach(type => code.addEventListener(type, () => code.setSelectionRange(code.value.length, code.value.length)));
+    const college = $('auth-college'); const list = $('auth-college-list');
+    college.addEventListener('input', openColleges);
+    college.addEventListener('click', () => { if (list.hidden) openColleges(); });
+    college.addEventListener('keydown', onCollegeKey);
+    college.addEventListener('blur', closeColleges);
+    list.addEventListener('mousedown', event => event.preventDefault());   // keep the field focused
+    list.addEventListener('click', event => { const option = event.target.closest('.au-option'); if (option) chooseCollege(option.textContent); });
+    ['online', 'offline'].forEach(type => window.addEventListener(type, renderConnection));
+  }
+
   async function sendResetLink() {
-    const email = $('auth-email')?.value.trim();
-    if (!email) { setMessage('Enter your email address.', true); return; }
-    try { setMessage('Sending reset link…'); const data = await request('/api/auth/forgot-password', { email }); setMessage(data.message || 'If an account exists for that email, a reset link has been sent.'); }
-    catch (error) { setMessage(error.message, true); }
+    if (!validate('forgot')) return;
+    await submit('forgot', async () => {
+      const data = await request('/api/auth/forgot-password', { email: $('auth-forgot-email').value.trim() });
+      setWait('forgot', RESEND_WAIT);
+      setMessage(data.message || 'If an account exists for that email, a reset link has been sent.');
+    });
   }
 
   async function resetPassword() {
-    const password = $('auth-reset-password')?.value || ''; const confirm = $('auth-reset-confirm')?.value || ''; const token = new URLSearchParams(location.search).get('reset');
-    if (!token) { setMessage('This reset link is missing or invalid.', true); return; }
-    if (password.length < 10) { setMessage('Password must contain at least 10 characters.', true); return; }
-    if (password !== confirm) { setMessage('Passwords do not match.', true); return; }
-    try { await request('/api/auth/reset-password', { token, newPassword: password }); history.replaceState({}, '', location.pathname); setMode('signin'); $('auth-email').value = ''; setMessage('Password updated. You can now sign in.'); }
-    catch (error) { setMessage(error.message, true); }
+    const token = new URLSearchParams(location.search).get('reset');
+    const askAgain = { label: 'Send a new link', run: () => showMode('forgot') };
+    if (!token) { setMessage('This reset link is missing or invalid.', true, askAgain); return; }
+    if (!validate('reset')) return;
+    await submit('reset', async () => {
+      try {
+        await request('/api/auth/reset-password', { token, newPassword: $('auth-reset-password').value });
+      } catch (error) {
+        if (!/reset link/i.test(error.message)) throw error;
+        setMessage(error.message, true, askAgain);
+        return;
+      }
+      setBusy(false);
+      setMode('signin');
+      $('auth-email').value = '';
+      clearSecrets();
+      setMessage('Password updated. You can now sign in.');
+      focusForm();
+    });
   }
 
   function renderAccount() {
@@ -1109,13 +1971,23 @@ const Auth = (() => {
   }
 
   async function request(path, payload) {
-    const response = await fetch(path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin', body: JSON.stringify(payload)
-    });
+    let response;
+    try {
+      response = await fetch(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin', body: JSON.stringify(payload)
+      });
+      view.reachable = true;
+    } catch (_) {
+      view.reachable = false;
+      throw new Error('CodeLeaf could not be reached. Check your connection and try again.');
+    }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Authentication request failed.');
-    return data;
+    if (response.ok) return data;
+    const error = new Error(data.error || 'Authentication request failed.');
+    // Whole seconds, rounded down by the server: one more makes sure the next try is let through.
+    if (response.status === 429) error.retryAfter = Math.ceil(Number(data.retryAfter || response.headers.get('Retry-After')) || 10) + 1;
+    throw error;
   }
 
   function completed(data, { newAccount = false } = {}) {
@@ -1124,6 +1996,8 @@ const Auth = (() => {
     window.dispatchEvent(new CustomEvent('codeleaf:auth-changed', { detail: state.user }));
     close();
     setMessage('');
+    rememberPending('');
+    clearSecrets();
     if (state.action) { const action = state.action; state.action = null; action(); }
     if (newAccount) {
       window.dispatchEvent(new CustomEvent('codeleaf:account-created', { detail: state.user }));
@@ -1132,54 +2006,61 @@ const Auth = (() => {
 
   async function login() {
     if (!validate('signin')) return;
-    try {
-      setMessage('Signing you in…');
-      completed(await request('/api/auth/login', { email: $('auth-email')?.value, password: $('auth-password')?.value }));
-    } catch (error) { setMessage(error.message, true); }
+    const email = $('auth-email').value.trim();
+    await submit('signin', async () => {
+      try {
+        completed(await request('/api/auth/login', { email, password: $('auth-password').value }));
+      } catch (error) {
+        if (error.retryAfter || !view.reachable) throw error;
+        setBusy(false);
+        if (state.pendingEmail && state.pendingEmail === email.toLowerCase()) {
+          setMessage('This account still needs the code we emailed you.', true, { label: 'Enter the code', run: () => showMode('verify') });
+          return;
+        }
+        setMessage(error.message, true);
+        $('auth-password').focus();
+        $('auth-password').select();
+      }
+    });
   }
 
   async function register() {
     if (!validate('signup')) return;
-    try {
-      setMessage('Creating your secure account…');
-      const data = await request('/api/auth/register', { name: $('auth-name')?.value, college: getCollegeValue('auth'), email: $('auth-email')?.value, password: $('auth-password')?.value });
-      if (data.verificationRequired) {
-        setMode('verify');
-        setMessage('We sent a verification code to your email.');
-        $('auth-otp')?.focus();
-        return;
-      }
-      completed(data, { newAccount: true });
-    } catch (error) { setMessage(error.message, true); }
+    await submit('signup', async () => {
+      const email = $('auth-signup-email').value.trim();
+      const data = await request('/api/auth/register', { name: $('auth-name').value.trim(), college: $('auth-college').value.trim(), email, password: $('auth-signup-password').value });
+      if (!data.verificationRequired) { completed(data, { newAccount: true }); return; }
+      rememberPending(data.email || email.toLowerCase());
+      $('auth-otp').value = ''; view.triedCode = '';
+      setWait('resend', RESEND_WAIT);
+      setBusy(false);
+      showMode('verify');
+    });
   }
 
   async function verifyEmail() {
-    const email = $('auth-email')?.value.trim();
-    const code = $('auth-otp')?.value.trim();
-    if (!email || !/^\d{6}$/.test(code || '')) { setMessage('Enter the 6-digit verification code.', true); return; }
-    try { completed(await request('/api/auth/verify-email', { email, code }), { newAccount: true }); }
-    catch (error) { setMessage(error.message, true); }
+    if (view.busy || waitLeft('verify') || !validate('verify')) return;
+    const code = $('auth-otp').value;
+    view.triedCode = code;
+    await submit('verify', async () => {
+      try {
+        completed(await request('/api/auth/verify-email', { email: state.pendingEmail, code }), { newAccount: true });
+      } catch (error) {
+        if (/incorrect/i.test(error.message)) { $('auth-otp').value = ''; view.triedCode = ''; renderCode(); }
+        throw error;
+      }
+    });
   }
 
   async function resendVerification() {
-    try { await request('/api/auth/resend-verification', { email: $('auth-email')?.value }); setMessage('A new verification code was sent.'); }
-    catch (error) { setMessage(error.message, true); }
-  }
-
-  function validate(mode) {
-    const email = $('auth-email')?.value.trim();
-    const password = $('auth-password')?.value || '';
-    const name = $('auth-name')?.value.trim();
-    const college = getCollegeValue('auth');
-    if (!email || !password || (mode === 'signup' && (!name || !college))) {
-      setMessage(mode === 'signup' ? 'Enter your name, college, email, and password.' : 'Enter your email and password.', true);
-      return false;
-    }
-    if (mode === 'signup' && password.length < 10) {
-      setMessage('Password must contain at least 10 characters.', true);
-      return false;
-    }
-    return true;
+    await submit('verify', async () => {
+      await request('/api/auth/resend-verification', { email: state.pendingEmail });
+      $('auth-otp').value = ''; view.triedCode = '';
+      setFieldError('auth-otp', ''); renderCode();
+      setWait('resend', RESEND_WAIT);
+      setMessage('A new code is on its way. Earlier codes no longer work.');
+      $('auth-otp').focus();
+    }, 'resend');
   }
 
   async function signOut() {
@@ -1200,7 +2081,7 @@ const Auth = (() => {
 
   function accountAction() {
     if (!state.ready) {
-      state.pendingActions.push(() => { if (state.user) openProfile(); else open(); });
+      state.pendingActions.push({ action: () => { if (state.user) openProfile(); else open(); }, hint: { title: 'Open your profile' } });
       return;
     }
     if (state.user) {
@@ -1219,6 +2100,7 @@ const Auth = (() => {
   }
 
   async function init() {
+    mountWindow();
     try {
       const response = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
       const data = await response.json();
@@ -1264,11 +2146,12 @@ const Auth = (() => {
   }
 
   return {
-    init, open, close, login, register, signOut, accountAction, openProfile, closeProfile, saveProfile, addProfileLink, chooseAvatar, chooseCover, setEditMode, searchProfiles, clearProfileSearch, setMode, forgotPassword: () => setMode('forgot'),
-    require(action) {
+    init, open, close, login, register, signOut, accountAction, openProfile, closeProfile, saveProfile, addProfileLink, chooseAvatar, chooseCover, setEditMode, searchProfiles, clearProfileSearch, setMode, forgotPassword: () => showMode('forgot'),
+    /** Run `action` now, or right after signing in. `hint` ({title, detail}) tells the person what is waiting. */
+    require(action, hint) {
       if (state.user) return action();
-      if (!state.ready) { state.pendingActions.push(action); return; }
-      open(action);
+      if (!state.ready) { state.pendingActions.push({ action, hint }); return; }
+      open(action, 'signin', hint);
     },
     get user() { return state.user; },
   };
@@ -1458,22 +2341,232 @@ window.CodeLeafRoomIds = (function () {
     return `${window.location.origin}/j/${encodeURIComponent(normalize(value))}`;
   }
 
-  // Ask the server to reserve a free ID while streaming its search, so the
-  // create form can show "Creating room…" until the ID is locked in.
-  // Resolves to { roomId, display, token } or null (e.g. not signed in).
-  async function reserve(url, onStep) {
+  // ── Reserving an ID for a create form ────────────────────────────────────
+  // keep() holds one reservation for a screen for as long as the screen needs
+  // it. A temporary failure (offline, slow cold start, server error, rate
+  // limit) is retried with backoff, and at once when the page becomes visible
+  // or online again; an ID is replaced shortly before its reservation runs out;
+  // only a real "not signed in" answer stops, until the user signs in.
+  //
+  //   const ids = CodeLeafRoomIds.keep('/api/exam/new-room-id', {
+  //     active: () => screenIsOpen,       // false: no retries and no renewals
+  //     onChange: state => render(state),
+  //   });
+  //   ids.start();      // the screen opened: shows the held ID or reserves one
+  //   ids.current();    // for the create request: {roomId, token}, both '' when
+  //                     // none is held (the server then picks an ID itself)
+  //   ids.used();       // the room was created: forget it, the next start() reserves again
+  //   ids.retry();      // "Try again" button
+  //   ids.signIn();     // "Sign in" button: opens sign-in, then reserves
+  //
+  // state: { status, roomId, display, token, message, renewed }
+  //   'idle'        nothing asked yet (or used)
+  //   'reserving'   show a loading state
+  //   'ready'       roomId/display/token are set; renewed is true when this ID
+  //                 replaced one whose reservation ran out
+  //   'waiting'     a temporary problem; message says what and when it retries.
+  //                 Creating the room still works.
+  //   'signed-out'  message is "Sign in to get a room ID"
+  const RESERVED_SECONDS = 30 * 60;      // when the server does not say how long
+  const REQUEST_TIMEOUT_MS = 25000;      // a cold start answers well within this
+  const RETRY_SECONDS = [1, 2, 4, 8, 15, 30];
+
+  const newKey = () => (window.crypto && crypto.randomUUID
+    ? crypto.randomUUID() : `room-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+  // One request. Resolves to {id} or to {problem, retryAfter, answered}:
+  // 'signed-out', 'offline', 'network' (no answer), 'busy' (429) or 'server'.
+  async function requestId(url, key) {
+    if (navigator.onLine === false) return { problem: 'offline' };
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const { data } = await ExecProgress.stream(url, {}, {
-        onProgress: event => { if (onStep) onStep(event); }
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Idempotency-Key': key },
+        body: '{}',
+        signal: abort.signal
       });
-      if (data && data.status === 'ok' && data.roomId) {
-        return { roomId: normalize(data.roomId), display: data.display || format(data.roomId), token: data.token || '' };
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.status === 'ok' && data.roomId) {
+        const seconds = Number(data.expiresInSeconds) > 0 ? Number(data.expiresInSeconds) : RESERVED_SECONDS;
+        return { id: {
+          roomId: normalize(data.roomId), display: data.display || format(data.roomId), token: data.token || '',
+          seconds, expiresAt: Date.now() + seconds * 1000
+        } };
       }
-    } catch (_) { /* the server still assigns an ID at creation */ }
+      if (response.status === 401) return { problem: 'signed-out', answered: true };
+      return {
+        problem: response.status === 429 ? 'busy' : 'server', answered: true,
+        retryAfter: Number(data.retryAfter || response.headers.get('Retry-After')) || 0
+      };
+    } catch (_) {
+      return { problem: navigator.onLine === false ? 'offline' : 'network' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const PROBLEMS = {
+    offline: 'You are offline',
+    network: 'The server did not answer',
+    busy: 'The server is busy',
+    server: 'The server could not reserve an ID'
+  };
+
+  function keep(url, { active = () => true, onChange = () => {} } = {}) {
+    const EMPTY = { status: 'idle', roomId: '', display: '', token: '', message: '', renewed: false };
+    let state = EMPTY;
+    let held = null;       // the reservation, while it is usable
+    let run = 0;           // a newer request or a stop makes older answers void
+    let failures = 0;
+    let timer = null;
+    let key = '';
+    let accountId = '';
+    let watching = false;
+    let replaced = false;  // the ID shown before ran out, so the next one is new to the user
+
+    const set = next => { state = { ...EMPTY, ...next }; onChange(state); };
+    const secondsLeft = () => (held ? (held.expiresAt - Date.now()) / 1000 : 0);
+    const isDue = () => secondsLeft() < Math.min(120, held ? held.seconds / 4 : 0);
+    const later = (fn, seconds) => { clearTimeout(timer); timer = setTimeout(fn, seconds * 1000); };
+    const showHeld = () => set({
+      status: 'ready', roomId: held.roomId, display: held.display, token: held.token, renewed: replaced
+    });
+
+    async function request() {
+      const mine = ++run;
+      clearTimeout(timer);
+      if (held && secondsLeft() <= 0) expire();
+      const replacing = held;
+      if (!replacing) set({ status: 'reserving', message: 'Reserving a room ID…' });
+      key = key || newKey();
+      const result = await requestId(url, key);
+      if (mine !== run) return;
+      // Without an answer the same key is sent again, so a reservation the
+      // server did make is returned instead of a second one.
+      if (result.id || result.answered) key = '';
+      if (result.id) {
+        if (replacing) replaced = true;
+        held = result.id;
+        failures = 0;
+        accountId = signedInId();
+        showHeld();
+        later(renew, Math.max(5, held.seconds - Math.min(120, held.seconds / 4)));
+        return;
+      }
+      if (result.problem === 'signed-out') {
+        held = null;
+        set({ status: 'signed-out', message: 'Sign in to get a room ID' });
+        return;
+      }
+      const step = RETRY_SECONDS[Math.min(failures, RETRY_SECONDS.length - 1)];
+      const wait = Math.max(1, Math.ceil(result.retryAfter || step * (0.85 + Math.random() * 0.3)));
+      failures += 1;
+      if (held && secondsLeft() > 5) { later(renew, Math.min(wait, secondsLeft() - 4)); return; }  // still usable
+      if (held) expire();
+      countDown(result.problem, wait);
+    }
+
+    // "Trying again in 4 s": the seconds tick down, then the request is sent.
+    function countDown(problem, seconds) {
+      const offline = problem === 'offline';
+      set({ status: 'waiting', message: offline
+        ? `${PROBLEMS.offline}. An ID is reserved when you reconnect.`
+        : `${PROBLEMS[problem]}. Trying again in ${seconds} s.` });
+      if (offline) return;               // the 'online' event continues
+      later(() => {
+        if (seconds > 1) countDown(problem, seconds - 1);
+        else if (active()) request();
+      }, 1);
+    }
+
+    function renew() {
+      if (active()) request();
+      // A closed screen lets the reservation run out; start() notices.
+    }
+
+    const signedInId = () => String((window.Auth && Auth.user && Auth.user.id) || '');
+
+    function wake() {
+      if (document.hidden || !active()) return;
+      if (state.status === 'waiting') request();
+      else if (state.status === 'ready' && isDue()) request();
+    }
+
+    function dropHeld() { held = null; key = ''; replaced = false; }
+    function expire() { held = null; replaced = true; }
+
+    // A room ID belongs to the account that reserved it.
+    function onAccount(event) {
+      const user = event.detail;
+      if (!user) {
+        run += 1;
+        clearTimeout(timer);
+        dropHeld();
+        if (state.status !== 'idle') set({ status: 'signed-out', message: 'Sign in to get a room ID' });
+        return;
+      }
+      accountId = accountId || String(user.id || '');
+      if (accountId !== String(user.id || '')) { dropHeld(); accountId = String(user.id || ''); }
+      if (state.status === 'idle') return;
+      if (!active()) { if (!held) set({}); return; }
+      if (!held && state.status !== 'reserving') { failures = 0; request(); }
+    }
+
+    function watch() {
+      if (watching) return;
+      watching = true;
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('online', wake);
+      window.addEventListener('codeleaf:auth-changed', onAccount);
+    }
+
+    return {
+      get state() { return state; },
+      start() {
+        watch();
+        if (held && !isDue()) { showHeld(); return; }
+        if (state.status === 'reserving') { onChange(state); return; }
+        failures = 0;
+        request();
+      },
+      current() {
+        return held && secondsLeft() > 5 ? { roomId: held.roomId, token: held.token } : { roomId: '', token: '' };
+      },
+      used() {
+        run += 1;
+        clearTimeout(timer);
+        dropHeld();
+        set({});
+      },
+      retry() { failures = 0; request(); },
+      signIn() {
+        const reserveNow = () => { if (state.status !== 'ready' && state.status !== 'reserving') { failures = 0; request(); } };
+        if (!window.Auth) return;
+        // A user is still shown but the server refused: the session ran out.
+        if (Auth.user) Auth.open(reserveNow); else Auth.require(reserveNow);
+      }
+    };
+  }
+
+  // A single reservation, for callers without a screen to keep up to date.
+  // Resolves to { roomId, display, token }, or null when signed out or after
+  // several failed tries. Forms should use keep().
+  async function reserve(url, onStep) {
+    let key = newKey();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (onStep) onStep({ type: 'progress', percent: 5, stage: 'reserve', label: 'Reserving a room ID…', detail: 'Looking for a free room ID' });
+      const result = await requestId(url, key);
+      if (result.id) return { roomId: result.id.roomId, display: result.id.display, token: result.id.token };
+      if (result.problem === 'signed-out') return null;
+      if (result.answered) key = newKey();
+      await new Promise(resolve => setTimeout(resolve, (result.retryAfter || RETRY_SECONDS[attempt]) * 1000));
+    }
     return null;
   }
 
-  return { normalize, format, isValid, formatInput, inviteUrl, reserve };
+  return { normalize, format, isValid, formatInput, inviteUrl, keep, reserve };
 })();
 
 ;
@@ -2593,7 +3686,12 @@ function updateWorkspaceStatus(text, connected = false) {
 
 function persistBrowserWorkspace() {
   if (!localWorkspaceHandle) {
-    localStorage.setItem(accountStorageKey('mongosandbox_files'), JSON.stringify(S.files));
+    const save = () => localStorage.setItem(accountStorageKey('mongosandbox_files'), JSON.stringify(S.files));
+    try { save(); } catch (error) {
+      // Storage is full: the user's files matter more than saved assistant chats.
+      if (typeof AssistantChats === 'undefined' || !AssistantChats.makeRoom()) throw error;
+      save();
+    }
   }
 }
 
@@ -3195,8 +4293,7 @@ function fileIcon(name) {
 function toggleFolder(path) {
   const folder = S.files.find(f => f.type === 'folder' && f.path === path);
   if (!folder) return;
-  S.activeFolder = path;
-  S.activeFile = null;
+  S.activeFolder = path;   // the open file stays active: what is typed in it must still be saved
   folder.expanded = folder.expanded === false;
   persistBrowserWorkspace();
   renderFileTree();
@@ -3207,8 +4304,7 @@ function selectWorkspaceRoot(event) {
   // workspace root, while clicks on an item continue to use that item's
   // normal handler.
   if (event && event.target && event.target.closest('.file-item, button, input')) return;
-  S.activeFolder = null;
-  S.activeFile = null;
+  S.activeFolder = '';     // the root itself (null: follow the open file)
   renderFileTree();
 }
 
@@ -3241,7 +4337,7 @@ function renderFileTree() {
     if (!isFileVisible(f.path)) return '';
     const indentClass = `style="padding-left:${28 + depth * 18}px"`;
     const isFolder = f.type === 'folder';
-    const isActive = f.path === (S.activeFile || S.activeFolder);
+    const isActive = f.path === (S.activeFolder ?? S.activeFile);
     const folderArrow = isFolder
       ? `<span class="folder-chevron ${f.expanded === false ? '' : 'expanded'}" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M6 3.5 10.5 8 6 12.5"/></svg></span>`
       : '';
@@ -3493,7 +4589,7 @@ function renderInlineCreateInput(type) {
   // Check if an input is already showing
   if (document.getElementById('inline-create-input')) return;
   
-  const selectedParent = S.activeFolder || (S.activeFile && S.activeFile.includes('/') ? S.activeFile.split('/').slice(0, -1).join('/') : '');
+  const selectedParent = S.activeFolder ?? (S.activeFile && S.activeFile.includes('/') ? S.activeFile.split('/').slice(0, -1).join('/') : '');
   const selectedFolder = selectedParent ? S.files.find(f => f.type === 'folder' && f.path === selectedParent) : null;
   if (selectedFolder && selectedFolder.expanded === false) selectedFolder.expanded = true;
   const createDepth = selectedParent ? selectedParent.split('/').length : 0;
@@ -3747,9 +4843,12 @@ function inlineRenameFile(path) {
         item.path = `${newPath}${suffix}`;
         if (item.path === newPath) item.name = newName;
       });
+      window.WorkspaceAIAssistant?.fileRenamed?.(oldPath, newPath);
       S.tabs = S.tabs.map(tabPath => tabPath === oldPath ? newPath : (tabPath.startsWith(`${oldPath}/`) ? `${newPath}${tabPath.slice(oldPath.length)}` : tabPath));
-      if (S.activeFile === oldPath) {
-        S.activeFile = newPath;
+      const moved = value => value === oldPath || String(value || '').startsWith(`${oldPath}/`);
+      if (moved(S.activeFolder)) S.activeFolder = `${newPath}${S.activeFolder.slice(oldPath.length)}`;
+      if (moved(S.activeFile)) {
+        S.activeFile = `${newPath}${S.activeFile.slice(oldPath.length)}`;
         window.WorkspaceAIAssistant?.syncContext?.();
       }
       persistBrowserWorkspace();
@@ -3795,6 +4894,7 @@ function deleteActiveQueryFile(path) {
       await removeWorkspaceEntry(path, item.type);
       S.tabs.filter(tabPath => tabPath === path || tabPath.startsWith(`${path}/`)).forEach(tabPath => closeTab(tabPath));
       S.files = S.files.filter(f => f.path !== path && !f.path.startsWith(`${path}/`));
+      if (S.activeFolder && !S.files.some(f => f.path === S.activeFolder)) S.activeFolder = null;
       persistBrowserWorkspace();
       renderFileTree();
     } catch (error) {
@@ -4185,12 +5285,10 @@ function stopWorkspaceExecution() {
   if (!execution) return false;
   execution.stopped = true;
   execution.controller.abort();
-  stopExecutionProgress();
+  if (execution.progress) execution.progress.finish('stopped', { label: 'Stopped' });
   setWorkspaceRunButton(false);
-  const status = document.getElementById('console-status');
-  if (status) status.textContent = '■ Execution stopped';
   const output = document.getElementById('output-text');
-  if (output) output.innerHTML = '<span class="out-info">[stopped] Execution cancelled by the user.</span>';
+  if (output) output.innerHTML = '<span class="out-info">You stopped this run.</span>';
   activeWorkspaceExecution = null;
   return true;
 }
@@ -4215,6 +5313,24 @@ function isSqlNotebookFile() {
 function setSqlNotebookMode(active) {
   const panel = document.getElementById('ide-panel');
   if (panel) panel.classList.toggle('sql-notebook-mode', !!active);
+}
+
+// A cell keeps the line heights measured for the width it had, and measures 0 while the notebook is hidden:
+// measure again whenever the width changes.
+let sqlNotebookWidth = 0;
+let sqlNotebookMeasure = null;
+function watchSqlNotebookSize() {
+  const notebook = document.getElementById('sql-notebook');
+  if (!notebook || notebook.dataset.watched || typeof ResizeObserver !== 'function') return;
+  notebook.dataset.watched = 'true';
+  new ResizeObserver(() => {
+    const before = sqlNotebookWidth;
+    sqlNotebookWidth = notebook.offsetWidth;
+    if (!sqlNotebookWidth || sqlNotebookWidth === before) return;
+    // Measuring many cells is slow: while the sidebar is dragged, wait until it rests.
+    clearTimeout(sqlNotebookMeasure);
+    sqlNotebookMeasure = setTimeout(() => SQL_NOTEBOOK_EDITORS.forEach(cell => cell.refresh()), before ? 100 : 0);
+  }).observe(notebook);
 }
 
 function splitSqlNotebookCells(source) {
@@ -4316,6 +5432,7 @@ function renderSqlResultTable(result, extraClass = '') {
 }
 
 function renderSqlNotebook(source) {
+  watchSqlNotebookSize();
   const notebook = document.getElementById('sql-notebook');
   if (!notebook) return;
   if (!notebook.dataset.actionsBound) {
@@ -4352,8 +5469,10 @@ function renderSqlNotebook(source) {
   runAll.onclick = async () => {
     const execution = beginWorkspaceExecution();
     try {
-      for (let index = 0; index < document.querySelectorAll('.sql-notebook-cell').length; index++) {
-        if (workspaceExecutionStopped(execution)) break;
+      // From where the last cell is now: a cell added above it has moved it down.
+      for (let index = 0; index < document.querySelectorAll('.sql-notebook-cell').length; index = execution.sqlCell.index + 1) {
+        // In another tab the next cell would be saved into that tab's file.
+        if (workspaceExecutionStopped(execution) || sqlSandboxKey() !== runtimeKey) break;
         await runSqlNotebookCell(index);
       }
     } finally {
@@ -4379,7 +5498,7 @@ function renderSqlNotebook(source) {
     cell.dataset.cellIndex = String(index);
     const cellHeader = document.createElement('div');
     cellHeader.className = 'sql-notebook-cell-header';
-    cellHeader.innerHTML = `<strong>Cell ${index + 1}</strong><span>SQL</span>`;
+    cellHeader.innerHTML = `<strong>Cell ${index + 1}</strong><span>SQL</span><div class="sql-cell-status"></div>`;
     const run = document.createElement('button');
     run.type = 'button';
     run.className = 'sql-notebook-icon';
@@ -4393,10 +5512,12 @@ function renderSqlNotebook(source) {
     clear.className = 'sql-notebook-icon';
     clear.title = 'Clear cell output';
     clear.setAttribute('aria-label', 'Clear cell output');
-    clear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+    clear.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h9M4 18h9m4-5 4 4m0-4-4 4"/></svg>';
     clear.onclick = () => {
       output.textContent = '';
       output.classList.remove('has-result', 'error');
+      cell.querySelector('.sql-cell-status').textContent = '';
+      showSqlCellLog(cell, null);
       const outputs = SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {};
       delete outputs[index];
       SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, outputs);
@@ -4416,13 +5537,8 @@ function renderSqlNotebook(source) {
     input.spellcheck = false;
     const output = document.createElement('pre');
     output.className = 'sql-cell-output';
-    if (saved[index]) {
-      if (saved[index].html) output.innerHTML = saved[index].html;
-      else output.textContent = saved[index].text || '';
-      output.classList.add('has-result');
-      if (saved[index].error) output.classList.add('error');
-    }
     cell.append(cellHeader, input, output);
+    if (saved[index]) showSqlCellResult(cell, saved[index]);
     notebook.appendChild(cell);
     const editorInstance = CodeMirror.fromTextArea(input, {
       mode: 'text/x-sql',
@@ -4455,7 +5571,15 @@ function renderSqlNotebook(source) {
 function insertSqlNotebookCell(index) {
   syncSqlNotebookToFile();
   const values = getSqlNotebookCellValues();
-  values.splice(Math.max(0, Math.min(index, values.length)), 0, '');
+  index = Math.max(0, Math.min(index, values.length));
+  values.splice(index, 0, '');
+  // Results are kept by cell number: those below the new cell move down with their cells, and so does a running one.
+  const runtimeKey = sqlSandboxKey();
+  const moved = cell => (Number(cell) >= index ? Number(cell) + 1 : Number(cell));
+  SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, Object.fromEntries(
+    Object.entries(SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {}).map(([cell, saved]) => [moved(cell), saved])));
+  const running = activeWorkspaceExecution?.sqlCell;
+  if (running && running.runtimeKey === runtimeKey) running.index = moved(running.index);
   const source = values.map((value, cellIndex) => `${cellIndex ? '-- %%\n' : ''}${value}`).join('\n\n');
   if (editor) editor.setValue(source);
   initializeSqlNotebook(source);
@@ -4479,9 +5603,33 @@ function initializeSqlNotebook(source) {
   renderSqlNotebook(source);
 }
 
+function showSqlCellResult(cell, saved) {
+  const output = cell.querySelector('.sql-cell-output');
+  if (saved.html) output.innerHTML = saved.html;
+  else output.textContent = saved.text || '';
+  output.classList.add('has-result');
+  output.classList.toggle('error', Boolean(saved.error));
+  showSqlCellLog(cell, saved.log);
+}
+
+// The run's log under a cell's result, folded until asked for.
+function showSqlCellLog(cell, lines) {
+  let fold = cell.querySelector('.run-log-fold');
+  if (!lines || !lines.length) { if (fold) fold.remove(); return; }
+  if (!fold) {
+    fold = document.createElement('details');
+    fold.className = 'run-log-fold';
+    fold.innerHTML = '<summary>Run log</summary><div class="run-log-lines"></div>';
+    cell.appendChild(fold);
+  }
+  fold.querySelector('.run-log-lines').innerHTML = ExecProgress.logHtml(lines);
+}
+
 async function runSqlNotebookCell(index) {
   const ownsExecution = !activeWorkspaceExecution;
   const execution = beginWorkspaceExecution();
+  const runtimeKey = sqlSandboxKey();
+  const running = execution.sqlCell = { runtimeKey, index };
   syncSqlNotebookToFile();
   const cell = document.querySelector(`.sql-notebook-cell[data-cell-index="${index}"]`);
   if (!cell) { if (ownsExecution) finishWorkspaceExecution(execution); return; }
@@ -4489,29 +5637,40 @@ async function runSqlNotebookCell(index) {
   const output = cell.querySelector('.sql-cell-output');
   const query = (SQL_NOTEBOOK_EDITORS[index]?.getValue() || input.value).trim();
   if (!query) { if (ownsExecution) finishWorkspaceExecution(execution); return; }
-  output.classList.add('has-result');
-  output.classList.remove('error');
-  output.textContent = 'Running…';
-  const runtimeKey = S.activeFile || '__workspace_editor__';
+  output.classList.remove('error', 'has-result');
+  // The console is hidden for notebooks, so the cell itself shows the progress and keeps the log.
+  const log = [];
+  resetExecutionCli();
+  const progress = execution.progress = ExecProgress.begin({
+    host: cell.querySelector('.sql-cell-status'), noun: 'query',
+    log: line => { log.push(line); appendExecutionCli(line); }
+  });
+  const remember = result => {
+    const saved = { ...result, log };
+    SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, { ...(SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {}), [running.index]: saved });
+    // The notebook may have been drawn again during the run, or show another file now.
+    const shown = runtimeKey === sqlSandboxKey() && document.querySelector(`.sql-notebook-cell[data-cell-index="${running.index}"]`);
+    if (shown) showSqlCellResult(shown, saved);
+  };
   try {
     const requestBody = { query, limit: S.settings ? S.settings.maxResults : 500 };
     if (SQL_SANDBOXES.has(runtimeKey)) requestBody.tables = SQL_SANDBOXES.get(runtimeKey);
-    const result = await fetchAPI('/api/sql/run', { method: 'POST', body: JSON.stringify(requestBody), signal: execution.controller.signal });
+    const { data: result } = await progress.stream('/api/sql/run', requestBody, { signal: execution.controller.signal });
     if (workspaceExecutionStopped(execution)) return;
-    if (result.status !== 'ok') throw new Error(result.error || 'SQL execution failed');
-    if (result.tables) SQL_SANDBOXES.set(runtimeKey, result.tables);
-    const html = renderSqlResultTable(result, 'sql-notebook-result');
-    output.innerHTML = html;
-    SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, { ...(SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {}), [index]: { html } });
-  } catch (error) {
-    if (workspaceExecutionStopped(execution)) {
-      output.classList.remove('error');
-      output.textContent = '[stopped] Execution cancelled by the user.';
+    if (result.status !== 'ok') {
+      const limited = rateLimitedLabel(result);
+      const message = result.error || 'SQL execution failed';
+      progress.finish(limited ? 'limited' : 'error', { label: limited || 'Failed', error: message });
+      remember({ text: message, error: !limited });
       return;
     }
-    output.classList.add('error');
-    output.textContent = `[error] ${error.message}`;
-    SQL_NOTEBOOK_OUTPUTS.set(runtimeKey, { ...(SQL_NOTEBOOK_OUTPUTS.get(runtimeKey) || {}), [index]: { text: output.textContent, error: true } });
+    if (result.tables) SQL_SANDBOXES.set(runtimeKey, result.tables);
+    progress.finish('done', { label: 'Finished', engine: ExecProgress.engineName('sql') });
+    remember({ html: renderSqlResultTable(result, 'sql-notebook-result') });
+  } catch (error) {
+    if (workspaceExecutionStopped(execution)) return;
+    progress.finish('error', { label: 'Failed', error: error.message });
+    remember({ text: error.message, error: true });
   } finally {
     if (ownsExecution) finishWorkspaceExecution(execution);
   }
@@ -4553,29 +5712,23 @@ async function runQuery() {
     const q = source.trim();
     if (!q) return;
     const execution = beginWorkspaceExecution();
-    const statEl = document.getElementById('console-status');
-    if (statEl) statEl.textContent = '⟳ Running SQL...';
+    const progress = beginRunProgress(execution, 'query');
     try {
       const sandboxKey = sqlSandboxKey();
       const requestBody = { query: q, limit: S.settings ? S.settings.maxResults : 500 };
       if (SQL_SANDBOXES.has(sandboxKey)) requestBody.tables = SQL_SANDBOXES.get(sandboxKey);
-      const d = await fetchAPI('/api/sql/run', { method: 'POST', body: JSON.stringify(requestBody), signal: execution.controller.signal });
+      const { data: d } = await progress.stream('/api/sql/run', requestBody, { signal: execution.controller.signal });
       if (workspaceExecutionStopped(execution)) return;
-      if (d.status !== 'ok') throw new Error(d.error || 'SQL execution failed');
+      if (d.status !== 'ok') {
+        showQueryFailure(progress, d, 'SQL execution failed');
+        return;
+      }
       if (d.tables) SQL_SANDBOXES.set(sandboxKey, d.tables);
       S.lastData = d.rows; S.lastRaw = JSON.stringify(d, null, 2);
-      const resultCount = d.operation && d.operation !== 'select' ? (d.affectedRows || 0) : d.rowCount;
-      if (statEl) statEl.textContent = d.operation && d.operation !== 'select'
-        ? `✓ ${d.operation.toUpperCase()} completed · ${resultCount} row(s) affected`
-        : `✓ ${d.rowCount} row(s) returned`;
-      if (document.getElementById('console-time')) document.getElementById('console-time').textContent = `${d.duration || 0}ms`;
-      if (document.getElementById('console-count')) document.getElementById('console-count').textContent = `${resultCount} ${d.operation && d.operation !== 'select' ? 'affected' : 'rows'}`;
+      progress.finish('done', { label: sqlResultLabel(d), engine: ExecProgress.engineName('sql') });
       renderTreeView(d.rows); renderRawJsonView(d); renderSqlTable(d);
     } catch (e) {
-      if (!workspaceExecutionStopped(execution)) {
-        if (statEl) statEl.textContent = `✕ ${e.message}`;
-        logOutput(`<span class="out-error">[error] ${e.message}</span>`);
-      }
+      if (!workspaceExecutionStopped(execution)) showQueryFailure(progress, { error: e.message }, 'SQL execution failed');
     } finally {
       finishWorkspaceExecution(execution);
     }
@@ -4597,18 +5750,7 @@ async function runQuery() {
   const q = editor.getValue().trim();
   if (!q) return;
   const execution = beginWorkspaceExecution();
-
-  const statEl = document.getElementById('console-status');
-  if (statEl) statEl.innerHTML = `⟳ Running query...`;
-  
-  const timeEl = document.getElementById('console-time');
-  const countEl = document.getElementById('console-count');
-  if (timeEl) timeEl.textContent = '0ms';
-  if (countEl) countEl.textContent = '0 docs';
-
-  logOutput(`<span class="out-info">[info] Executing MongoDB command...</span>`);
-  
-  setWorkspaceRunButton(true);
+  const progress = beginRunProgress(execution, 'query');
 
   try {
     const limitVal = S.settings ? S.settings.maxResults : 10000;
@@ -4624,62 +5766,55 @@ async function runQuery() {
       });
     } catch(e) {}
 
-    const d = await fetchAPI('/api/query', {
-      method: 'POST',
-      body: JSON.stringify({ 
-        query: q, 
-        limit: limitVal,
-        custom_collections: customCollsMap
-      }),
-      signal: execution.controller.signal
-    });
+    const { data: d } = await progress.stream('/api/query', {
+      query: q,
+      limit: limitVal,
+      custom_collections: customCollsMap
+    }, { signal: execution.controller.signal });
     if (workspaceExecutionStopped(execution)) return;
-    
+
+    if (d.status !== 'ok' && d.status !== 'empty') {
+      showQueryFailure(progress, d, 'The query failed');
+      if (!rateLimitedLabel(d)) saveToHistory(q, 'error', 0, 0);
+      return;
+    }
     S.lastData = d.data;
     S.lastRaw = JSON.stringify(d.data, null, 2);
-    
-    setWorkspaceRunButton(false);
-
     const ms = (d.timing_ms || 0).toFixed(2);
     const count = d.docs_returned || 0;
+    progress.finish('done', { label: `${count} document${count === 1 ? '' : 's'}`, engine: ExecProgress.engineName('mongodb') });
+    document.getElementById('sb-timing').textContent = `${ms}ms`;
+    document.getElementById('sb-docs').textContent = `${count} docs`;
 
-    if (d.status === 'ok' || d.status === 'empty') {
-      if (statEl) statEl.innerHTML = `✓ ${count} document(s) returned`;
-      if (timeEl) timeEl.textContent = `${ms}ms`;
-      if (countEl) countEl.textContent = `${count} docs`;
+    const arr = Array.isArray(d.data) ? d.data : (d.data !== null ? [d.data] : []);
+    renderTreeView(arr);
+    renderRawJsonView(arr);
 
-      document.getElementById('sb-timing').textContent = `${ms}ms`;
-      document.getElementById('sb-docs').textContent = `${count} docs`;
-      
-      logOutput(`<span class="out-ok">[success] Evaluated ${count} document(s) in ${ms}ms.</span>`);
-      
-      const arr = Array.isArray(d.data) ? d.data : (d.data !== null ? [d.data] : []);
-      renderTreeView(arr);
-      renderRawJsonView(arr);
-      
-      // Save query execution to history state
-      saveToHistory(q, d.status, count, d.timing_ms);
-    } else {
-      if (statEl) statEl.innerHTML = `— Query Error`;
-      if (timeEl) timeEl.textContent = `0ms`;
-      if (countEl) countEl.textContent = `0 docs`;
-      logOutput(`<span class="out-err">[error] ${esc(d.error || 'Unknown evaluation error')}</span>`);
-      if (d.traceback_str) {
-        logOutput(`<span class="out-info">${esc(d.traceback_str)}</span>`);
-      }
-      renderTreeView([]);
-      renderRawJsonView(null);
-      saveToHistory(q, 'error', 0, 0);
-    }
+    // Save query execution to history state
+    saveToHistory(q, d.status, count, d.timing_ms);
   } catch(e) {
-    if (!workspaceExecutionStopped(execution)) {
-      setWorkspaceRunButton(false);
-      if (statEl) statEl.innerHTML = `— Network Error`;
-      logOutput(`<span class="out-err">[network error] ${esc(e.message)}</span>`);
-    }
+    if (!workspaceExecutionStopped(execution)) showQueryFailure(progress, { error: e.message }, 'The query failed');
   } finally {
     finishWorkspaceExecution(execution);
   }
+}
+
+function sqlResultLabel(d) {
+  const changed = d.operation && d.operation !== 'select';
+  const count = changed ? (d.affectedRows || 0) : (d.rowCount || 0);
+  return `${count} row${count === 1 ? '' : 's'}${changed ? ' changed' : ''}`;
+}
+
+// A failed query: the message fills whichever result view is open.
+function showQueryFailure(progress, d, fallback) {
+  const limited = rateLimitedLabel(d);
+  const message = d.error || fallback;
+  progress.finish(limited ? 'limited' : 'error', { label: limited || fallback, error: message });
+  const html = `<div class="run-error">${esc(message)}</div>`;
+  ['tree-rows', 'raw-view', 'output-text'].forEach(id => {
+    const view = document.getElementById(id);
+    if (view) view.innerHTML = html;
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -4902,6 +6037,7 @@ function setConTab(tab) {
       if (terminalView) terminalView.style.display = 'none';
     }
   }
+  if (tab === 'logs' && logsView) logsView.scrollTop = logsView.scrollHeight;
 }
 
 function setResultView(mode) {
@@ -4921,7 +6057,7 @@ function clearConsole() {
   document.getElementById('raw-view').innerHTML = `<div style="padding:12px 14px;color:var(--text3);font-family:'JetBrains Mono',monospace">// Cleared</div>`;
   document.getElementById('output-text').innerHTML = `<span class="out-info">// Console cleared</span>`;
   const executionLog = document.getElementById('execution-log-output');
-  if (executionLog) executionLog.innerHTML = `<span class="out-info">// Execution diagnostics cleared</span>`;
+  if (executionLog) resetExecutionCli();
   setConsoleStatus('— Ready');
 }
 
@@ -5039,22 +6175,19 @@ function toggleFavHistory(id, event) {
   }
 }
 
-let executionProgressTimer = null;
 let executionCliLines = [];
 
 function resetExecutionCli() {
   executionCliLines = [];
+  renderExecutionCli();
 }
 
 function renderExecutionCli() {
   const logView = document.getElementById('execution-log-output');
   if (!logView) return;
-  logView.innerHTML = executionCliMarkup() || '<span class="out-info">// Execution diagnostics will appear here.</span>';
-  logView.scrollTop = logView.scrollHeight;
-}
-
-function executionCliMarkup() {
-  return executionCliLines.map(line => `<div class="execution-cli-line">${esc(line)}</div>`).join('');
+  logView.innerHTML = ExecProgress.logHtml(executionCliLines) || '<span class="out-info">Run something to see its stages here.</span>';
+  const scroller = document.getElementById('logs-view');
+  if (scroller) scroller.scrollTop = scroller.scrollHeight;
 }
 
 function appendExecutionCli(detail) {
@@ -5062,54 +6195,6 @@ function appendExecutionCli(detail) {
   if (!text || executionCliLines[executionCliLines.length - 1] === text) return;
   executionCliLines.push(text);
   renderExecutionCli();
-}
-
-function stopExecutionProgress() {
-  if (executionProgressTimer) {
-    clearInterval(executionProgressTimer);
-    executionProgressTimer = null;
-  }
-}
-
-function setExecutionOrigin(origin, language, running, detail) {
-  stopExecutionProgress();
-  const isLocal = origin === 'local';
-  const label = isLocal ? 'Local execution' : 'Remote execution';
-  const message = detail || (isLocal
-    ? 'CodeLeaf is executing this program on your device.'
-    : 'CodeLeaf is executing this program on the CodeLeaf server.');
-  const statEl = document.getElementById('console-status');
-  const stateClass = isLocal ? 'execution-origin-local' : 'execution-origin-remote';
-
-  const phases = isLocal ? `Preparing ${language} runtime…` : 'Connecting to the execution service…';
-  const current = detail || phases;
-  if (statEl) {
-    statEl.innerHTML = `<span class="execution-origin ${stateClass}"><span class="execution-origin-dot"></span>${label}</span>${running ? ` <span class="execution-phase">· ${esc(current)}</span>` : ''}`;
-  }
-  appendExecutionCli(`[codeleaf] ${current}`);
-}
-
-function updateExecutionProgress(progress) {
-  const detail = progress && progress.detail ? progress.detail : '';
-  if (!detail) return;
-  appendExecutionCli(`[codeleaf] ${detail}`);
-  const statEl = document.getElementById('console-status');
-  const phase = statEl && statEl.querySelector('.execution-phase');
-  if (phase) phase.textContent = `· ${detail}`;
-}
-
-function executionOriginBanner(origin, fallbackNotice) {
-  const isLocal = origin === 'local';
-  const label = isLocal ? 'Local execution' : 'Remote execution';
-  const notice = fallbackNotice ? `<div class="execution-origin-cli execution-origin-note">[fallback] ${esc(fallbackNotice)}</div>` : '';
-  return notice;
-}
-
-function executionOriginInline(origin) {
-  const isLocal = origin === 'local';
-  const stateClass = isLocal ? 'execution-origin-local' : 'execution-origin-remote';
-  const label = isLocal ? 'device' : 'execution service';
-  return `<span class="execution-origin-inline ${stateClass}"><span class="execution-origin-dot"></span>${label}</span>`;
 }
 
 const READS_INPUT = /\binput\s*\(|sys\.stdin|\bcin\s*>>|\bscanf\s*\(|\bgetline\s*\(|\bgets\s*\(|\bgetchar\s*\(|\bScanner\b|BufferedReader|System\.in\b|\breadline\s*\(|\bprompt\s*\(/;
@@ -5127,132 +6212,91 @@ function runCommandFor(language, path) {
   })[language] || file;
 }
 
+// Every workspace run (program, SQL, MongoDB) starts here: a fresh log and a
+// progress line in the console header. Stop ends it through `execution.progress`.
+function beginRunProgress(execution, noun) {
+  resetExecutionCli();
+  execution.progress = ExecProgress.begin({ host: document.getElementById('console-status'), log: appendExecutionCli, noun });
+  return execution.progress;
+}
+
+// How a run that never started ended ('' when it did start): the rate limit is not a failure of the code.
+function rateLimitedLabel(result) {
+  return result && result.code === 'RATE_LIMITED' ? 'Not run: too many runs in a short time' : '';
+}
+
 async function runPlaygroundCode(language, code, stdin) {
   const allowed = ['c', 'cpp', 'java', 'python', 'javascript', 'mongodb'];
   if (!allowed.includes(language)) {
     const message = `${language || 'This'} format is not allowed to run by the app.`;
     logOutput(`<span class="out-error">[error] ${message}</span>`);
     const status = document.getElementById('console-status');
-    if (status) status.textContent = `✕ ${message}`;
+    if (status) status.textContent = message;
     return;
   }
-  const statEl = document.getElementById('console-status');
   const execution = activeWorkspaceExecution || beginWorkspaceExecution();
-
-  const timeEl = document.getElementById('console-time');
-  const countEl = document.getElementById('console-count');
-  if (timeEl) timeEl.textContent = '0ms';
-  if (countEl) countEl.textContent = 'Playground';
-
+  const history = `${language.toUpperCase()} Code Run`;
   setConTab('output');
-  resetExecutionCli();
   const outView = document.getElementById('output-text');
   if (outView) outView.innerHTML = '';
-  const logView = document.getElementById('execution-log-output');
-  if (logView) logView.innerHTML = '';
-  appendExecutionCli('[codeleaf] Sending the program to the CodeLeaf execution service…');
-
-  const runBtn = workspaceRunButton();
   setWorkspaceRunButton(true);
-
-  const handleOutput = (d, duration, fallbackNotice) => {
-    if (workspaceExecutionStopped(execution)) return;
-    stopExecutionProgress();
-    if (runBtn) {
-      runBtn.classList.remove('running');
-      runBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run`;
-    }
-
-    const origin = d.executionOrigin || 'remote';
-    if (d.status === 'ok') {
-      const exitCode = d.code !== undefined ? d.code : 0;
-      const stderr = (d.stderr || '').trim();
-      const stdout = (d.stdout || '').trim();
-      const isError = exitCode !== 0 || stderr.length > 0;
-
-      if (statEl) {
-        statEl.innerHTML = isError
-          ? `<span style="color:var(--red)">✗ Execution Failed</span> ${executionOriginInline(origin)}`
-          : `<span style="color:var(--green3)">✓ Success</span> ${executionOriginInline(origin)}`;
-      }
-      if (timeEl) timeEl.textContent = `${duration}ms`;
-
-      if (outView) {
-        let outputHTML = `<div class="out-cmd">$ ${esc(runCommandFor(language, S.activeFile))}</div>`;
-        if (stdout) {
-          outputHTML += `<pre style="margin: 0; font-family: inherit; color: #d4d4d4; white-space: pre-wrap; word-break: break-all;">${esc(stdout)}</pre>`;
-        }
-        if (stderr) {
-          outputHTML += `<div class="out-err" style="margin-top: 8px; color: var(--red); white-space: pre-wrap; word-break: break-all;"><b>Errors:</b>\n${esc(stderr)}</div>`;
-        }
-        if (isError && !String(stdin || '').trim() && READS_INPUT.test(code || '')) {
-          outputHTML += `<div class="out-hint">This program reads input, but the Input tab is empty. Type all of its input there (one value per line), then run again.</div>`;
-        }
-        outputHTML += `<div class="out-exit ${isError ? 'bad' : ''}">[Process exited with code ${exitCode} in ${(duration / 1000).toFixed(2)} s]</div>`;
-        outView.innerHTML = outputHTML;
-        outView.scrollTop = outView.scrollHeight;
-      }
-      if (fallbackNotice) appendExecutionCli(`[codeleaf] [fallback] ${fallbackNotice}`);
-      const engineLabels = { 'codeleaf-vercel': 'CodeLeaf built-in runtime', quickjs: 'CodeLeaf JavaScript sandbox' };
-      if (d.engine && engineLabels[d.engine]) appendExecutionCli(`[codeleaf] Executed by: ${engineLabels[d.engine]}`);
-
-      saveToHistory(`${language.toUpperCase()} Code Run`, isError ? 'error' : 'ok', 0, duration);
-    } else if (d && d.code === 'RATE_LIMITED') {
-      // Not an execution failure: the program never ran.
-      const wait = Math.max(1, Number(d.retryAfter) || 1);
-      if (statEl) statEl.innerHTML = '<span class="rl-status">⏳ Rate limited</span>';
-      if (outView) outView.innerHTML = `<div class="out-rl">Too many runs in a short time. Your code was not run — try again in <b>${wait}s</b>.</div>`;
-    } else {
-      if (statEl) statEl.innerHTML = `<span style="color:var(--red)">✗ ${origin === 'local' ? 'Local runtime error' : 'Remote execution error'}</span> ${executionOriginInline(origin)}`;
-      if (outView) {
-        outView.innerHTML = `<div class="out-err"><b>[Error] Failed to execute code:</b> ${esc(d.error || 'Execution error')}</div>`;
-      }
-      saveToHistory(`${language.toUpperCase()} Code Run`, 'error', 0, 0);
-    }
-  };
 
   // All languages run on the CodeLeaf server, in its built-in runtime;
   // nothing is sent to an external code-execution service.
-  let progressBar = null;
+  const progress = beginRunProgress(execution, 'program');
+  const start = performance.now();
   try {
-    stopExecutionProgress();
-    progressBar = ExecProgress.create(statEl);
-    const connecting = { percent: 0, label: 'Connecting to the CodeLeaf execution service', stage: 'connect' };
-    if (progressBar) progressBar.update(connecting);
-    appendExecutionCli(`[codeleaf] ${ExecProgress.logLine(connecting)}`);
-    const start = performance.now();
-    const { data: d } = await ExecProgress.stream('/api/sandbox/run', {
-      language: language,
-      code: code,
-      stdin: stdin,
-      filename: S.activeFile || ''
-    }, {
-      signal: execution.controller.signal,
-      onProgress: event => {
-        if (workspaceExecutionStopped(execution)) return;
-        if (progressBar) progressBar.update(event);
-        appendExecutionCli(`[codeleaf] ${ExecProgress.logLine(event)}`);
-      }
-    });
+    const { data } = await progress.stream('/api/sandbox/run', {
+      language, code, stdin, filename: S.activeFile || ''
+    }, { signal: execution.controller.signal });
     if (workspaceExecutionStopped(execution)) return;
-    const duration = (performance.now() - start).toFixed(2);
-    if (progressBar) progressBar.finish(d.status === 'ok' ? 'done' : 'error');
-    d.executionOrigin = 'remote';
-    handleOutput(d, duration);
+    setWorkspaceRunButton(false);
+    showProgramResult(progress, data, { language, code, stdin, outView, history, duration: performance.now() - start });
   } catch (err) {
     if (workspaceExecutionStopped(execution)) return;
-    if (progressBar) progressBar.finish('error', 'Request failed');
-    appendExecutionCli(`[codeleaf] [error] ${err.message || err}`);
-    if (runBtn) {
-      runBtn.classList.remove('running');
-      runBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run`;
-    }
-    if (statEl) statEl.innerHTML = `<span style="color:var(--red)">✗ Remote request failed</span>`;
-    if (outView) {
-      outView.innerHTML = `${executionOriginBanner('remote')}<div class="out-err"><b>[Error] Request failed:</b> ${esc(err.message || err)}</div>`;
-    }
-    saveToHistory(`${language.toUpperCase()} Code Run`, 'error', 0, 0);
+    const message = String((err && err.message) || err);
+    progress.finish('error', { label: 'The run could not be completed', error: message });
+    setWorkspaceRunButton(false);
+    if (outView) outView.innerHTML = `<div class="out-err">${esc(message)}</div>`;
+    saveToHistory(history, 'error', 0, 0);
   }
+}
+
+function showProgramResult(progress, d, { language, code, stdin, outView, history, duration }) {
+  if (d.status !== 'ok') {
+    const limited = rateLimitedLabel(d);
+    const message = d.error || 'Execution error';
+    progress.finish(limited ? 'limited' : 'error', { label: limited || 'The run could not be completed', error: message });
+    if (outView) {
+      outView.innerHTML = limited ? '<div class="out-rl">This run was not started.</div>' : `<div class="out-err">${esc(message)}</div>`;
+    }
+    if (!limited) saveToHistory(history, 'error', 0, 0);
+    return;
+  }
+  const exitCode = d.code !== undefined ? d.code : 0;
+  const stderr = (d.stderr || '').trim();
+  const stdout = (d.stdout || '').trim();
+  const isError = exitCode !== 0 || stderr.length > 0;
+  progress.finish(isError ? 'error' : 'done', {
+    label: exitCode !== 0 ? progress.failure || `Failed with exit code ${exitCode}` : isError ? 'Finished with errors' : 'Finished',
+    engine: ExecProgress.engineName(d.engine)
+  });
+  if (outView) {
+    let outputHTML = `<div class="out-cmd">$ ${esc(runCommandFor(language, S.activeFile))}</div>`;
+    if (stdout) {
+      outputHTML += `<pre style="margin: 0; font-family: inherit; color: #d4d4d4; white-space: pre-wrap; word-break: break-all;">${esc(stdout)}</pre>`;
+    }
+    if (stderr) {
+      outputHTML += `<div class="out-err" style="margin-top: 8px; color: var(--red); white-space: pre-wrap; word-break: break-all;"><b>Errors:</b>\n${esc(stderr)}</div>`;
+    }
+    if (isError && !String(stdin || '').trim() && READS_INPUT.test(code || '')) {
+      outputHTML += `<div class="out-hint">This program reads input, but the Input tab is empty. Type all of its input there (one value per line), then run again.</div>`;
+    }
+    outputHTML += `<div class="out-exit ${isError ? 'bad' : ''}">[Process exited with code ${exitCode} in ${(duration / 1000).toFixed(2)} s]</div>`;
+    outView.innerHTML = outputHTML;
+    outView.scrollTop = outView.scrollHeight;
+  }
+  saveToHistory(history, isError ? 'error' : 'ok', 0, duration);
 }
 
 // Only these files can run; any other file opens as a plain editor (no Run, no console).
@@ -5984,311 +7028,2016 @@ function applyEditorTheme() {
 }
 
 ;
-/* js/features/ai_assistant.js */
-/* CodeLeaf AI — normal workspace editor assistant. */
-const WorkspaceAIAssistant = (() => {
-  let busy = false;
-  let resizing = false;
+/* js/features/assistant/diff.js */
+/* CodeLeaf AI: line and word differences between two versions of a file (Myers' algorithm).
+   Pure functions, no DOM. */
+const AssistantDiff = (() => {
+  // Past this many differences the middle is reported as one replaced block instead of searching on.
+  const MAX_EDITS = 1200;
 
-  const byId = id => document.getElementById(id);
-  const escapeHtml = value => String(value == null ? '' : value)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-
-  function panel() { return byId('workspace-ai-panel'); }
-  function resizer() { return byId('workspace-ai-resizer'); }
-  function syncLauncherVisibility() {
-    const button = byId('workspace-ai-launch-floating');
-    if (!button) return;
-    const intro = byId('intro-panel');
-    const auth = byId('auth-overlay');
-    const homeVisible = Boolean(intro?.classList.contains('active'));
-    const authVisible = Boolean(auth && !auth.hidden);
-    const examVisible = [...document.querySelectorAll('.exam-overlay')].some(node => !node.hidden && getComputedStyle(node).display !== 'none');
-    const panelOpen = Boolean(panel() && !panel().hidden);
-    button.hidden = homeVisible || authVisible || panelOpen || examVisible;
-  }
-  function launchButtons() {
-    return [byId('workspace-ai-launch-floating'), byId('workspace-ai-launch')].filter(Boolean);
-  }
-
-  function syncContext() {
-    const file = byId('workspace-ai-file');
-    const active = typeof S !== 'undefined' && S.activeFile ? S.activeFile : 'Untitled editor';
-    if (file) file.textContent = `${active} · entire file context`;
+  /** Pairs of equal items as [i, j], in order. Null when a and b differ in more than MAX_EDITS places. */
+  function matches(a, b) {
+    const n = a.length;
+    const m = b.length;
+    const max = Math.min(n + m, MAX_EDITS);
+    const offset = max + 1;
+    const reach = new Int32Array(2 * max + 3);      // furthest x on each diagonal k
+    const trace = [];
+    for (let d = 0; d <= max; d += 1) {
+      trace.push(reach.slice(offset - d - 1, offset + d + 2));
+      for (let k = -d; k <= d; k += 2) {
+        let x = k === -d || (k !== d && reach[offset + k - 1] < reach[offset + k + 1])
+          ? reach[offset + k + 1]
+          : reach[offset + k - 1] + 1;
+        let y = x - k;
+        while (x < n && y < m && a[x] === b[y]) { x += 1; y += 1; }
+        reach[offset + k] = x;
+        if (x >= n && y >= m) return walkBack(trace, a, b, d);
+      }
+    }
+    return null;
   }
 
-  function setPanelWidth(width) {
-    const value = Math.max(300, Math.min(560, Math.round(width)));
-    const p = panel();
-    if (p) { p.style.flexBasis = value + 'px'; p.style.width = value + 'px'; }
-    try { localStorage.setItem('codexa-ai-panel-width', String(value)); } catch (_) {}
+  function walkBack(trace, a, b, edits) {
+    const pairs = [];
+    let x = a.length;
+    let y = b.length;
+    for (let d = edits; d >= 0; d -= 1) {
+      const reach = trace[d];
+      const at = k => reach[k + d + 1];
+      const k = x - y;
+      const previousK = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
+      const previousX = d ? at(previousK) : 0;
+      const previousY = d ? previousX - previousK : 0;
+      while (x > previousX && y > previousY) { x -= 1; y -= 1; pairs.push([x, y]); }
+      x = previousX;
+      y = previousY;
+    }
+    return pairs.reverse();
   }
 
-  function restorePanelWidth() {
+  /** What changed from a to b: [{ at, del: [...], add: [...] }], `at` being an index into a. */
+  function changes(a, b) {
+    let head = 0;
+    while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
+    let tail = 0;
+    while (tail < a.length - head && tail < b.length - head
+      && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
+    const middleA = a.slice(head, a.length - tail);
+    const middleB = b.slice(head, b.length - tail);
+    const pairs = matches(middleA, middleB) || [];
+    const result = [];
+    let i = 0;
+    let j = 0;
+    [...pairs, [middleA.length, middleB.length]].forEach(([x, y]) => {
+      if (x > i || y > j) result.push({ at: head + i, del: middleA.slice(i, x), add: middleB.slice(j, y) });
+      i = x + 1;
+      j = y + 1;
+    });
+    return result;
+  }
+
+  function splitLines(text) {
+    return String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
+  }
+
+  const indent = line => (line.trim() ? line.length - line.trimStart().length : 0);
+
+  /** Added or removed lines can often sit in several places with the same result ("}" of this block or of the
+      one before). Choose the one a person would: starting at the least indented line that is not a closer. */
+  function settle(hunk, a, floor) {
+    const block = hunk.del.length ? hunk.del : hunk.add;
+    if (hunk.del.length && hunk.add.length) return hunk;
+    const score = lines => indent(lines[0]) * 4 + (/^\s*$/.test(lines[0]) ? 3 : 0) + (/^\s*[)}\]]/.test(lines[0]) ? 2 : 0);
+    let best = { at: hunk.at, lines: block, score: score(block) };
+    let lines = block;
+    for (let at = hunk.at; at > floor && a[at - 1] === lines[lines.length - 1]; at -= 1) {
+      lines = [lines[lines.length - 1], ...lines.slice(0, -1)];
+      const value = score(lines);
+      if (value < best.score) best = { at: at - 1, lines, score: value };
+    }
+    return hunk.del.length ? { at: best.at, del: best.lines, add: [] } : { at: best.at, del: [], add: best.lines };
+  }
+
+  /** Line changes between two texts, ready for review. */
+  function lines(before, after) {
+    const a = splitLines(before);
+    if (!before && after) {            // into an empty file: one change, not one per blank line in the answer
+      const add = splitLines(after);
+      return [after.endsWith('\n') ? { at: 0, del: [], add: add.slice(0, -1) } : { at: 0, del: [''], add }];
+    }
+    const result = [];
+    let floor = 0;
+    changes(a, splitLines(after)).forEach(hunk => {
+      const settled = settle(hunk, a, floor);
+      result.push(settled);
+      floor = settled.at + settled.del.length + 1;   // never slide into the change before
+    });
+    return result;
+  }
+
+  function count(hunks) {
+    return hunks.reduce((sum, hunk) => ({ add: sum.add + hunk.add.length, del: sum.del + hunk.del.length }), { add: 0, del: 0 });
+  }
+
+  const tokens = line => line.match(/[\p{L}\p{N}_$]+|\s+|[^\p{L}\p{N}_$\s]/gu) || [];
+
+  /** Changed character ranges of two similar lines: { a: [[from, to]], b: [[from, to]] }; null when they share
+      too little for the highlight to help. */
+  function words(lineA, lineB) {
+    const a = tokens(lineA);
+    const b = tokens(lineB);
+    if (!a.length || !b.length || a.length > 400 || b.length > 400) return null;
+    const hunks = changes(a, b);
+    const size = list => list.reduce((sum, token) => sum + (token.trim() ? token.length : 0), 0);
+    const changed = hunks.reduce((sum, hunk) => sum + size(hunk.del) + size(hunk.add), 0);
+    if (changed > 0.6 * (size(a) + size(b))) return null;
+    const ranges = { a: [], b: [] };
+    let shift = 0;
+    const startOf = list => { const at = [0]; list.forEach(token => at.push(at[at.length - 1] + token.length)); return at; };
+    const atA = startOf(a);
+    const atB = startOf(b);
+    hunks.forEach(hunk => {
+      if (hunk.del.length) ranges.a.push([atA[hunk.at], atA[hunk.at + hunk.del.length]]);
+      const inB = hunk.at + shift;
+      if (hunk.add.length) ranges.b.push([atB[inB], atB[inB + hunk.add.length]]);
+      shift += hunk.add.length - hunk.del.length;
+    });
+    return ranges;
+  }
+
+  /** Word ranges for every line of a change: { del: [ranges], add: [ranges] }, null entries for unpaired lines. */
+  function wordRanges(hunk) {
+    const del = hunk.del.map(() => null);
+    const add = hunk.add.map(() => null);
+    if (hunk.del.length * hunk.add.length > 1600) return { del, add };
+    let next = 0;
+    hunk.del.forEach((line, i) => {
+      const last = hunk.del.length === hunk.add.length ? i + 1 : hunk.add.length;
+      for (let j = hunk.del.length === hunk.add.length ? i : next; j < last; j += 1) {
+        const ranges = line.trim() && hunk.add[j].trim() ? words(line, hunk.add[j]) : null;
+        if (ranges) { del[i] = ranges.a; add[j] = ranges.b; next = j + 1; break; }
+      }
+    });
+    return { del, add };
+  }
+
+  /** Where each change of `hunks` (positions in `from`) belongs in `to`, the text the user has now.
+      -1 for a change whose lines the user has edited or removed. */
+  function follow(hunks, from, to) {
+    const edits = changes(splitLines(from), splitLines(to));
+    return hunks.map(hunk => {
+      const start = hunk.at;
+      const end = start + hunk.del.length;
+      let shift = 0;
+      for (const edit of edits) {
+        const editEnd = edit.at + edit.del.length;
+        if (editEnd <= start) shift += edit.add.length - edit.del.length;
+        else if (edit.at < end || (end === start && edit.at < start)) return -1;
+      }
+      return start + shift;
+    });
+  }
+
+  return { lines, words, wordRanges, count, follow, splitLines };
+})();
+
+;
+/* js/features/assistant/highlight.js */
+/* CodeLeaf AI: colours code outside the editor (added lines, code blocks, the diff view) with the
+   editor's own CodeMirror modes, so it looks the same as the file. Returns DOM nodes, never HTML text. */
+const AssistantHighlight = (() => {
+  const MODES = {
+    python: 'python', py: 'python', c: 'text/x-csrc', cpp: 'text/x-c++src', 'c++': 'text/x-c++src', cc: 'text/x-c++src',
+    java: 'text/x-java', javascript: 'javascript', js: 'javascript', typescript: 'text/typescript', ts: 'text/typescript',
+    json: 'application/json', sql: 'text/x-sql', mongodb: 'javascript', mongo: 'javascript',
+  };
+
+  const modeFor = language => MODES[String(language || '').toLowerCase()] || null;
+
+  function paint(styles, stream, step) {
+    let guard = 0;
+    while (!stream.eol()) {
+      const style = step(stream);
+      if (stream.pos === stream.start) {
+        guard += 1;
+        if (guard > 10) stream.next();
+        continue;
+      }
+      guard = 0;
+      if (style) for (let i = stream.start; i < stream.pos; i += 1) styles[i] = styles[i] ? `${styles[i]} ${style}` : style;
+      stream.start = stream.pos;
+    }
+  }
+
+  /** The CodeMirror style of every character of every line. `state` continues from code above, if given. */
+  function styles(lines, spec, state) {
+    const plain = lines.map(line => new Array(line.length).fill(''));
+    if (!spec || typeof CodeMirror === 'undefined' || !CodeMirror.StringStream) return plain;
     try {
-      const saved = Number(localStorage.getItem('codexa-ai-panel-width'));
-      if (Number.isFinite(saved) && saved >= 300) setPanelWidth(saved);
-    } catch (_) {}
+      const mode = CodeMirror.getMode({ indentUnit: 4 }, spec);
+      const current = state || CodeMirror.startState(mode);
+      const overlay = typeof editor !== 'undefined' && editor ? editor._codexaOverlay : null;
+      const sameMode = overlay && JSON.stringify(editor.getOption('mode')) === JSON.stringify(spec);
+      lines.forEach((line, index) => {
+        if (!line) { if (mode.blankLine) mode.blankLine(current); return; }
+        paint(plain[index], new CodeMirror.StringStream(line, 4), stream => mode.token(stream, current));
+        if (sameMode) paint(plain[index], new CodeMirror.StringStream(line, 4), stream => overlay.token(stream));
+      });
+    } catch (_) { /* unknown mode: plain text */ }
+    return plain;
   }
 
-  function startResize(event) {
-    const frame = byId('editor-inspector');
-    if (!frame || !panel()) return;
-    resizing = true;
-    event.preventDefault();
-    resizer()?.setPointerCapture?.(event.pointerId);
-    const move = moveEvent => {
-      if (!resizing) return;
-      const bounds = frame.getBoundingClientRect();
-      setPanelWidth(bounds.right - moveEvent.clientX);
-    };
-    const stop = () => {
-      resizing = false;
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', stop);
-      document.body.classList.remove('workspace-ai-resizing');
-    };
-    document.body.classList.add('workspace-ai-resizing');
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', stop, { once: true });
-  }
-
-  function diffPreview(before, after) {
-    const oldLines = String(before || '').split('\n');
-    const newLines = String(after || '').split('\n');
-    if (oldLines.length > 240 || newLines.length > 240) {
-      return '<div class="workspace-ai-diff-summary">Updated file preview is ready. Apply correction to review it with editor undo.</div>';
+  /** One line as spans; the characters inside `ranges` also get `rangeClass`. */
+  function line(text, style, ranges, rangeClass) {
+    const fragment = document.createDocumentFragment();
+    const inRange = i => Boolean(ranges && ranges.some(([from, to]) => i >= from && i < to));
+    let at = 0;
+    while (at < text.length) {
+      const className = style[at];
+      const marked = inRange(at);
+      let end = at + 1;
+      while (end < text.length && style[end] === className && inRange(end) === marked) end += 1;
+      const span = document.createElement('span');
+      span.textContent = text.slice(at, end);
+      span.className = `${className ? className.split(/\s+/).map(name => `cm-${name}`).join(' ') : ''}${marked ? ` ${rangeClass}` : ''}`.trim();
+      fragment.appendChild(span);
+      at = end;
     }
-    const rows = [];
-    const limit = Math.max(oldLines.length, newLines.length);
-    for (let i = 0; i < limit; i += 1) {
-      const oldLine = oldLines[i];
-      const newLine = newLines[i];
-      if (oldLine === newLine) {
-        rows.push('<div class="workspace-ai-diff-row"><span class="workspace-ai-diff-gutter"> </span><code>  ' + escapeHtml(oldLine || '') + '</code></div>');
+    return fragment;
+  }
+
+  function block(text, language) {
+    const lines = String(text).split('\n');
+    const style = styles(lines, modeFor(language));
+    const fragment = document.createDocumentFragment();
+    lines.forEach((value, index) => {
+      if (index) fragment.appendChild(document.createTextNode('\n'));
+      fragment.appendChild(line(value, style[index]));
+    });
+    return fragment;
+  }
+
+  return { styles, line, block, modeFor };
+})();
+
+;
+/* js/features/assistant/markdown.js */
+/* CodeLeaf AI: Markdown to DOM for the assistant's answers.
+   The text comes from a language model, so nothing in it is ever parsed as HTML: every piece of it
+   becomes a text node, and links are limited to http(s). */
+const AssistantMarkdown = (() => {
+  function element(tag, className, ...children) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    children.forEach(child => { if (child != null) node.append(child); });
+    return node;
+  }
+
+  const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])|(?<!\w)_(?=[^\s_])([^_\n]*?[^\s_])_(?!\w)/;
+
+  function inline(text) {
+    const fragment = document.createDocumentFragment();
+    let rest = text;
+    while (rest) {
+      const match = INLINE.exec(rest);
+      if (!match) break;
+      if (match.index) fragment.append(rest.slice(0, match.index));
+      const [whole, , code, strong, strong2, label, href, em, em2] = match;
+      if (code !== undefined) fragment.append(element('code', 'asst-code', code.replace(/^ (.*) $/, '$1')));
+      else if (strong !== undefined || strong2 !== undefined) fragment.append(element('strong', '', inline(strong || strong2)));
+      else if (href !== undefined) {
+        const link = element('a', '', inline(label));
+        link.href = href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer nofollow';
+        fragment.append(link);
+      } else fragment.append(element('em', '', inline(em || em2)));
+      rest = rest.slice(match.index + whole.length);
+    }
+    if (rest) fragment.append(rest);
+    return fragment;
+  }
+
+  function codeBlock(source, language) {
+    const copy = element('button', 'asst-link', 'Copy');
+    copy.type = 'button';
+    copy.dataset.asstCopy = '';
+    const pre = element('pre', '', element('code', 'cm-s-default', AssistantHighlight.block(source, language)));
+    pre.tabIndex = 0;
+    return element('div', 'asst-codeblock', element('div', 'asst-codeblock-head', element('span', '', language || 'text'), copy), pre);
+  }
+
+  const FENCE = /^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)[^`]*$/;
+  const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+  const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
+  const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
+  const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+  const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
+
+  function starts(line, next) {
+    return FENCE.test(line) || HEADING.test(line) || ITEM.test(line) || RULE.test(line) || /^\s{0,3}>/.test(line)
+      || (line.includes('|') && next !== undefined && TABLE_RULE.test(next));
+  }
+
+  function blocks(lines) {
+    const fragment = document.createDocumentFragment();
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      let match;
+      if (!line.trim()) { i += 1; continue; }
+      if ((match = FENCE.exec(line))) {
+        const [, pad, fence, language] = match;
+        const body = [];
+        i += 1;
+        while (i < lines.length && !(lines[i].trim().startsWith(fence) && !lines[i].trim().slice(fence.length).trim())) {
+          body.push(lines[i].startsWith(pad) ? lines[i].slice(pad.length) : lines[i].trimStart());
+          i += 1;
+        }
+        i += 1;
+        fragment.append(codeBlock(body.join('\n'), language));
+      } else if ((match = HEADING.exec(line))) {
+        fragment.append(element('h4', '', inline(match[2])));
+        i += 1;
+      } else if (RULE.test(line)) {
+        fragment.append(element('hr'));
+        i += 1;
+      } else if (/^\s{0,3}>/.test(line)) {
+        const body = [];
+        while (i < lines.length && /^\s{0,3}>/.test(lines[i])) { body.push(lines[i].replace(/^\s{0,3}>\s?/, '')); i += 1; }
+        fragment.append(element('blockquote', '', blocks(body)));
+      } else if (ITEM.test(line)) {
+        i = list(lines, i, fragment);
+      } else if (line.includes('|') && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1])) {
+        const head = element('tr', '', ...cells(line).map(cell => element('th', '', inline(cell))));
+        const body = element('tbody');
+        i += 2;
+        while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+          body.append(element('tr', '', ...cells(lines[i]).map(cell => element('td', '', inline(cell)))));
+          i += 1;
+        }
+        fragment.append(element('div', 'asst-table', element('table', '', element('thead', '', head), body)));
       } else {
-        if (oldLine !== undefined) rows.push('<div class="workspace-ai-diff-row is-removed"><span class="workspace-ai-diff-gutter">−</span><code>- ' + escapeHtml(oldLine) + '</code></div>');
-        if (newLine !== undefined) rows.push('<div class="workspace-ai-diff-row is-added"><span class="workspace-ai-diff-gutter">+</span><code>+ ' + escapeHtml(newLine) + '</code></div>');
+        const body = [];
+        while (i < lines.length && lines[i].trim() && (!body.length || !starts(lines[i], lines[i + 1]))) { body.push(lines[i].trim()); i += 1; }
+        fragment.append(element('p', '', inline(body.join('\n'))));
       }
     }
-    return rows.join('');
+    return fragment;
   }
 
-  function typeAnswer(node, text) {
-    if (!node) return;
-    const value = String(text || '');
-    node.textContent = '';
-    let index = 0;
-    const tick = () => {
-      if (!node.isConnected) return;
-      node.textContent = value.slice(0, index);
-      if (index < value.length) {
-        index += 1;
-        window.setTimeout(tick, 10);
+  /** Reads one list from line `i`; returns the line after it. Indented lines belong to the item above. */
+  function list(lines, i, parent) {
+    const first = ITEM.exec(lines[i]);
+    const depth = first[1].length;
+    const ordered = /\d/.test(first[2]);
+    const node = element(ordered ? 'ol' : 'ul');
+    if (ordered) node.start = parseInt(first[2], 10);
+    while (i < lines.length) {
+      const match = ITEM.exec(lines[i]);
+      if (!match || match[1].length > depth + 1 || match[1].length < depth || /\d/.test(match[2]) !== ordered) break;
+      const inner = match[1].length + match[2].length + 1;
+      const body = [match[3]];
+      i += 1;
+      while (i < lines.length) {
+        const next = lines[i];
+        const pad = next.length - next.trimStart().length;
+        if (!next.trim()) {
+          const after = lines[i + 1];
+          if (after === undefined || !after.trim() || after.length - after.trimStart().length <= depth) break;
+        } else if (pad <= depth && (starts(next, lines[i + 1]) || !lines[i - 1].trim())) break;
+        body.push(next.slice(Math.min(pad, inner)));
+        i += 1;
       }
-    };
-    tick();
+      const item = element('li', '', blocks(body));
+      // A one-paragraph item reads as a line, not as a paragraph.
+      if (item.children.length && item.firstElementChild.tagName === 'P') item.firstElementChild.replaceWith(...item.firstElementChild.childNodes);
+      node.append(item);
+      while (i < lines.length && !lines[i].trim() && ITEM.test(lines[i + 1] || '')) i += 1;
+    }
+    parent.append(node);
+    return i;
   }
 
-  function showEditorSuggestion(corrected) {
-    let bar = byId('workspace-ai-editor-suggestion');
+  const render = text => blocks(String(text || '').replace(/\r\n?/g, '\n').split('\n'));
+
+  return { render, element };
+})();
+
+;
+/* js/features/assistant/review.js */
+/* CodeLeaf AI: review of proposed changes inside the editor.
+
+   The proposal never enters the document. Lines it would remove are only coloured and lines it would add
+   are drawn in line widgets, so saving, running, tabs and meeting sharing keep seeing the user's own code.
+   Keeping a change is one ordinary, undoable edit; undoing it only takes the drawing away.
+
+   A change set: { path, name, before, after, hunks: [{ at, del, add, state }] } where `at` is a line of
+   `before` and state is pending | kept | undone | dropped (the user edited those lines, or a newer answer
+   replaced it). One change set per file can be open. */
+const AssistantReview = (() => {
+  const open = new Map();          // path -> { set, text, lines: hunk -> line in `text` }
+  let shown = null;                // the review drawn in the editor now: { path, review, drawn: Map(hunk -> parts) }
+  let current = 0;                 // index among the pending hunks
+  let applying = false;
+  let bar = null;
+  const listeners = [];
+
+  const { element } = AssistantMarkdown;
+  const activePath = () => (typeof S !== 'undefined' && S.activeFile) || '';
+  const ready = () => typeof editor !== 'undefined' && Boolean(editor);
+  const pending = set => set.hunks.filter(hunk => hunk.state === 'pending');
+  const inNotebook = () => Boolean(document.getElementById('ide-panel')?.classList.contains('sql-notebook-mode'));
+  const announce = set => listeners.forEach(listener => listener(set));
+
+  function icon(path) {
+    const box = document.createElement('span');
+    box.className = 'asst-icon';
+    box.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`;   // fixed paths below only
+    return box;
+  }
+
+  function button(label, title, className, action) {
+    const node = element('button', className, label);
+    node.type = 'button';
+    node.title = title;
+    if (typeof label !== 'string') node.setAttribute('aria-label', title);
+    // The editor must not take the press as a click into the code.
+    node.addEventListener('mousedown', event => { event.preventDefault(); event.stopPropagation(); });
+    node.addEventListener('click', event => { event.stopPropagation(); action(); });
+    return node;
+  }
+
+  // Files --------------------------------------------------------------------------------
+  function textOf(path) {
+    if (path === activePath() && ready() && !editor.getOption('readOnly')) return editor.getValue();
+    const file = typeof S !== 'undefined' && S.files.find(item => item.path === path);
+    return file ? AssistantDiff.splitLines(file.content || '').join('\n') : null;
+  }
+
+  function start(set) {
+    const text = textOf(set.path);
+    const previous = open.get(set.path);
+    if (previous && previous.set !== set) drop(previous.set, pending(previous.set));
+    if (text === null) { drop(set, pending(set)); return; }
+    detach();
+    open.set(set.path, { set, text: AssistantDiff.splitLines(set.before).join('\n'), lines: new Map(set.hunks.map(hunk => [hunk, hunk.at])) });
+    current = 0;
+    attach();
+    announce(set);
+  }
+
+  /** Take a proposal out of the editor, because its question is asked again. */
+  function withdraw(set) {
+    const review = open.get(set.path);
+    if (review && review.set === set) {
+      if (shown && shown.review === review) finish();
+      open.delete(set.path);
+      renderBar();
+    }
+    drop(set, pending(set));
+  }
+
+  function drop(set, hunks) {
+    hunks.forEach(hunk => { hunk.state = 'dropped'; });
+    if (hunks.length) announce(set);
+  }
+
+  /** Move every pending change to where its lines are in `text`; drop those the user has edited since. */
+  function relocate(review, text) {
+    if (review.text === text) return;
+    const hunks = pending(review.set);
+    const placed = AssistantDiff.follow(hunks.map(hunk => ({ at: review.lines.get(hunk), del: hunk.del })), review.text, text);
+    hunks.forEach((hunk, index) => review.lines.set(hunk, placed[index]));
+    review.text = text;
+    drop(review.set, hunks.filter(hunk => review.lines.get(hunk) < 0));
+  }
+
+  // Drawing --------------------------------------------------------------------------------
+  function attach() {
+    const path = activePath();
+    const review = open.get(path);
+    if (shown || !review || !ready() || editor.getOption('readOnly')) { renderBar(); return; }
+    relocate(review, editor.getValue());
+    const hunks = pending(review.set);
+    if (!hunks.length) { open.delete(path); renderBar(); return; }
+    shown = { path, review, drawn: new Map() };
+    editor.getWrapperElement().classList.add('asst-reviewing');      // room below the last line for the bar
+    editor.operation(() => hunks.forEach(draw));
+    editor.refresh();
+    current = Math.min(current, hunks.length - 1);
+    markCurrent();
+    renderBar();
+  }
+
+  function detach() {
+    if (!shown) return;
+    const { review, drawn } = shown;
+    editor.operation(() => drawn.forEach((parts, hunk) => {
+      const line = lineOf(parts);
+      review.lines.set(hunk, line);
+      erase(parts);
+    }));
+    review.text = editor.getValue();
+    leave();
+    renderBar();
+  }
+
+  function leave() {
+    shown = null;
+    editor.getWrapperElement().classList.remove('asst-reviewing');
+  }
+
+  /** The line a drawn change starts at now, or -1 when its lines are no longer as they were. */
+  function lineOf(parts) {
+    if (!parts.lines.length) {
+      if (!parts.anchor) return 0;
+      const anchor = editor.getLineNumber(parts.anchor);
+      return anchor === null ? -1 : anchor + 1;
+    }
+    const first = editor.getLineNumber(parts.lines[0]);
+    if (first === null) return -1;
+    const intact = parts.lines.every((handle, index) => editor.getLineNumber(handle) === first + index && handle.text === parts.hunk.del[index]);
+    return intact ? first : -1;
+  }
+
+  function erase(parts) {
+    parts.lines.forEach(handle => {
+      editor.removeLineClass(handle, 'background', 'asst-line-del');
+      editor.removeLineClass(handle, 'gutter', 'asst-line-del');
+    });
+    parts.marks.forEach(mark => mark.clear());
+    if (parts.widget) parts.widget.clear();
+  }
+
+  function draw(hunk) {
+    const line = shown.review.lines.get(hunk);
+    unfold(line, line + hunk.del.length);
+    const parts = { hunk, lines: [], marks: [], anchor: null, widget: null, node: null };
+    const words = AssistantDiff.wordRanges(hunk);
+    hunk.del.forEach((_, index) => {
+      const handle = editor.addLineClass(line + index, 'background', 'asst-line-del');
+      editor.addLineClass(line + index, 'gutter', 'asst-line-del');
+      parts.lines.push(handle);
+      (words.del[index] || []).forEach(([from, to]) => parts.marks.push(editor.markText(
+        { line: line + index, ch: from }, { line: line + index, ch: to }, { className: 'asst-word-del' })));
+    });
+    const above = line + hunk.del.length === 0;
+    if (!hunk.del.length && !above) parts.anchor = editor.getLineHandle(line - 1);
+    parts.node = addedLines(hunk, words.add, line);
+    parts.widget = editor.addLineWidget(above ? 0 : line + hunk.del.length - 1, parts.node,
+      { above, coverGutter: true, noHScroll: true, handleMouseEvents: false });
+    shown.drawn.set(hunk, parts);
+  }
+
+  function addedLines(hunk, words, line) {
+    const spec = editor.getOption('mode');
+    let state = null;
+    try { if (line > 0) state = CodeMirror.copyState(editor.getMode(), editor.getStateAfter(line - 1, true)); } catch (_) { state = null; }
+    const styles = AssistantHighlight.styles(hunk.add, spec, state);
+    const controls = element('span', 'asst-hunk-actions',
+      button('Undo', 'Undo this change (Alt+N)', 'asst-mini', () => settle([hunk], 'undone')),
+      button('Keep', 'Keep this change (Alt+Y)', 'asst-mini asst-mini-keep', () => settle([hunk], 'kept')));
+    const node = element('div', `asst-added${hunk.add.length ? '' : ' is-empty'}`, controls);
+    node.addEventListener('mousedown', () => { select(hunk); });
+    hunk.add.forEach((text, index) => {
+      node.append(element('div', 'asst-added-line', AssistantHighlight.line(text || '\u200b', text ? styles[index] : [''], words[index], 'asst-word-add')));
+    });
+    const gutter = editor.getGutterElement().offsetWidth;
+    node.style.setProperty('--asst-gutter', `${gutter}px`);
+    node.style.setProperty('--asst-editor-bg', getComputedStyle(editor.getWrapperElement()).backgroundColor);
+    return node;
+  }
+
+  /** A folded section would hide the change: open it. */
+  function unfold(from, to) {
+    if (!editor._codexaFolding) return;
+    editor.getAllMarks().filter(mark => mark.collapsed).forEach(mark => {
+      const range = mark.find();
+      if (range && range.from && range.from.line <= to && range.to.line >= from) editor._codexaFolding.toggle(range.from.line);
+    });
+  }
+
+  // Deciding --------------------------------------------------------------------------------
+  /** Edits are saved to the active file. A click on a folder in the Explorer leaves none, while the editor still
+      shows this one: make it active again, without loading it anew, so nothing typed since is lost.
+      False when the file itself is gone. */
+  function activateShown() {
+    if (!S.files.some(file => file.path === shown.path)) return false;
+    if (activePath() === shown.path) return true;
+    S.activeFile = shown.path;
+    S.activeFolder = null;
+    if (typeof renderFileTree === 'function') renderFileTree();
+    if (typeof updateActiveTabStyle === 'function') updateActiveTabStyle();
+    return true;
+  }
+
+  function settle(hunks, state) {
+    if (!shown) return;
+    const exists = activateShown();
+    const { review } = shown;
+    const { set } = review;
+    const place = pending(set).indexOf(hunks[0]);
+    // From the bottom up, so the lines above keep their numbers.
+    const placed = hunks.filter(hunk => shown.drawn.has(hunk))
+      .map(hunk => ({ hunk, line: exists ? lineOf(shown.drawn.get(hunk)) : -1 }))
+      .sort((a, b) => b.line - a.line);
+    applying = true;
+    editor.operation(() => placed.forEach(({ hunk, line }) => {
+      erase(shown.drawn.get(hunk));
+      shown.drawn.delete(hunk);
+      if (state === 'kept' && line >= 0) apply(hunk, line);
+      hunk.state = line < 0 ? 'dropped' : state;
+    }));
+    applying = false;
+    if (state === 'kept' && inNotebook() && typeof initializeSqlNotebook === 'function') initializeSqlNotebook(editor.getValue());
+    if (!pending(set).length) finish();
+    else {
+      current = Math.min(Math.max(place, 0), pending(set).length - 1);
+      if (hunks.length === 1) reveal();
+    }
+    markCurrent();
+    renderBar();
+    announce(set);
+  }
+
+  function apply(hunk, line) {
+    const last = editor.lineCount();
+    const text = hunk.add.join('\n');
+    const end = line + hunk.del.length;
+    if (hunk.del.length && hunk.add.length) {
+      editor.replaceRange(text, { line, ch: 0 }, { line: end - 1, ch: editor.getLine(end - 1).length }, 'assistantKeep');
+    } else if (hunk.add.length) {
+      if (line === 0) editor.replaceRange(`${text}\n`, { line: 0, ch: 0 }, undefined, 'assistantKeep');
+      else editor.replaceRange(`\n${text}`, { line: line - 1, ch: editor.getLine(line - 1).length }, undefined, 'assistantKeep');
+    } else if (end < last) {
+      editor.replaceRange('', { line, ch: 0 }, { line: end, ch: 0 }, 'assistantKeep');
+    } else {
+      const from = line > 0 ? { line: line - 1, ch: editor.getLine(line - 1).length } : { line: 0, ch: 0 };
+      editor.replaceRange('', from, { line: last - 1, ch: editor.getLine(last - 1).length }, 'assistantKeep');
+    }
+  }
+
+  function finish() {
+    if (!shown) return;
+    const { path, drawn } = shown;
+    editor.operation(() => drawn.forEach(erase));
+    leave();
+    open.delete(path);
+  }
+
+  /** Bring a file's review on screen: opens its tab when needed. False when there is nothing left to show. */
+  function show(path) {
+    if (!open.has(path)) return false;
+    if (shown && shown.path === path) activateShown();
+    if (activePath() !== path && typeof openFileInTab === 'function') openFileInTab(path);
+    detach();
+    attach();
+    return Boolean(shown && shown.path === path);
+  }
+
+  function decideAll(set, state) {
+    const review = open.get(set.path);
+    if (!review || review.set !== set || !show(set.path)) return;
+    settle(pending(set), state);
+  }
+
+  /** A change set from an earlier visit, or one whose tab was closed: put its undecided changes up again. */
+  function resume(set) {
+    const review = open.get(set.path);
+    if (!review || review.set !== set) {
+      if (textOf(set.path) === null) return false;
+      start(set);
+    }
+    return show(set.path);
+  }
+
+  // Moving around -----------------------------------------------------------------------------
+  function markCurrent() {
+    if (!shown) return;
+    const hunks = pending(shown.review.set);
+    shown.drawn.forEach((parts, hunk) => parts.node.classList.toggle('is-current', hunk === hunks[current]));
+  }
+
+  function select(hunk) {
+    if (!shown) return;
+    const at = pending(shown.review.set).indexOf(hunk);
+    if (at < 0 || at === current) return;
+    current = at;
+    markCurrent();
+    renderBar();
+  }
+
+  function reveal() {
+    if (!shown) return;
+    const hunk = pending(shown.review.set)[current];
+    if (AssistantDiffView.isOpen()) { AssistantDiffView.reveal(hunk); return; }
+    const parts = shown.drawn.get(hunk);
+    if (!parts) return;
+    const line = Math.max(lineOf(parts), 0);
+    unfold(line, line + hunk.del.length);
+    const top = editor.charCoords({ line, ch: 0 }, 'local').top;
+    const height = Math.max(parts.node.offsetHeight, 0) + (hunk.del.length + 1) * editor.defaultTextHeight();
+    const view = editor.getScrollInfo();
+    const margin = Math.max(24, (view.clientHeight - height) / 3);
+    if (top - 12 < view.top || top + height + 56 > view.top + view.clientHeight) editor.scrollTo(null, Math.max(0, top - margin));
+    editor.setCursor({ line: Math.min(line, editor.lineCount() - 1), ch: 0 }, null, { scroll: false });
+  }
+
+  function go(step) {
+    if (!shown) return;
+    const total = pending(shown.review.set).length;
+    current = (current + step + total) % total;
+    markCurrent();
+    renderBar();
+    reveal();
+  }
+
+  function goTo(hunk) {
+    if (!shown) return;
+    current = Math.max(0, pending(shown.review.set).indexOf(hunk));
+    markCurrent();
+    renderBar();
+    reveal();
+  }
+
+  const decideCurrent = state => shown && settle([pending(shown.review.set)[current]], state);
+
+  function renderBar() {
+    const host = document.getElementById('cm-wrap');
+    if (!host) return;
+    if (!shown) { if (bar) bar.hidden = true; return; }
     if (!bar) {
-      bar = document.createElement('div');
-      bar.id = 'workspace-ai-editor-suggestion';
-      bar.innerHTML = '<span class="workspace-ai-editor-suggestion-icon">✦</span><span class="workspace-ai-editor-suggestion-text"></span><button type="button" class="workspace-ai-editor-keep">Keep</button><button type="button" class="workspace-ai-editor-undo" hidden>Undo</button>';
-      byId('cm-wrap')?.appendChild(bar);
-      bar.querySelector('.workspace-ai-editor-keep')?.addEventListener('click', applyCorrection);
-      bar.querySelector('.workspace-ai-editor-undo')?.addEventListener('click', undoCorrection);
+      bar = element('div', 'asst-bar');
+      bar.setAttribute('role', 'toolbar');
+      bar.setAttribute('aria-label', 'Proposed changes');
+      const count = element('span', 'asst-bar-count');
+      count.setAttribute('aria-live', 'polite');
+      bar.append(
+        button(icon('M4 10l4-4 4 4'), 'Previous change (Alt+K)', 'asst-iconbtn asst-bar-move', () => go(-1)),
+        button(icon('M4 6l4 4 4-4'), 'Next change (Alt+J)', 'asst-iconbtn asst-bar-move', () => go(1)),
+        count,
+        button('Undo all', 'Undo all changes (Alt+Shift+N)', 'ide-btn ide-btn-quiet asst-bar-undo', () => shown && settle(pending(shown.review.set), 'undone')),
+        button('Keep all', 'Keep all changes (Alt+Shift+Y)', 'ide-btn ide-btn-primary asst-bar-keep', () => shown && settle(pending(shown.review.set), 'kept')));
+      host.appendChild(bar);
     }
-    window.__codexaAiCorrection = corrected || '';
-    bar.hidden = !corrected;
-    bar.dataset.state = 'suggested';
-    bar.querySelector('.workspace-ai-editor-suggestion-text').textContent = corrected ? 'CodeLeaf AI prepared a change for the active editor' : '';
-    bar.querySelector('.workspace-ai-editor-keep').hidden = false;
-    bar.querySelector('.workspace-ai-editor-undo').hidden = true;
+    const total = pending(shown.review.set).length;
+    bar.hidden = false;
+    bar.classList.toggle('is-single', total === 1);
+    bar.querySelector('.asst-bar-count').textContent = total === 1 ? '1 change' : `Change ${current + 1} of ${total}`;
+    bar.querySelector('.asst-bar-undo').textContent = total === 1 ? 'Undo' : 'Undo all';
+    bar.querySelector('.asst-bar-keep').textContent = total === 1 ? 'Keep' : 'Keep all';
   }
 
-  function toggle() {
-    const p = panel();
-    if (!p) return;
-    p.hidden = !p.hidden;
-    p.parentElement?.classList.toggle('workspace-ai-open', !p.hidden);
-    if (resizer()) resizer().hidden = p.hidden;
-    launchButtons().forEach(button => button.setAttribute('aria-expanded', String(!p.hidden)));
-    syncLauncherVisibility();
-    if (!p.hidden) {
-      restorePanelWidth();
-      syncContext();
-      byId('workspace-ai-request')?.focus();
+  function onKey(event) {
+    if (!shown || !event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
+    if (document.querySelector('.exam-overlay.active') || !document.getElementById('cm-wrap')?.offsetParent) return;
+    const all = pending(shown.review.set);
+    const action = {
+      KeyJ: () => go(1),
+      KeyK: () => go(-1),
+      KeyY: () => (event.shiftKey ? settle(all, 'kept') : decideCurrent('kept')),
+      KeyN: () => (event.shiftKey ? settle(all, 'undone') : decideCurrent('undone')),
+    }[event.code];
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    action();
+  }
+
+  // Following the editor -------------------------------------------------------------------------
+  function onChange(change) {
+    if (change.origin === 'setValue') { setTimeout(attach, 0); return; }     // a tab switch, or a tool rewrote the file
+    if (applying || !shown) return;
+    const lost = [...shown.drawn.values()].filter(parts => lineOf(parts) < 0);
+    if (!lost.length) return;
+    lost.forEach(parts => { erase(parts); shown.drawn.delete(parts.hunk); });
+    const { set } = shown.review;
+    drop(set, lost.map(parts => parts.hunk));
+    if (!pending(set).length) finish();
+    current = Math.min(current, Math.max(pending(set).length - 1, 0));
+    markCurrent();
+    renderBar();
+  }
+
+  /** The paths of some change sets were changed, because their files were renamed. */
+  function rekey() {
+    const reviews = [...open.values()];
+    open.clear();
+    reviews.forEach(review => open.set(review.set.path, review));
+    if (shown) shown.path = shown.review.set.path;
+  }
+
+  function init() {
+    if (!ready()) return;
+    // The document is about to be replaced: remember where the changes are while the old one is still there.
+    editor.on('beforeChange', (_, change) => { if (change.origin === 'setValue') detach(); });
+    editor.on('change', (_, change) => onChange(change));
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('codeleaf:auth-changed', event => { if (!event.detail) { detach(); open.clear(); } });
+  }
+
+  return {
+    init, start, show, resume, withdraw, rekey, goTo, settle, decideAll, inNotebook, activePath, textOf, button, icon,
+    onUpdate: listener => listeners.push(listener),
+    get sets() { return [...open.values()].map(review => review.set); },
+    isShown: set => Boolean(shown && shown.review.set === set),
+  };
+})();
+
+;
+/* js/features/assistant/diff_view.js */
+/* CodeLeaf AI: the whole proposal as a diff, over the editor. Your version and the AI's version side by side,
+   or in one column. Undecided changes can be kept or undone here too (SQL notebooks are reviewed only here). */
+const AssistantDiffView = (() => {
+  const CONTEXT = 3;
+  const NARROW = 760;
+  const LAYOUT_KEY = 'codeleaf-ai-diff-layout';
+  let node = null;
+  let set = null;
+  let expanded = new Set();
+  let returnFocus = null;
+
+  const { element } = AssistantMarkdown;
+  const isOpen = () => Boolean(set);
+  const STATE = { kept: 'Kept', undone: 'Undone', dropped: 'Out of date' };
+
+  function wantsSplit() {
+    try { return localStorage.getItem(LAYOUT_KEY) !== 'unified'; } catch (_) { return true; }
+  }
+
+  /** What the diff covers must not take the keyboard: keys would change the file unseen, and Esc would not reach the diff. */
+  function setCovered(covered) {
+    [typeof editor !== 'undefined' && editor && editor.getWrapperElement(), document.getElementById('sql-notebook')]
+      .forEach(under => { if (under) under.inert = covered; });
+  }
+
+  function open(changeSet) {
+    if (changeSet.before == null) return;
+    const host = document.getElementById('cm-wrap');
+    if (!host) return;
+    if (!isOpen()) returnFocus = document.activeElement;
+    set = changeSet;
+    expanded = new Set();
+    if (!node) {
+      node = element('section', 'asst-diff');
+      node.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+      });
+      new ResizeObserver(() => {
+        if (!set) return;
+        const narrow = node.clientWidth < NARROW;
+        if (narrow !== (node.dataset.narrow === 'true')) render();
+      }).observe(node);
+      host.appendChild(node);
     }
+    node.hidden = false;
+    setCovered(true);
+    node.setAttribute('aria-label', `Changes to ${set.name}`);
+    render();
+    node.querySelector('.asst-diff-body').focus({ preventScroll: true });
+    const first = set.hunks.find(hunk => hunk.state === 'pending') || set.hunks[0];
+    if (first) reveal(first);
   }
 
   function close() {
-    const p = panel();
-    if (p) { p.hidden = true; p.parentElement?.classList.remove('workspace-ai-open'); if (resizer()) resizer().hidden = true; launchButtons().forEach(button => button.setAttribute('aria-expanded', 'false')); }
-    syncLauncherVisibility();
+    if (!isOpen()) return;
+    set = null;
+    node.hidden = true;
+    node.replaceChildren();
+    setCovered(false);
+    if (returnFocus && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
+    if (typeof editor !== 'undefined' && editor) editor.refresh();
   }
 
-  function syncAutofillButton() {
-    const input = byId('workspace-ai-autofill');
-    const button = byId('workspace-ai-autofill-toggle');
-    if (!input || !button) return;
-    const enabled = Boolean(input.checked);
-    button.setAttribute('aria-pressed', String(enabled));
-    button.title = `Safe autofill: ${enabled ? 'on' : 'off'}`;
-    button.classList.toggle('is-active', enabled);
-  }
-
-  function toggleAutofill() {
-    const input = byId('workspace-ai-autofill');
-    if (!input) return;
-    input.checked = !input.checked;
-    syncAutofillButton();
-  }
-
-  function preset(text) {
-    const input = byId('workspace-ai-request');
-    if (input) { input.value = text; input.focus(); }
-  }
-
-  function language() {
-    return typeof getWorkspaceLanguage === 'function' ? getWorkspaceLanguage() : 'mongodb';
-  }
-
-  function renderResult(data, requestText) {
-    const target = byId('workspace-ai-result');
-    if (!target) return;
-    const notes = Array.isArray(data.line_notes) ? data.line_notes : [];
-    target.innerHTML = `<div class="workspace-ai-user-message">${escapeHtml(requestText || 'Review this file')}</div><div class="workspace-ai-message"><div class="workspace-ai-success"><span class="workspace-ai-result-icon">✓</span><div><strong>${escapeHtml(data.summary || 'Review complete')}</strong><p class="workspace-ai-answer"></p></div></div>${notes.length ? `<div class="workspace-ai-notes">${notes.map(note => `<div>• ${escapeHtml(note)}</div>`).join('')}</div>` : ''}</div>`;
-    typeAnswer(target.querySelector('.workspace-ai-answer'), data.suggestion || 'No additional suggestion.');
-    window.__codexaAiCorrection = data.corrected_code || '';
-    showEditorSuggestion(data.corrected_code || '');
-  }
-
-  function setBusy(value, requestText) {
-    busy = value;
-    const button = byId('workspace-ai-send');
-    if (button) { button.disabled = value; button.querySelector('span').textContent = value ? 'Thinking…' : 'Ask'; }
-    const target = byId('workspace-ai-result');
-    if (value && target) target.innerHTML = `<div class="workspace-ai-user-message">${escapeHtml(requestText || 'Review this file')}</div><div class="workspace-ai-thinking"><span></span><span></span><span></span>Thinking…</div>`;
-  }
-
-  async function ask() {
-    if (busy || typeof editor === 'undefined' || !editor) return;
-    const code = editor.getValue();
-    const input = byId('workspace-ai-request');
-    const requestText = input?.value.trim() || 'Review this code for bugs and suggest improvements.';
-    const autoFill = Boolean(byId('workspace-ai-autofill')?.checked);
-    const active = typeof S !== 'undefined' && S.activeFile ? S.activeFile : 'Untitled';
-    setBusy(true, requestText);
-    try {
-      const response = await fetch('/api/ai/editor-assist', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, language: language(), filename: active, request: requestText, autoFill })
+  function render() {
+    const scroll = node.querySelector('.asst-diff-body')?.scrollTop || 0;
+    const focused = node.contains(document.activeElement);
+    const narrow = node.clientWidth < NARROW;
+    const split = wantsSplit() && !narrow;
+    const total = AssistantDiff.count(set.hunks);
+    node.dataset.narrow = String(narrow);
+    const layout = element('span', 'asst-seg asst-diff-layout');
+    layout.setAttribute('role', 'group');
+    layout.setAttribute('aria-label', 'Diff layout');
+    [['Side by side', true], ['Unified', false]].forEach(([label, value]) => {
+      const choice = AssistantReview.button(label, label, 'asst-seg-btn', () => {
+        try { localStorage.setItem(LAYOUT_KEY, value ? 'split' : 'unified'); } catch (_) { /* private browsing */ }
+        render();
       });
-      const data = await response.json();
-      if (!response.ok || data.status !== 'ok') throw new Error(data.error || 'AI request failed');
-      renderResult(data, requestText);
-      if (input) input.value = '';
+      choice.setAttribute('aria-pressed', String(split === value));
+      layout.append(choice);
+    });
+    const head = element('header', 'asst-diff-head',
+      element('span', 'asst-diff-name', set.name),
+      element('span', 'asst-add', `+${total.add}`), element('span', 'asst-del', `\u2212${total.del}`),
+      element('span', 'asst-space'),
+      narrow ? null : layout,
+      AssistantReview.button(AssistantReview.icon('M4 4l8 8M12 4l-8 8'), 'Close diff (Esc)', 'asst-iconbtn asst-diff-close', close));
+    const body = element('div', `asst-diff-body cm-s-default ${split ? 'is-split' : 'is-unified'}`);
+    body.tabIndex = 0;
+    body.append(split ? element('div', 'asst-diff-titles', element('span', '', 'Your version'), element('span', '', 'CodeLeaf AI')) : '');
+    body.append(rows(split));
+    if (typeof editor !== 'undefined' && editor) {
+      const look = getComputedStyle(editor.getWrapperElement());
+      body.style.fontFamily = look.fontFamily;
+      body.style.fontSize = look.fontSize;
+    }
+    node.replaceChildren(head, body);
+    body.scrollTop = scroll;
+    if (focused) body.focus({ preventScroll: true });
+  }
+
+  function rows(split) {
+    const fragment = document.createDocumentFragment();
+    const before = AssistantDiff.splitLines(set.before);
+    const after = AssistantDiff.splitLines(set.after);
+    const spec = set.mode === undefined ? AssistantHighlight.modeFor(set.language) : set.mode;
+    const old = { text: before, style: AssistantHighlight.styles(before, spec), kind: 'del' };
+    const next = { text: after, style: AssistantHighlight.styles(after, spec), kind: 'add' };
+    let a = 0;                         // next line of `before` to show
+    let shift = 0;                     // line of `after` minus line of `before`
+    const same = (from, to) => { for (let i = from; i < to; i += 1) fragment.append(row(split, [old, i], [next, i + shift])); };
+    const gap = (from, to, key, atStart, atEnd) => {
+      const hideFrom = atStart ? from : from + CONTEXT;
+      const hideTo = atEnd ? to : to - CONTEXT;
+      if (expanded.has(key) || hideTo - hideFrom < 2) { same(from, to); return; }
+      same(from, hideFrom);
+      const more = AssistantReview.button(`${hideTo - hideFrom} unchanged lines`, 'Show these lines', 'asst-diff-more', () => { expanded.add(key); render(); });
+      fragment.append(more);
+      same(hideTo, to);
+    };
+    set.hunks.forEach((hunk, index) => {
+      gap(a, hunk.at, index, index === 0, false);
+      fragment.append(title(hunk, index));
+      const words = AssistantDiff.wordRanges(hunk);
+      if (split) {
+        for (let i = 0; i < Math.max(hunk.del.length, hunk.add.length); i += 1) {
+          fragment.append(row(true, i < hunk.del.length ? [old, hunk.at + i, words.del[i]] : null,
+            i < hunk.add.length ? [next, hunk.at + shift + i, words.add[i]] : null, true));
+        }
+      } else {
+        hunk.del.forEach((_, i) => fragment.append(row(false, [old, hunk.at + i, words.del[i]], null, true)));
+        hunk.add.forEach((_, i) => fragment.append(row(false, null, [next, hunk.at + shift + i, words.add[i]], true)));
+      }
+      a = hunk.at + hunk.del.length;
+      shift += hunk.add.length - hunk.del.length;
+    });
+    gap(a, before.length, 'end', set.hunks.length === 0, true);
+    return fragment;
+  }
+
+  function title(hunk, index) {
+    const head = element('div', 'asst-diff-hunk', element('span', '', `Change ${index + 1} of ${set.hunks.length}`), element('span', 'asst-space'));
+    head.dataset.hunk = index;
+    if (hunk.state === 'pending') {
+      const decide = state => { if (AssistantReview.resume(set)) AssistantReview.settle([hunk], state); };
+      head.append(
+        AssistantReview.button('Undo', 'Undo this change (Alt+N)', 'asst-mini', () => decide('undone')),
+        AssistantReview.button('Keep', 'Keep this change (Alt+Y)', 'asst-mini asst-mini-keep', () => decide('kept')));
+    } else head.append(element('span', 'asst-diff-state', STATE[hunk.state] || ''));
+    return head;
+  }
+
+  function code([side, index, ranges], changed) {
+    const text = side.text[index];
+    const cell = element('span', `asst-diff-code${changed ? ` is-${side.kind}` : ''}`);
+    cell.append(text ? AssistantHighlight.line(text, side.style[index], ranges, `asst-word-${side.kind}`) : '\u200b');
+    return cell;
+  }
+
+  function number(entry, changed) {
+    return element('span', `asst-diff-no${entry && changed ? ` is-${entry[0].kind}` : ''}`, entry ? String(entry[1] + 1) : '');
+  }
+
+  function row(split, left, right, changed = false) {
+    if (split) {
+      return element('div', 'asst-diff-row',
+        number(left, changed), left ? code(left, changed) : element('span', 'asst-diff-none'),
+        number(right, changed), right ? code(right, changed) : element('span', 'asst-diff-none'));
+    }
+    const shown = right || left;
+    const sign = !changed ? '' : left ? '\u2212' : '+';
+    return element('div', 'asst-diff-row', number(left, changed), number(right, changed),
+      element('span', `asst-diff-sign${changed ? ` is-${shown[0].kind}` : ''}`, sign), code(shown, changed));
+  }
+
+  function reveal(hunk) {
+    if (!isOpen()) return;
+    const head = node.querySelector(`[data-hunk="${set.hunks.indexOf(hunk)}"]`);
+    const body = node.querySelector('.asst-diff-body');
+    if (!head || !body) return;
+    const top = head.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    if (top < 30 || top > body.clientHeight / 2) body.scrollTop += top - 48;
+  }
+
+  AssistantReview.onUpdate(changed => { if (changed === set) render(); });
+
+  return { open, close, reveal, isOpen, shows: changeSet => set === changeSet };
+})();
+
+;
+/* js/features/assistant/client.js */
+/* CodeLeaf AI: one request to /api/ai/chat. Steps are passed on as the server reports them; the promise
+   settles with the final answer or rejects with an AssistantError that says what to tell the user. */
+class AssistantError extends Error {
+  constructor(message, { code = 'ERROR', retryAfter = 0, retry = true } = {}) {
+    super(message);
+    this.code = code;
+    this.retryAfter = retryAfter;     // seconds to wait before asking again
+    this.retry = retry;               // whether asking again can help
+  }
+}
+
+const AssistantClient = (() => {
+  const MAX_CODE = 120000;
+  const SILENCE_MS = 30000;           // the server sends a heartbeat every 5 s
+  const MESSAGES = {
+    AI_NOT_CONFIGURED: ['CodeLeaf AI is not set up on this server.', false],
+    PAYLOAD_TOO_LARGE: ['This file is over the 120,000 character limit.', false],
+    AI_FILE_TOO_LARGE: ['This file is too long to read at once. Select the part you want help with and ask again.', false],
+    RATE_LIMITED: ['You are sending messages quickly.', true],
+  };
+  const LOST = 'The connection was lost before the answer was complete.';
+
+  function errorFrom(data) {
+    if (data.tightened) data = { ...data, code: 'BUSY', error: 'CodeLeaf is busy right now, so messages are limited for a moment.' };
+    const [message, retry] = MESSAGES[data.code] || [data.error || 'CodeLeaf AI did not answer. Please try again.', true];
+    return new AssistantError(message, { code: data.code, retry, retryAfter: Math.ceil(Number(data.retryAfter) || 0) });
+  }
+
+  async function* lines(body, alive) {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        alive();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const parts = buffer.split('\n');
+        buffer = parts.pop();
+        for (const part of parts) if (part.trim()) yield JSON.parse(part);
+        if (done) { if (buffer.trim()) yield JSON.parse(buffer); return; }
+      }
+    } finally { reader.cancel().catch(() => {}); }
+  }
+
+  /** `payload`: { message, mode, code, language, filename, selection, history }; `signal` stops the request. */
+  async function ask(payload, { signal, onStep }) {
+    if (payload.code && payload.code.length > MAX_CODE) throw errorFrom({ code: 'PAYLOAD_TOO_LARGE' });
+    if (navigator.onLine === false) throw new AssistantError('You are offline.', { code: 'OFFLINE' });
+    const silence = new AbortController();
+    let timer = 0;
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => silence.abort(), SILENCE_MS); };
+    const stop = () => silence.abort();
+    signal.addEventListener('abort', stop, { once: true });
+    alive();
+    try {
+      const response = await fetch('/api/ai/chat', {
+        method: 'POST',
+        signal: silence.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/x-ndjson, application/json',
+          // Asking the same thing again is a new question, not a repeat of the last request.
+          'Idempotency-Key': window.crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      let result = null;
+      if ((response.headers.get('Content-Type') || '').includes('ndjson') && response.body) {
+        for await (const event of lines(response.body, alive)) {
+          if (event.type === 'progress') onStep(event);
+          else if (event.type === 'result') result = event.data;
+        }
+      } else result = await response.json();
+      if (!result) throw new AssistantError(LOST);
+      if (result.status !== 'ok') throw errorFrom(result);
+      return result;
     } catch (error) {
-      const target = byId('workspace-ai-result');
-      if (target) target.innerHTML = `<div class="workspace-ai-error"><strong>Assistant unavailable</strong><p>${escapeHtml(error.message)}</p></div>`;
-    } finally { setBusy(false); }
-  }
-
-  function applyCorrection() {
-    const corrected = window.__codexaAiCorrection;
-    if (!corrected || typeof editor === 'undefined' || !editor) return;
-    editor.operation(() => editor.setValue(corrected));
-    const target = byId('workspace-ai-result');
-    if (target) {
-      target.insertAdjacentHTML('afterbegin', '<div class="workspace-ai-applied">✓ Change kept in the editor · undo remains available</div>');
-    }
-    const bar = byId('workspace-ai-editor-suggestion');
-    if (bar) {
-      bar.dataset.state = 'applied';
-      bar.querySelector('.workspace-ai-editor-suggestion-text').textContent = 'Change kept in the active editor';
-      bar.querySelector('.workspace-ai-keep').hidden = true;
-      bar.querySelector('.workspace-ai-undo').hidden = false;
+      if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      if (error instanceof AssistantError) throw error;
+      if (navigator.onLine === false) throw new AssistantError('You are offline.', { code: 'OFFLINE' });
+      throw new AssistantError(error instanceof TypeError ? 'Could not reach CodeLeaf. Check your connection.' : LOST);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
     }
   }
 
-  function undoCorrection() {
-    if (typeof editor === 'undefined' || !editor) return;
-    editor.undo();
-    const bar = byId('workspace-ai-editor-suggestion');
-    if (bar) bar.hidden = true;
+  return { ask };
+})();
+
+;
+/* js/features/assistant/chats.js */
+/* CodeLeaf AI: conversations kept in this browser, per account.
+
+   A turn: { text, sent, mode, file, lines, steps: [{ label, detail }], reply, truncated, rejected, change, error,
+   status: working | done | stopped | failed }. `change` is a review change set (see review.js).
+
+   The browser's storage also holds the user's own files, so chats use a fixed, small part of it: when that is
+   full, the two versions of a file behind the oldest changes go first, then the oldest chats. */
+const AssistantChats = (() => {
+  const KEY = 'codeleaf_assistant_chats';
+  const MAX_CHATS = 20;
+  const MAX_TURNS = 40;
+  const MAX_CHANGE = 80000;            // characters of before + after worth keeping for a later look at the diff
+  const MAX_STORED = 1000000;          // characters of all chats together; browsers allow about 5 million per site
+  const HISTORY_TURNS = 6;
+  const HISTORY_CHARS = 2000;
+  let chats = [];
+  let active = null;
+  let account = '';                     // the storage key the chats were read from
+
+  const fresh = () => ({ id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, title: '', at: Date.now(), turns: [] });
+  const storageKey = () => (typeof accountStorageKey === 'function' ? accountStorageKey(KEY) : KEY);
+
+  function load() {
+    account = storageKey();
+    active = fresh();
+    chats = [];
+    sync();
   }
 
-  function initFloatingLauncher() {
-    const button = byId('workspace-ai-launch-floating');
-    if (!button) return;
+  /** A stored chat as it is used on the page. */
+  function unpacked(chat) {
+    chat.turns.forEach(turn => {
+      if (turn.status === 'working') turn.status = 'stopped';
+      if (!turn.change) return;
+      const states = turn.change.states || [];
+      turn.change.hunks = turn.change.before != null
+        ? AssistantDiff.lines(turn.change.before, turn.change.after).map((hunk, index) => ({ ...hunk, state: states[index] || 'dropped' }))
+        : states.map(state => ({ at: 0, del: [], add: [], state: state === 'pending' ? 'dropped' : state }));
+    });
+    return chat;
+  }
+
+  /** Take over what other tabs of this account have stored, added or deleted since. */
+  function sync() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(account)); } catch (_) { /* unavailable */ }
+    if (!Array.isArray(saved)) return;
+    const mine = new Map(chats.map(chat => [chat.id, chat]));
+    chats = saved.filter(chat => chat && Array.isArray(chat.turns) && chat.turns.length).map(chat => {
+      const own = chat.id === active.id ? active : mine.get(chat.id);
+      return own && (own === active || own.at >= chat.at) ? own : unpacked(chat);
+    });
+  }
+
+  function packed(turn) {
+    if (!turn.change) return turn;
+    const { hunks, ...rest } = turn.change;
+    return { ...turn, change: { ...rest, before: null, after: null, states: (hunks || []).map(hunk => hunk.state) } };
+  }
+
+  /** The newest `count` chats within the room there is: all their text first, then the versions behind the changes. */
+  function stored(count) {
+    let room = MAX_STORED;
+    const kept = [];
+    for (const chat of chats.slice(0, count)) {
+      const turns = chat.turns.map(packed);
+      room -= JSON.stringify(turns).length;
+      if (room < 0 && kept.length) break;
+      kept.push({ ...chat, turns });
+    }
+    kept.forEach((chat, index) => {
+      for (let at = chat.turns.length - 1; at >= 0; at -= 1) {
+        const { change } = chats[index].turns[at];
+        if (!change || change.before == null || change.before.length + change.after.length > MAX_CHANGE) continue;
+        room -= JSON.stringify([change.before, change.after]).length;
+        if (room < 0) return;
+        Object.assign(chat.turns[at].change, { before: change.before, after: change.after });
+      }
+    });
+    return kept;
+  }
+
+  function write() {
+    let count = chats.length;
+    do {
+      try {
+        localStorage.setItem(account, JSON.stringify(stored(count)));
+        return;
+      } catch (_) { count -= 1; }        // storage full: keep fewer conversations
+    } while (count > 0);
+  }
+
+  function save() {
+    sync();
+    if (active.turns.length) {
+      active.at = Date.now();
+      active.turns = active.turns.slice(-MAX_TURNS);
+      chats = [active, ...chats.filter(chat => chat !== active)].slice(0, MAX_CHATS);
+    }
+    if (chats.length) write();
+  }
+
+  function remove(chat) {
+    sync();
+    chats = chats.filter(item => item.id !== chat.id);
+    if (active === chat) active = fresh();
+    write();
+  }
+
+  /** Give the storage of all chats back, for the user's own files. False when there was nothing to give. */
+  function makeRoom() {
+    const keys = Object.keys(localStorage).filter(key => key.startsWith(KEY));
+    keys.forEach(key => localStorage.removeItem(key));
+    return keys.length > 0;
+  }
+
+  function outcome(change) {
+    const count = state => (change.hunks || []).filter(hunk => hunk.state === state).length;
+    return `[You proposed changes to ${change.name}: ${count('kept')} kept, ${count('undone') + count('dropped')} not kept, ${count('pending')} undecided]`;
+  }
+
+  /** The turns before `turn`, short enough to send along as context. */
+  function history(turn) {
+    const before = active.turns.slice(0, active.turns.indexOf(turn)).filter(item => item.status === 'done').slice(-HISTORY_TURNS);
+    return before.flatMap(item => [
+      { role: 'user', text: item.sent.slice(0, HISTORY_CHARS) },
+      { role: 'assistant', text: `${item.reply}${item.change ? `\n${outcome(item.change)}` : ''}`.trim().slice(-HISTORY_CHARS) },
+    ]).filter(item => item.text);
+  }
+
+  return {
+    load, save, sync, remove, history, makeRoom,
+    get isCurrent() { return account === storageKey(); },       // false once somebody else has signed in or out
+    get active() { return active; },
+    get all() { return chats; },
+    open(chat) { active = chat; },
+    startNew() { active = fresh(); },
+  };
+})();
+
+;
+/* js/features/ai_assistant.js */
+/* CodeLeaf AI: the assistant panel. The conversation, the composer and the launcher live here; diffs,
+   review in the editor, Markdown, storage and the request are in assistant/*.js. */
+const WorkspaceAIAssistant = (() => {
+  const MODE_KEY = 'codeleaf-ai-mode';
+  const WIDTH_KEY = 'codexa-ai-panel-width';
+  const LAUNCHER_KEY = 'codeleaf-ai-launcher-position';
+  const OVERLAY_WIDTH = 900;            // up to this window width the panel covers the editor
+  const COMMANDS = [
+    { name: 'review', mode: 'ask', hint: 'Find bugs and risky code', prompt: 'Review this code: list real bugs and risky spots first, most important first, then at most two improvements.' },
+    { name: 'explain', mode: 'ask', hint: 'Explain how it works', prompt: 'Explain what this code does and how it works, step by step, for a student.' },
+    { name: 'fix', mode: 'edit', hint: 'Fix the bugs as a diff', prompt: 'Find and fix the bugs in this code.' },
+    { name: 'optimize', mode: 'edit', hint: 'Make it faster or simpler, as a diff', prompt: 'Improve the performance and clarity of this code without changing what it does.' },
+  ];
+  const ICONS = {
+    stop: 'M4.5 4.5h7v7h-7z', send: 'M8 13V3.5M3.8 7.7L8 3.5l4.2 4.2', close: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+    trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5', copy: 'M5.5 5.5h7v7h-7zM10.5 5.5v-2h-7v7h2',
+    retry: 'M12.5 8a4.5 4.5 0 1 1-1.4-3.3M12.5 2.5v2.6H9.9', diff: 'M2.5 3h11v10h-11zM8 3v10',
+  };
+
+  const byId = id => document.getElementById(id);
+  const { element } = AssistantMarkdown;
+  const { button, icon } = AssistantReview;
+  const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+  let running = null;                   // { turn, controller, started, label, timer, frame } while an answer is on its way
+  let mode = 'edit';
+  let contextOff = '';                  // path the user took out of the context
+  let selectionOff = false;             // the current selection is not used as context
+  let menuIndex = 0;
+  let pinned = true;                    // the transcript follows new text while its end is in view
+  const views = new Map();              // turn -> its node
+
+  // Context ------------------------------------------------------------------------------------
+  // Every full-screen exam page is an .exam-overlay; the dialog for joining a meeting is one too.
+  const overlayVisible = selector => [...document.querySelectorAll(selector)].some(node => !node.hidden && getComputedStyle(node).display !== 'none');
+  const examVisible = () => overlayVisible('.exam-overlay:not(#meeting-modal)');
+
+  /** What the next message is about: the open file, and the selected lines when there are any. */
+  function context() {
+    if (typeof editor === 'undefined' || !editor || typeof S === 'undefined' || !S.activeFile) return null;
+    const path = S.activeFile;
+    if (typeof getWorkspacePreviewKind === 'function' && getWorkspacePreviewKind(path)) return null;
+    const readOnly = Boolean(editor.getOption('readOnly'));
+    // While following someone's shared workspace the editor holds their file, not the active one.
+    const shared = readOnly && document.body.classList.contains('meeting-editor-following');
+    const name = shared ? 'Shared file' : path.split('/').pop();
+    let lines = null;
+    if (!AssistantReview.inNotebook() && editor.somethingSelected()) {
+      const from = editor.getCursor('from');
+      const to = editor.getCursor('to');
+      const last = to.ch === 0 && to.line > from.line ? to.line - 1 : to.line;
+      if (editor.getSelection().trim()) lines = { startLine: from.line + 1, endLine: last + 1 };
+    }
+    return { path, name, lines, readOnly, language: typeof getWorkspaceLanguage === 'function' ? getWorkspaceLanguage() : 'text' };
+  }
+
+  const canEdit = ctx => Boolean(ctx && !ctx.readOnly);
+  const effectiveMode = ctx => (mode === 'edit' && canEdit(ctx) ? 'edit' : 'ask');
+
+  function renderContext() {
+    const box = byId('asst-context');
+    if (!box) return;
+    const ctx = context();
+    const editing = effectiveMode(ctx) === 'edit';
+    if (!ctx || (contextOff && contextOff !== ctx.path)) contextOff = '';
+    if (!ctx || !ctx.lines) selectionOff = false;
+    box.replaceChildren();
+    if (!ctx) box.append(element('span', 'asst-chip is-none', 'No file open'));
+    else if (contextOff && !editing) {
+      box.append(button(`Add ${ctx.name}`, 'Let the assistant read this file', 'asst-chip is-add', () => { contextOff = ''; renderContext(); focusInput(); }));
+    } else {
+      const lines = ctx.lines && !selectionOff ? ctx.lines : null;
+      const label = lines ? `${ctx.name}:${lines.startLine}${lines.endLine > lines.startLine ? `\u2013${lines.endLine}` : ''}` : ctx.name;
+      const chip = element('span', 'asst-chip', element('span', 'asst-chip-name', label));
+      chip.title = lines ? `${ctx.path}, selected lines` : ctx.path;
+      if (lines || !editing) {
+        chip.append(button(icon(ICONS.close), lines ? 'Use the whole file instead of the selection' : 'Do not send this file', 'asst-chip-x', () => {
+          if (lines) selectionOff = true; else contextOff = ctx.path;
+          renderContext();
+          focusInput();
+        }));
+      }
+      box.append(chip);
+    }
+    const input = byId('asst-input');
+    if (input) input.placeholder = editing ? 'Describe a change to this file' : ctx && !contextOff ? 'Ask about this file' : 'Ask a programming question';
+    ['ask', 'edit'].forEach(value => {
+      const choice = byId(`asst-mode-${value}`);
+      if (!choice) return;
+      choice.setAttribute('aria-pressed', String(effectiveMode(ctx) === value));
+      if (value !== 'edit') return;
+      choice.disabled = Boolean(ctx) && !canEdit(ctx);
+      choice.title = choice.disabled ? 'This file is read-only' : 'Proposes changes to the file as a diff. Your code changes only when you keep them.';
+    });
+  }
+
+  function setMode(value) {
+    mode = value;
+    try { localStorage.setItem(MODE_KEY, value); } catch (_) { /* private browsing */ }
+    renderContext();
+    focusInput();
+  }
+
+  /** A file or folder has a new path: questions about it, and changes proposed for it, belong to that one now. */
+  function fileRenamed(from, to) {
+    const isMoved = path => path === from || String(path || '').startsWith(`${from}/`);
+    const moved = path => `${to}${path.slice(from.length)}`;
+    const nameOf = path => path.split('/').pop();
+    AssistantChats.sync();
+    const turns = [...new Set([...AssistantChats.all, AssistantChats.active])].flatMap(chat => chat.turns);
+    turns.filter(turn => isMoved(turn.path)).forEach(turn => { turn.path = moved(turn.path); turn.file = nameOf(turn.path); });
+    new Set([...AssistantReview.sets, ...turns.map(turn => turn.change)]).forEach(set => {
+      if (set && isMoved(set.path)) { set.path = moved(set.path); set.name = nameOf(set.path); }
+    });
+    AssistantReview.rekey();
+    AssistantChats.save();
+    AssistantChats.active.turns.forEach(renderTurn);
+  }
+
+  function syncContext() {
+    if (AssistantDiffView.isOpen()) AssistantDiffView.close();
+    renderContext();
+    if (!AssistantChats.active.turns.length) renderTranscript();
+  }
+
+  // Panel --------------------------------------------------------------------------------------
+  const panel = () => byId('workspace-ai-panel');
+  const resizer = () => byId('workspace-ai-resizer');
+  const launcher = () => byId('workspace-ai-launch-floating');
+  const isOpen = () => Boolean(panel() && !panel().hidden);
+  const coversEditor = () => window.innerWidth <= OVERLAY_WIDTH;
+
+  function setOpen(value) {
+    const node = panel();
+    if (!node || (value && examVisible())) return;
+    node.hidden = !value;
+    node.parentElement?.classList.toggle('workspace-ai-open', value);
+    if (resizer()) resizer().hidden = !value;
+    launcher()?.setAttribute('aria-expanded', String(value));
+    syncLauncherVisibility();
+    if (value) {
+      restoreWidth();
+      renderHead();
+      renderContext();
+      renderTranscript();
+      focusInput();
+    } else {
+      closeMenus();
+      if (node.contains(document.activeElement)) launcher()?.focus();
+    }
+    if (typeof editor !== 'undefined' && editor) editor.refresh();
+  }
+
+  function syncLauncherVisibility() {
+    const node = launcher();
+    if (!node) return;
+    const exam = examVisible();
+    if (exam) { stop(); if (isOpen()) setOpen(false); }          // no assistant in exams
+    const auth = byId('auth-overlay');
+    node.hidden = overlayVisible('.exam-overlay') || isOpen() || Boolean(byId('intro-panel')?.classList.contains('active')) || Boolean(auth && !auth.hidden);
+  }
+
+  function setWidth(width) {
+    const host = byId('editor-inspector');
+    const room = host && host.clientWidth ? host.clientWidth - 280 : 640;
+    const value = Math.round(Math.max(300, Math.min(640, Math.max(300, room), width)));
+    panel()?.style.setProperty('--asst-width', `${value}px`);
+    return value;
+  }
+
+  function restoreWidth() {
+    let saved = 0;
+    try { saved = Number(localStorage.getItem(WIDTH_KEY)); } catch (_) { /* unavailable */ }
+    setWidth(saved >= 300 ? saved : 380);
+  }
+
+  function startResize(event) {
+    const host = byId('editor-inspector');
+    if (!host) return;
+    event.preventDefault();
+    let width = 0;
+    const move = moved => { width = setWidth(host.getBoundingClientRect().right - moved.clientX); };
+    const end = () => {
+      document.removeEventListener('pointermove', move);
+      document.body.classList.remove('workspace-ai-resizing');
+      if (width) try { localStorage.setItem(WIDTH_KEY, String(width)); } catch (_) { /* unavailable */ }
+      if (typeof editor !== 'undefined' && editor) editor.refresh();
+    };
+    document.body.classList.add('workspace-ai-resizing');
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', end, { once: true });
+  }
+
+  function resizeByKey(event) {
+    const step = { ArrowLeft: 24, ArrowRight: -24 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const width = setWidth(panel().offsetWidth + step);
+    try { localStorage.setItem(WIDTH_KEY, String(width)); } catch (_) { /* unavailable */ }
+    editor?.refresh();
+  }
+
+  function renderHead() {
+    const title = byId('asst-title');
+    if (title) { title.textContent = AssistantChats.active.title || 'New chat'; title.title = title.textContent; }
+  }
+
+  // Conversations ------------------------------------------------------------------------------
+  function newChat() {
+    stop();
+    AssistantChats.startNew();
+    closeMenus();
+    showChat();
+    focusInput();
+  }
+
+  function showChat() {
+    views.clear();
+    pinned = true;
+    renderHead();
+    renderTranscript();
+  }
+
+  function age(time) {
+    const minutes = Math.round((Date.now() - time) / 60000);
+    if (minutes < 1) return 'now';
+    if (minutes < 60) return `${minutes} min`;
+    if (minutes < 1440) return `${Math.round(minutes / 60)} h`;
+    return new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  }
+
+  function toggleHistory() {
+    const menu = byId('asst-history');
+    if (!menu) return;
+    if (!menu.hidden) { closeMenus(); return; }
+    renderHistory();
+    menu.hidden = false;
+    byId('asst-history-button')?.setAttribute('aria-expanded', 'true');
+    (menu.querySelector('button') || menu).focus();
+  }
+
+  function renderHistory() {
+    const menu = byId('asst-history');
+    AssistantChats.sync();
+    menu.replaceChildren();
+    if (!AssistantChats.all.length) menu.append(element('p', 'asst-menu-empty', 'Chats from this browser appear here.'));
+    AssistantChats.all.forEach(chat => {
+      const open = button('', chat.title, 'asst-menu-main', () => { stop(); AssistantChats.open(chat); closeMenus(); showChat(); focusInput(); });
+      open.append(element('span', 'asst-menu-name', chat.title), element('span', 'asst-menu-note', age(chat.at)));
+      if (chat === AssistantChats.active) open.setAttribute('aria-current', 'true');
+      menu.append(element('div', 'asst-menu-row', open, button(icon(ICONS.trash), `Delete "${chat.title}"`, 'asst-iconbtn', () => {
+        if (chat === AssistantChats.active) stop();
+        const wasActive = chat === AssistantChats.active;
+        AssistantChats.remove(chat);
+        if (wasActive) showChat();
+        renderHistory();
+        (menu.querySelector('button') || byId('asst-history-button')).focus();
+      })));
+    });
+  }
+
+  function closeMenus() {
+    ['asst-history', 'asst-commands'].forEach(id => { const menu = byId(id); if (menu) menu.hidden = true; });
+    byId('asst-history-button')?.setAttribute('aria-expanded', 'false');
+  }
+
+  // Transcript ---------------------------------------------------------------------------------
+  function renderTranscript() {
+    const log = byId('asst-log');
+    if (!log) return;
+    const { turns } = AssistantChats.active;
+    if (!turns.length) { log.replaceChildren(emptyState()); return; }
+    log.replaceChildren(...turns.map(turn => {
+      if (!views.has(turn)) { views.set(turn, element('article', 'asst-turn')); renderTurn(turn); }
+      return views.get(turn);
+    }));
+    follow();
+  }
+
+  function emptyState() {
+    const ctx = context();
+    const list = element('div', 'asst-starters');
+    COMMANDS.forEach(command => {
+      const start = button('', `/${command.name}`, 'asst-starter', () => send(`/${command.name}`));
+      start.append(element('span', 'asst-starter-name', command.name[0].toUpperCase() + command.name.slice(1)), element('span', 'asst-starter-hint', command.hint));
+      start.disabled = !ctx || (command.mode === 'edit' && !canEdit(ctx));
+      list.append(start);
+    });
+    return element('div', 'asst-empty',
+      element('h3', '', ctx ? 'What should we do with this file?' : 'Ask a programming question'),
+      element('p', '', ctx ? 'Changes are shown in the editor as a diff. You decide which ones to keep.' : 'Open a file to get help with your own code.'),
+      list);
+  }
+
+  function step(text, detail, state = 'done') {
+    return element('div', `asst-step is-${state}`, element('span', 'asst-step-text', text, detail ? element('span', 'asst-step-detail', detail) : null));
+  }
+
+  function renderTurn(turn) {
+    const node = views.get(turn);
+    if (!node) return;
+    const about = turn.lines ? element('span', 'asst-user-file', `${turn.file}:${turn.lines}`) : null;
+    const parts = [element('div', 'asst-user', element('div', 'asst-user-text', turn.text), about)];
+    turn.steps.forEach(item => parts.push(step(item.label, item.detail)));
+    if (turn.reply) {
+      const answer = element('div', 'asst-answer');
+      answer.append(AssistantMarkdown.render(turn.reply));
+      parts.push(answer);
+    }
+    if (turn.change) parts.push(changeCard(turn));
+    if (turn.truncated) parts.push(note('The answer was cut short. Ask for a smaller part to get all of it.'));
+    (turn.rejected || []).length && parts.push(note(turn.rejected.length === 1
+      ? `One change was left out because ${turn.rejected[0]}.`
+      : `${turn.rejected.length} changes were left out because they did not match the file.`));
+    if (turn.status === 'working') parts.push(workingLine(turn));
+    if (turn.status === 'stopped') parts.push(note('Stopped.'));
+    if (turn.error) parts.push(errorLine(turn));
+    if (turn.status === 'done' || turn.status === 'stopped') parts.push(actions(turn));
+    node.replaceChildren(...parts);
+  }
+
+  const note = text => element('p', 'asst-note', text);
+
+  function actions(turn) {
+    const row = element('div', 'asst-actions');
+    if (turn.reply) row.append(button(icon(ICONS.copy), 'Copy the answer', 'asst-iconbtn', () => copy(turn.reply, row.firstElementChild)));
+    if (turn === AssistantChats.active.turns.at(-1)) row.append(button(icon(ICONS.retry), 'Ask again', 'asst-iconbtn', () => retry(turn)));
+    return row;
+  }
+
+  function changeCard(turn) {
+    const { change } = turn;
+    const hunks = change.hunks || [];
+    const count = state => hunks.filter(hunk => hunk.state === state).length;
+    const waiting = count('pending');
+    const name = element('span', 'asst-change-file', change.name);
+    const jump = button('', waiting ? 'Show the change in the editor' : 'Open the file', 'asst-change-open', () => showChange(change));
+    jump.append('Edited ', name, element('span', 'asst-add', `+${change.add}`), element('span', 'asst-del', `\u2212${change.del}`));
+    const line = element('div', 'asst-change-line', jump);
+    if (change.before != null) line.append(button(icon(ICONS.diff), 'Compare both versions', 'asst-iconbtn', () => compare(change)));
+    const card = element('div', `asst-change${waiting ? ' is-waiting' : ''}`, line);
+    if (waiting) {
+      card.append(element('div', 'asst-change-foot', element('span', '', `${waiting} to review`), element('span', 'asst-space'),
+        button(waiting === 1 ? 'Undo' : 'Undo all', 'Leave your code as it is', 'ide-btn ide-btn-quiet', () => decide(change, 'undone')),
+        button(waiting === 1 ? 'Keep' : 'Keep all', 'Put the changes in your file', 'ide-btn ide-btn-primary', () => decide(change, 'kept'))));
+    } else {
+      const parts = [['kept', 'kept'], ['undone', 'undone'], ['dropped', 'out of date']].filter(([state]) => count(state))
+        .map(([state, word]) => ({ one: count(state) === hunks.length, state, text: `${count(state)} ${word}` }));
+      const all = parts.length === 1 ? { kept: 'Kept', undone: 'Undone', dropped: 'Out of date: the code has changed since' }[parts[0].state] : parts.map(part => part.text).join(', ');
+      if (all) card.append(element('div', 'asst-change-foot', element('span', '', all)));
+    }
+    return card;
+  }
+
+  function uncover() {
+    if (coversEditor()) setOpen(false);
+  }
+
+  /** While the editor shows someone's shared workspace, the own files cannot be reviewed in it. */
+  function followingSomeone() {
+    const following = document.body.classList.contains('meeting-editor-following') && Boolean(editor.getOption('readOnly'));
+    if (following) notify('Return to your workspace to review this change.');
+    return following;
+  }
+
+  function showChange(change) {
+    if (followingSomeone()) return;
+    if ((change.hunks || []).some(hunk => hunk.state === 'pending') && AssistantReview.resume(change)) {
+      uncover();
+      if (AssistantReview.inNotebook()) AssistantDiffView.open(change);
+      else { AssistantDiffView.close(); AssistantReview.goTo(change.hunks.find(hunk => hunk.state === 'pending')); }
+    } else if (AssistantReview.textOf(change.path) !== null) {
+      if (AssistantReview.activePath() !== change.path) openFileInTab(change.path);
+      uncover();
+    } else notify(`${change.name} is not in the workspace any more.`);
+  }
+
+  function compare(change) {
+    if (AssistantDiffView.shows(change)) { AssistantDiffView.close(); return; }
+    if ((change.hunks || []).some(hunk => hunk.state === 'pending')) AssistantReview.resume(change);
+    uncover();
+    AssistantDiffView.open(change);
+  }
+
+  function decide(change, state) {
+    if (followingSomeone()) return;
+    if (!AssistantReview.resume(change)) { notify(`${change.name} is not in the workspace any more.`); return; }
+    AssistantReview.decideAll(change, state);
+  }
+
+  /** The line that shows what is happening right now, with the time since the question was sent. */
+  function workingLine(turn) {
+    const line = step(running?.label || 'Sending', '', 'working');
+    line.append(element('span', 'asst-elapsed', elapsed()));
+    line.dataset.turn = 'working';
+    return line;
+  }
+
+  const elapsed = () => (running ? `${Math.floor((Date.now() - running.started) / 1000)}s` : '');
+
+  function errorLine(turn) {
+    const { error } = turn;
+    const text = element('span', 'asst-error-text', error.message);
+    const line = element('div', 'asst-error', text);
+    if (!error.retry) return line;
+    const again = button('Retry', 'Ask again', 'asst-link', () => retry(turn));
+    const tick = () => {
+      const left = Math.ceil((error.until - Date.now()) / 1000);
+      again.disabled = left > 0;
+      again.textContent = left > 0 ? `Retry in ${left}s` : 'Retry';
+      if (left > 0) setTimeout(() => again.isConnected && tick(), 500);
+    };
+    line.append(again);
+    tick();
+    return line;
+  }
+
+  function follow() {
+    const log = byId('asst-log');
+    if (log && pinned) log.scrollTop = log.scrollHeight;
+  }
+
+  /** A short notice under the composer; `quiet` ones are for screen readers only. */
+  function notify(text, quiet = false) {
+    const status = byId('asst-status');
+    if (!status) return;
+    status.textContent = text;
+    status.classList.toggle('is-quiet', quiet);
+    clearTimeout(notify.timer);
+    notify.timer = setTimeout(() => { status.textContent = ''; }, 4000);
+  }
+
+  async function copy(text, target) {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (target.classList.contains('asst-link')) { target.textContent = 'Copied'; setTimeout(() => { target.textContent = 'Copy'; }, 1500); }
+      else notify('Copied.');
+    } catch (_) { notify('Copying is blocked in this browser.'); }
+  }
+
+  // Asking ---------------------------------------------------------------------------------------
+  function parseCommand(text) {
+    const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text);
+    const command = match && COMMANDS.find(item => item.name === match[1].toLowerCase());
+    return command ? { command, rest: (match[2] || '').trim() } : null;
+  }
+
+  function send(value) {
+    const input = byId('asst-input');
+    const text = (value ?? input?.value ?? '').trim();
+    if (running || !text || examVisible()) return;
+    const ctx = context();
+    const parsed = parseCommand(text);
+    const wanted = parsed ? parsed.command.mode : mode;
+    const turnMode = wanted === 'edit' && canEdit(ctx) ? 'edit' : 'ask';
+    const useFile = Boolean(ctx) && (turnMode === 'edit' || Boolean(parsed) || !contextOff);
+    const lines = useFile && ctx.lines && !selectionOff ? ctx.lines : null;
+    const turn = {
+      text, mode: turnMode, steps: [], reply: '', status: 'working',
+      sent: parsed ? `${parsed.command.prompt}${parsed.rest ? ` ${parsed.rest}` : ''}` : text,
+      file: useFile ? ctx.name : '', path: useFile ? ctx.path : '',
+      lines: lines ? `${lines.startLine}${lines.endLine > lines.startLine ? `\u2013${lines.endLine}` : ''}` : '',
+    };
+    const chat = AssistantChats.active;
+    if (!chat.title) chat.title = text.replace(/\s+/g, ' ').slice(0, 60);
+    chat.turns.push(turn);
+    if (input && value === undefined) { input.value = ''; grow(); }
+    pinned = true;
+    renderHead();
+    run(turn, useFile ? { ...ctx, lines, code: editor.getValue(), cmMode: editor.getOption('mode') } : null);
+  }
+
+  /** Ask the last question again, about the file as it is now. */
+  function retry(turn) {
+    if (running) return;
+    const chat = AssistantChats.active;
+    if (turn.path && AssistantReview.activePath() !== turn.path) {
+      if (AssistantReview.textOf(turn.path) === null) { notify(`${turn.file} is not in the workspace any more.`); return; }
+      openFileInTab(turn.path);
+    }
+    chat.turns = chat.turns.filter(item => item !== turn);
+    views.delete(turn);
+    if (turn.change) {
+      if (AssistantDiffView.shows(turn.change)) AssistantDiffView.close();
+      AssistantReview.withdraw(turn.change);
+    }
+    const previous = mode;
+    mode = turn.mode;
+    send(turn.text);
+    mode = previous;
+    renderContext();
+  }
+
+  async function run(turn, file) {
+    const controller = new AbortController();
+    const chat = AssistantChats.active;
+    running = { turn, controller, started: Date.now(), label: 'Sending', timer: 0, frame: 0 };
+    const mine = running;
+    mine.timer = setInterval(() => {
+      const clock = views.get(turn)?.querySelector('.asst-elapsed');
+      if (clock) clock.textContent = elapsed();
+    }, 1000);
+    AssistantChats.save();                // so the question is not lost when the answer never comes
+    renderComposer();
+    renderTranscript();
+    let text = '';
+    const draw = () => {
+      if (mine.frame) return;
+      mine.frame = requestAnimationFrame(() => { mine.frame = 0; if (turn.status === 'working') { turn.reply = text.trim(); renderTurn(turn); follow(); } });
+    };
+    try {
+      const answer = await AssistantClient.ask({
+        message: turn.sent, mode: turn.mode, history: AssistantChats.history(turn),
+        code: file ? file.code : null, language: file ? file.language : 'text', filename: file ? file.name : '',
+        selection: file && file.lines ? file.lines : null,
+      }, {
+        signal: controller.signal,
+        onStep(event) {
+          if (event.stage === 'read') turn.steps = [{ label: event.label, detail: event.detail }];
+          else if (event.stage === 'reply') text += event.detail;
+          else if (event.stage === 'restart') text = '';
+          if (event.stage !== 'read') mine.label = event.label;
+          draw();
+        },
+      });
+      cancelAnimationFrame(mine.frame);
+      turn.reply = answer.reply;
+      turn.truncated = answer.truncated;
+      turn.rejected = answer.rejected;
+      turn.status = 'done';
+      if (answer.applied && file) propose(turn, file, answer.code);
+      else if (turn.mode === 'edit' && !answer.rejected.length && !answer.truncated) turn.steps.push({ label: `No changes to ${file.name}`, detail: '' });
+      notify('CodeLeaf AI answered.', true);
+    } catch (error) {
+      turn.reply = text.trim();
+      if (error.name === 'AbortError') turn.status = 'stopped';
+      else {
+        turn.status = 'failed';
+        turn.error = { message: turn.reply ? 'The answer stopped early.' : error.message, retry: error.retry !== false, until: Date.now() + (error.retryAfter || 0) * 1000 };
+      }
+    } finally {
+      clearInterval(mine.timer);
+      cancelAnimationFrame(mine.frame);
+      if (running === mine) running = null;
+      AssistantChats.save();
+      if (chat === AssistantChats.active) { renderTurn(turn); follow(); }
+      renderComposer();
+    }
+  }
+
+  function propose(turn, file, answer) {
+    const code = !file.code && answer && !answer.endsWith('\n') ? `${answer}\n` : answer;
+    const hunks = AssistantDiff.lines(file.code, code).map(hunk => ({ ...hunk, state: 'pending' }));
+    if (!hunks.length) { turn.steps.push({ label: `No changes to ${file.name}`, detail: '' }); return; }
+    turn.change = {
+      path: turn.path, name: turn.file, language: file.language, mode: file.cmMode,
+      before: file.code, after: code, hunks, ...AssistantDiff.count(hunks),
+    };
+    AssistantReview.start(turn.change);
+    if (!AssistantReview.isShown(turn.change) || coversEditor()) return;    // another tab is open, or the panel hides the editor
+    if (AssistantReview.inNotebook()) AssistantDiffView.open(turn.change);
+    else AssistantReview.goTo(hunks[0]);
+    focusInput();
+  }
+
+  function stop() {
+    if (running) running.controller.abort();
+  }
+
+  // Composer ---------------------------------------------------------------------------------------
+  function focusInput() {
+    const input = byId('asst-input');
+    if (input && isOpen()) input.focus({ preventScroll: true });
+  }
+
+  function grow() {
+    const input = byId('asst-input');
+    if (!input) return;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 200)}px`;
+    renderComposer();
+  }
+
+  function renderComposer() {
+    const action = byId('asst-send');
+    if (!action) return;
+    const busy = Boolean(running);
+    if (action.dataset.busy !== String(busy)) {
+      action.dataset.busy = String(busy);
+      action.replaceChildren(icon(busy ? ICONS.stop : ICONS.send));
+      action.title = busy ? 'Stop (Esc)' : 'Send (Enter)';
+      action.setAttribute('aria-label', busy ? 'Stop' : 'Send');
+    }
+    action.disabled = !busy && !byId('asst-input').value.trim();
+  }
+
+  function commandMatches() {
+    const match = /^\/([a-z]*)$/i.exec(byId('asst-input').value);
+    return match ? COMMANDS.filter(command => command.name.startsWith(match[1].toLowerCase())) : [];
+  }
+
+  function renderCommands() {
+    const menu = byId('asst-commands');
+    const matches = commandMatches();
+    const input = byId('asst-input');
+    menu.hidden = !matches.length;
+    input.setAttribute('aria-expanded', String(!menu.hidden));
+    if (menu.hidden) { input.removeAttribute('aria-activedescendant'); return; }
+    menuIndex = Math.min(menuIndex, matches.length - 1);
+    menu.replaceChildren(...matches.map((command, index) => {
+      const row = element('div', 'asst-command', element('span', 'asst-command-name', `/${command.name}`), element('span', 'asst-menu-note', command.hint));
+      row.id = `asst-command-${command.name}`;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(index === menuIndex));
+      row.addEventListener('mousedown', event => { event.preventDefault(); pickCommand(command); });
+      return row;
+    }));
+    input.setAttribute('aria-activedescendant', `asst-command-${matches[menuIndex].name}`);
+  }
+
+  function pickCommand(command) {
+    const input = byId('asst-input');
+    input.value = `/${command.name} `;
+    closeMenus();
+    grow();
+    input.focus();
+  }
+
+  function onInputKey(event) {
+    const menu = byId('asst-commands');
+    const matches = menu.hidden ? [] : commandMatches();
+    if (matches.length) {
+      const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (move) { event.preventDefault(); menuIndex = (menuIndex + move + matches.length) % matches.length; renderCommands(); return; }
+      if (event.key === 'Tab') { event.preventDefault(); pickCommand(matches[menuIndex]); return; }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenus(); return; }
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        byId('asst-input').value = `/${matches[menuIndex].name}`;
+        closeMenus();
+        send();
+        return;
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+  }
+
+  // Launcher ---------------------------------------------------------------------------------------
+  function placeLauncher(left, top) {
+    const node = launcher();
+    node.style.left = `${Math.min(window.innerWidth - node.offsetWidth - 6, Math.max(6, left))}px`;
+    node.style.top = `${Math.min(window.innerHeight - node.offsetHeight - 6, Math.max(6, top))}px`;
+    node.style.right = 'auto';
+    node.style.bottom = 'auto';
+  }
+
+  function initLauncher() {
+    const node = launcher();
+    if (!node) return;
+    const restore = () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(LAUNCHER_KEY) || 'null');
+        if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) placeLauncher(saved.left, saved.top);
+      } catch (_) { /* unavailable */ }
+    };
     let drag = null;
     let moved = false;
-    try {
-      const saved = JSON.parse(localStorage.getItem('codeleaf-ai-launcher-position') || 'null');
-      if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
-        button.style.left = `${saved.left}px`;
-        button.style.top = `${saved.top}px`;
-        button.style.right = 'auto';
-        button.style.bottom = 'auto';
-      }
-    } catch (_) {}
-    button.addEventListener('pointerdown', event => {
+    restore();
+    window.addEventListener('resize', restore);
+    node.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
-      const rect = button.getBoundingClientRect();
-      drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, left: rect.left, top: rect.top };
+      const box = node.getBoundingClientRect();
+      drag = { id: event.pointerId, x: event.clientX - box.left, y: event.clientY - box.top, startX: event.clientX, startY: event.clientY };
       moved = false;
-      button.setPointerCapture?.(event.pointerId);
+      node.setPointerCapture?.(event.pointerId);
     });
-    button.addEventListener('pointermove', event => {
-      if (!drag || event.pointerId !== drag.pointerId) return;
-      const dx = event.clientX - drag.startX;
-      const dy = event.clientY - drag.startY;
-      if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
-      if (!moved) return;
-      const maxLeft = Math.max(8, window.innerWidth - button.offsetWidth - 8);
-      const maxTop = Math.max(8, window.innerHeight - button.offsetHeight - 8);
-      button.style.left = `${Math.min(maxLeft, Math.max(8, drag.left + dx))}px`;
-      button.style.top = `${Math.min(maxTop, Math.max(8, drag.top + dy))}px`;
-      button.style.right = 'auto';
-      button.style.bottom = 'auto';
+    node.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      if (Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY) > 4) moved = true;
+      if (moved) placeLauncher(event.clientX - drag.x, event.clientY - drag.y);
     });
-    button.addEventListener('pointerup', event => {
-      if (!drag || event.pointerId !== drag.pointerId) return;
-      if (moved) {
-        try { localStorage.setItem('codeleaf-ai-launcher-position', JSON.stringify({ left: button.offsetLeft, top: button.offsetTop })); } catch (_) {}
-      }
+    node.addEventListener('pointerup', () => {
+      if (drag && moved) try { localStorage.setItem(LAUNCHER_KEY, JSON.stringify({ left: node.offsetLeft, top: node.offsetTop })); } catch (_) { /* unavailable */ }
       drag = null;
     });
-    button.addEventListener('click', event => {
+    node.addEventListener('click', event => {
       if (moved) { event.preventDefault(); event.stopPropagation(); moved = false; }
     }, true);
   }
 
-  window.addEventListener('DOMContentLoaded', () => {
-    resizer()?.addEventListener('pointerdown', startResize);
-    restorePanelWidth();
-    initFloatingLauncher();
-    syncAutofillButton();
-    syncLauncherVisibility();
-    const visibilityObserver = new MutationObserver(syncLauncherVisibility);
-    ['intro-panel', 'auth-overlay', 'exam-role-panel', 'exam-mentor-create-panel', 'exam-mentor-dash-panel', 'exam-student-join-panel', 'exam-student-wait-panel', 'exam-student-exam-panel', 'exam-thankyou-panel', 'exam-student-kicked-panel'].forEach(id => {
-      const target = byId(id);
-      if (target) visibilityObserver.observe(target, { attributes: true, attributeFilter: ['class', 'hidden'] });
+  // Start -------------------------------------------------------------------------------------------
+  function init() {
+    if (!panel()) return;
+    try { if (localStorage.getItem(MODE_KEY) === 'ask') mode = 'ask'; } catch (_) { /* unavailable */ }
+    AssistantChats.load();
+    AssistantReview.init();
+    AssistantReview.onUpdate(set => {
+      const turn = AssistantChats.active.turns.find(item => item.change === set);
+      if (turn) renderTurn(turn);
+      AssistantChats.save();
+      if (AssistantDiffView.shows(set) && AssistantReview.inNotebook() && !set.hunks.some(hunk => hunk.state === 'pending')) AssistantDiffView.close();
     });
-    byId('workspace-ai-request')?.addEventListener('keydown', event => {
-      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); ask(); }
+    window.addEventListener('codeleaf:auth-changed', () => {
+      if (AssistantChats.isCurrent) return;           // the same person: a saved profile, for one
+      stop();
+      AssistantChats.load();
+      showChat();
     });
-  });
 
-  return { toggle, close, preset, ask, applyCorrection, undoCorrection, toggleAutofill, syncContext, syncLauncherVisibility };
+    const input = byId('asst-input');
+    input.addEventListener('input', () => { menuIndex = 0; grow(); renderCommands(); });
+    input.addEventListener('keydown', onInputKey);
+    input.addEventListener('blur', () => { byId('asst-commands').hidden = true; });
+    byId('asst-send').addEventListener('click', () => (running ? stop() : send()));
+    byId('asst-new').addEventListener('click', newChat);
+    byId('asst-history-button').addEventListener('click', toggleHistory);
+    byId('asst-close').addEventListener('click', () => setOpen(false));
+    byId('asst-mode-ask').addEventListener('click', () => setMode('ask'));
+    byId('asst-mode-edit').addEventListener('click', () => setMode('edit'));
+    byId('asst-slash').addEventListener('mousedown', event => event.preventDefault());
+    byId('asst-slash').addEventListener('click', () => { input.value = '/'; menuIndex = 0; grow(); focusInput(); renderCommands(); });
+    const log = byId('asst-log');
+    log.addEventListener('scroll', () => { pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 40; }, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(follow).observe(log);    // the console or the composer took some of its height
+    log.addEventListener('click', event => {
+      const target = event.target.closest('[data-asst-copy]');
+      if (target) copy(target.closest('.asst-codeblock').querySelector('pre').textContent, target);
+    });
+    panel().addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      if (!byId('asst-history').hidden) { closeMenus(); byId('asst-history-button').focus(); } else if (running) stop(); else return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!byId('asst-history').hidden && !event.target.closest('#asst-history, #asst-history-button')) closeMenus();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.ctrlKey && event.altKey && event.code === 'KeyI' && (isOpen() || !launcher()?.hidden)) { event.preventDefault(); setOpen(!isOpen()); }
+    });
+    resizer()?.addEventListener('pointerdown', startResize);
+    resizer()?.addEventListener('keydown', resizeByKey);
+    window.addEventListener('resize', () => { if (isOpen()) restoreWidth(); });
+    if (typeof editor !== 'undefined' && editor) {
+      let timer = 0;
+      const later = () => { if (!isOpen()) return; clearTimeout(timer); timer = setTimeout(renderContext, 120); };
+      editor.on('cursorActivity', later);
+      editor.on('optionChange', later);
+    }
+    initLauncher();
+    renderComposer();
+    syncLauncherVisibility();
+    const observer = new MutationObserver(syncLauncherVisibility);
+    [byId('intro-panel'), byId('auth-overlay'), ...document.querySelectorAll('.exam-overlay')].forEach(node => {
+      if (node) observer.observe(node, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+    });
+  }
+
+  window.addEventListener('DOMContentLoaded', init);
+
+  return { toggle: () => setOpen(!isOpen()), open: () => setOpen(true), close: () => setOpen(false), ask: send, syncContext, fileRenamed, syncLauncherVisibility };
 })();
 
-// The workspace module switches tabs before and after the assistant module is
-// initialized. Expose the same controller used by the inline UI handlers so
-// tab changes can always refresh the assistant context.
+// Other modules reach the assistant through window (tab switches, sign-in, exam screens).
 window.WorkspaceAIAssistant = WorkspaceAIAssistant;
 
 ;

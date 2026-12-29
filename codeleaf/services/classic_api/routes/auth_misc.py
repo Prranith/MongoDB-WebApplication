@@ -1,4 +1,4 @@
-"""Classic accounts, visitor analytics and the editor AI assistant.
+"""Classic accounts and visitor analytics.
 
 | classic route                       | v1 route(s)                                          |
 |-------------------------------------|------------------------------------------------------|
@@ -20,7 +20,6 @@
 | GET    /api/analytics               | POST /analytics/heartbeats + GET /analytics/summary  |
 | POST   /api/analytics/launch        | POST /analytics/launches                             |
 | POST   /api/analytics/heartbeat     | POST /analytics/heartbeats                           |
-| POST   /api/ai/editor-assist        | POST /assistant/reviews                              |
 | GET    /reset-password?token=       | (redirect) to /?reset= which the classic UI opens    |
 
 Session cookies set or cleared by v1 are relayed, so the browser stays signed in.
@@ -43,8 +42,6 @@ from codeleaf.services.classic_api.gateway import ClassicJSONResponse, V1Gateway
 AUTH_REQUIRED_BODY = {"error": "Authentication required", "code": "AUTH_REQUIRED"}
 RATE_LIMITED_MESSAGE = "Too many authentication attempts. Try again shortly."
 FORGOT_MESSAGE = "If an account exists for that email, a reset link has been sent."
-NO_AI_MESSAGE = "No AI provider is configured. Set GEMINI_API_KEY or GROQ_API_KEY on the server."
-AI_TOO_LARGE_MESSAGE = "This file is too large for one AI context window."
 SEARCH_PAGE_LIMIT = 50
 
 
@@ -93,18 +90,6 @@ def analytics_stats(summary: dict[str, Any], client_id: str | None) -> dict[str,
 def launch_result(summary: dict[str, Any]) -> dict[str, Any]:
     return {"total_visits": summary.get("uniqueVisitors", 0), "active_users": max(1, summary.get("activeUsers", 1)),
             "last_visited": datetime.now().isoformat(timespec="seconds")}
-
-
-def note_text(note: Any) -> str:
-    if isinstance(note, dict):
-        return f"Line {note['line']}: {note.get('note', '')}" if note.get("line") else str(note.get("note", ""))
-    return str(note)
-
-
-def review_result(body: dict[str, Any]) -> dict[str, Any]:
-    return {"status": "ok", "provider": body.get("provider", ""), "summary": body.get("summary", ""),
-            "suggestion": body.get("suggestion", ""), "corrected_code": body.get("correctedCode", ""),
-            "line_notes": [note_text(n) for n in body.get("lineNotes", [])]}
 
 
 def profile_changes(body: dict[str, Any]) -> dict[str, Any]:
@@ -166,24 +151,6 @@ def auth_error(reply: V1Reply, client_status: int = 400, route: str = "") -> JSO
     return relay_cookies(reply, response)
 
 
-def ai_error(reply: V1Reply) -> JSONResponse:
-    error = reply.error
-    message = error.get("message") or "AI assistance failed. Please try again."
-    if error.get("code") == "AI_NOT_CONFIGURED":
-        message = NO_AI_MESSAGE
-    elif reply.status == 413:
-        message = AI_TOO_LARGE_MESSAGE
-    elif reply.status == 401:
-        message = "Authentication required"
-    elif reply.status == 503 and not message.startswith("All configured"):
-        message = f"AI assistance is temporarily unavailable: {message}"
-    status = 400 if reply.status == 422 else reply.status
-    response = ClassicJSONResponse({"status": "error", "error": message}, status_code=status)
-    if reply.headers.get("retry-after"):
-        response.headers["Retry-After"] = reply.headers["retry-after"]
-    return response
-
-
 async def _json(request: Request) -> dict[str, Any]:
     try:
         body = await request.json()
@@ -206,7 +173,6 @@ def build_router() -> APIRouter:
     _password_routes(router)
     _profile_routes(router)
     _analytics_routes(router)
-    _assistant_routes(router)
     outer.include_router(router)
     return outer
 
@@ -391,20 +357,3 @@ def _analytics_routes(router: APIRouter) -> None:
             await V1Gateway(request).call("POST", "/analytics/heartbeats",
                                           json_body={"clientId": _text(body["client_id"])})
         return classic_json({"status": "ok"})
-
-
-def _assistant_routes(router: APIRouter) -> None:
-    @router.post("/ai/editor-assist")
-    async def editor_assist(request: Request) -> JSONResponse:
-        body = await _json(request)
-        payload = {"code": _text(body.get("code", "")), "language": _text(body.get("language", "mongodb"))[:40],
-                   "filename": _text(body.get("filename", "Untitled"))[:180],
-                   "instruction": _text(body.get("request", "Review this code and suggest improvements."))[:2000],
-                   "autoFix": bool(body.get("autoFill", False))}
-        if not payload["code"].strip():
-            return ClassicJSONResponse({"status": "error",
-                                        "error": "Open a file or write code before asking CodeLeaf AI."}, 400)
-        if len(payload["code"]) > 120000:
-            return ClassicJSONResponse({"status": "error", "error": AI_TOO_LARGE_MESSAGE}, 413)
-        reply = await V1Gateway(request).call("POST", "/assistant/reviews", json_body=payload)
-        return ai_error(reply) if not reply.ok else classic_json(review_result(reply.body))

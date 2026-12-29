@@ -58,6 +58,7 @@ const ExamPortal = (() => {
       finalSubmissionInFlight: false,
       executionController: null,
       executionStopped: false,
+      saves: {}, // qId → { timer, sending, stored, failed, refused }: see autoSaveSingleQuestion
     }
   };
 
@@ -166,98 +167,6 @@ const ExamPortal = (() => {
       || result.runtime === 'codeleaf-browser';
   }
 
-  function setExamExecutionOrigin(origin, running = true, reason = '') {
-    if (state.student) {
-      state.student.executionOrigin = origin;
-      state.student.executionOriginReason = reason ? String(reason) : '';
-      const currentQuestion = state.student.questions && state.student.questions[state.student.currentQIdx];
-      state.student.executionOriginQuestionId = currentQuestion ? currentQuestion.id : '';
-    }
-    const status = el('student-console-status');
-    if (!status || state.student.progressBarActive) return;
-    const local = origin === 'local';
-    const label = local ? 'Local execution' : 'Remote execution';
-    const detail = local
-      ? 'CodeLeaf is running this program on your device.'
-      : 'CodeLeaf is running this program through the exam API.';
-    const currentQuestion = state.student.questions && state.student.questions[state.student.currentQIdx];
-    if (currentQuestion && currentQuestion.type === 'coding' && (running || reason)) {
-      updateStudentExecutionCard(
-        reason || (running ? (local ? 'Running program on this device…' : 'Running program on the exam server…') : detail),
-        { mode: local ? 'local' : 'remote', kind: reason ? 'error' : (running ? 'active' : 'done') }
-      );
-    }
-    const reasonHtml = reason
-      ? ` <span class="execution-phase execution-fallback-reason">· ${escapeExamHtml(String(reason).slice(0, 240))}</span>`
-      : '';
-    status.innerHTML = `<span class="execution-origin ${local ? 'execution-origin-local' : 'execution-origin-remote'}"><span class="execution-origin-dot"></span>${label}</span>${running ? ' <span class="execution-phase">· Running…</span>' : ` <span class="execution-phase">· ${detail}</span>`}${reasonHtml}`;
-  }
-
-  function updateStudentExecutionCard(message, options = {}) {
-    const card = el('student-execution-card');
-    if (card) card.hidden = true;
-    return;  // superseded by the console progress bar (startExamProgress)
-    // eslint-disable-next-line no-unreachable
-    if (!card) return;
-    const mode = options.mode || state.student.executionCardMode || 'local';
-    const kind = options.kind || 'active';
-    state.student.executionCardMode = mode;
-    state.student.executionCardSteps = state.student.executionCardSteps || [];
-    if (message) {
-      const last = state.student.executionCardSteps[state.student.executionCardSteps.length - 1];
-      if (!last || last.message !== String(message) || last.kind !== kind) {
-        state.student.executionCardSteps.push({ message: String(message), kind });
-      }
-    }
-    card.hidden = false;
-    card.classList.toggle('is-remote', mode === 'remote');
-    card.classList.toggle('is-error', kind === 'error');
-    const modeEl = el('student-execution-card-mode');
-    const currentEl = el('student-execution-card-current');
-    const stepsEl = el('student-execution-steps');
-    const progressEl = el('student-execution-progress-bar');
-    if (modeEl) modeEl.textContent = 'CODELEAF SERVER';
-    if (currentEl) currentEl.textContent = String(message || 'Preparing execution…');
-    if (progressEl && Number.isFinite(Number(options.percent))) {
-      state.student.executionCardPercent = Math.max(Number(state.student.executionCardPercent) || 0, Number(options.percent));
-      progressEl.style.width = `${Math.min(100, state.student.executionCardPercent)}%`;
-    }
-    if (stepsEl) {
-      stepsEl.innerHTML = state.student.executionCardSteps.slice(-5).map(step =>
-        `<span class="student-execution-step is-${step.kind}">${escapeExamHtml(step.message)}</span>`
-      ).join('');
-    }
-  }
-
-  function startStudentExecutionCard(language) {
-    state.student.executionCardSteps = [];
-    state.student.executionCardPercent = 0;
-    const progressEl = el('student-execution-progress-bar');
-    if (progressEl) progressEl.style.width = '0%';
-    state.student.executionOriginReason = '';
-    const card = el('student-execution-card');
-    const toggle = el('student-execution-toggle');
-    if (card) card.classList.remove('is-collapsed');
-    if (toggle) {
-      toggle.setAttribute('aria-expanded', 'true');
-      toggle.setAttribute('title', 'Collapse execution log');
-      toggle.textContent = '⌃';
-    }
-    if (card) card.hidden = true;
-  }
-
-  function finishStudentExecutionCard() {
-    const card = el('student-execution-card');
-    const toggle = el('student-execution-toggle');
-    if (!card) return;
-    card.classList.add('is-collapsed');
-    if (toggle) {
-      toggle.setAttribute('aria-expanded', 'false');
-      toggle.setAttribute('title', 'Expand execution log');
-      toggle.textContent = '⌄';
-    }
-  }
-
   const STUDENT_RUN_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
   const STUDENT_STOP_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>';
 
@@ -291,14 +200,7 @@ const ExamPortal = (() => {
     state.student.executionStopped = true;
     execution.controller.abort();
     setStudentRunButton(false);
-    state.student.progressBarActive = false;
-    const status = el('student-console-status');
-    if (status) {
-      status.textContent = '■ Execution stopped';
-      status.style.color = 'var(--text3)';
-    }
-    updateStudentExecutionCard('Execution cancelled by the user.', { mode: state.student.executionCardMode || 'local', kind: 'error' });
-    finishStudentExecutionCard();
+    if (state.student.runProgress) state.student.runProgress.finish('stopped', { label: 'Stopped' });
     return true;
   }
 
@@ -549,7 +451,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   // The server route is backed by SqlService, so SQL questions get the same
   // MySQL-compatible parser, constraints, joins, aggregates, and limits.
   async function runExamSql(roomId, datasetIds, query, limit = 10000, options = {}) {
-    return apiCall(`/api/exam/room/${roomId}/query`, 'POST', {
+    return apiStream(`/api/exam/room/${roomId}/query`, {
       datasetIds,
       query,
       queryType: 'sql',
@@ -736,12 +638,17 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return true;
   }
 
-  async function resumeStudentSession() {
+  // `openOnly`: an exam this student has finished (or was removed from) is left alone, so another one can be joined.
+  async function resumeStudentSession({ openOnly = false } = {}) {
     const saved = loadExamSession('student');
     if (!saved || !saved.studentId) return false;
     const res = await apiCall(`/api/exam/room/${saved.roomId}/status?studentId=${encodeURIComponent(saved.studentId)}`);
     if (roomIsGone(res)) { clearExamSession('student'); return false; }
-    if (!res || res.status !== 'ok') return false;
+    // Not `joined`: the exam was saved in this browser by another account. (An older server does not say.)
+    if (!res || res.status !== 'ok' || res.joined === false) return false;
+    const removed = isStudentKicked(res.kicked, saved.studentId);
+    const over = res.finished || res.roomStatus === 'ended';
+    if (openOnly && (removed || over)) return false;
     Object.assign(state.student, {
       roomId: saved.roomId,
       studentId: saved.studentId,
@@ -751,11 +658,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       section: saved.section || '',
     });
     rememberParticipantCount(res);
-    if (isStudentKicked(res.kicked, saved.studentId)) {
-      studentNS.handleKicked(res.kicked[saved.studentId]);
+    if (removed) {
+      studentNS.handleKicked(res.kicked[saved.studentId], res.kickedBy);
       return true;
     }
-    if (res.finished || res.roomStatus === 'ended') {
+    if (over) {
       showPanel('exam-thankyou-panel');
       return true;
     }
@@ -783,8 +690,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     }
     try {
       if (mentorRoutes.includes(route)) return await resumeMentorSession();
-      if (studentRoutes.includes(route)) return await resumeStudentSession();
-      if (route === 'examportal') return (await resumeStudentSession()) || (await resumeMentorSession());
+      if (studentRoutes.includes(route)) return await resumeStudentSession({ openOnly: route === 'join-exam' });
+      if (route === 'examportal') return (await resumeStudentSession({ openOnly: true })) || (await resumeMentorSession());
     } catch (err) {
       console.warn('[CodeLeaf] Could not resume the exam session:', err);
     }
@@ -856,76 +763,157 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     button._copiedTimer = setTimeout(() => button.classList.remove('is-copied'), 1400);
   }
 
-  // Live summary on the "create room" screen.
-  function updateCreateSummary() {
-    if (!el('ecx-sum-title')) return;
-    const checked = id => !!(el(id) && el(id).checked);
-    const value = id => (el(id) && el(id).value) || '';
-    el('ecx-sum-title').textContent = value('mentor-title').trim() || 'Untitled exam';
-    let start = 'manual';
-    if (checked('mentor-schedule-toggle') && value('mentor-schedule-at')) {
-      const when = new Date(value('mentor-schedule-at'));
-      if (!isNaN(when)) start = when.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  // ── Forms of the start screens (new exam room, join) ──────────────────────
+  // Shows `message` next to a field, or clears it when empty. Returns whether the field is fine.
+  function setFieldError(inputId, message) {
+    const input = el(inputId);
+    const box = el(FIELD_ERRORS[inputId]);
+    if (input) {
+      if (message) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
     }
-    const parts = [start, checked('mentor-timed-toggle') ? `${value('mentor-duration') || 60} min` : 'untimed'];
-    if (checked('mentor-fullscreen-toggle')) parts.push(`fullscreen ≤${value('mentor-max-exits') || 5}`);
-    if (checked('mentor-block-copypaste-toggle')) parts.push(`paste ≤${value('mentor-max-copypaste') || 3}`);
-    if (!checked('mentor-fullscreen-toggle') && !checked('mentor-block-copypaste-toggle')) parts.push('proctoring off');
-    if (el('ecx-sum-line')) el('ecx-sum-line').textContent = parts.join(' · ');
+    showFormError(box, message);
+    return !message;
+  }
 
-    // Live exam.json preview with line numbers and syntax colours.
-    const title = value('mentor-title').trim();
-    const config = {
-      roomId: ((el('mentor-room-id-display') || {}).textContent || '').replace(/[^0-9]/g, '') || null,
-      title: title || null,
-      start: checked('mentor-schedule-toggle') ? (value('mentor-schedule-at') || null) : 'manual',
-      timeLimitMinutes: checked('mentor-timed-toggle') ? Number(value('mentor-duration') || 60) : null,
-      proctoring: {
-        fullscreen: checked('mentor-fullscreen-toggle') ? { maxExits: Number(value('mentor-max-exits') || 5) } : false,
-        blockCopyPaste: checked('mentor-block-copypaste-toggle') ? { maxAttempts: Number(value('mentor-max-copypaste') || 3) } : false,
-      },
-    };
-    const jsonEl = el('cx-json');
-    if (jsonEl) {
-      const esc = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      jsonEl.innerHTML = JSON.stringify(config, null, 2).split('\n').map((line, i) => {
-        const coloured = esc(line)
-          .replace(/^(\s*)("[^"]+")(:)/, '$1<span class="j-k">$2</span>$3')
-          .replace(/: ("[^"]*")/, ': <span class="j-s">$1</span>')
-          .replace(/: (-?\d+(?:\.\d+)?)/, ': <span class="j-n">$1</span>')
-          .replace(/: (true|false|null)/, ': <span class="j-b">$1</span>');
-        return `<span class="j-ln">${i + 1}</span>${coloured}`;
-      }).join('\n');
+  function showFormError(box, message) {
+    if (!box) return;
+    box.textContent = message || '';
+    box.hidden = !message;
+  }
+
+  function formProblem(res, fallback) {
+    const text = String(res.message || res.error || fallback).replace(/^\/\/ /, '');
+    return /^Connection error/.test(text) ? 'The server could not be reached. Check your connection and try again.' : text;
+  }
+
+  const FIELD_ERRORS = {
+    'mentor-title': 'mentor-title-err', 'mentor-schedule-at': 'mentor-schedule-err', 'mentor-duration': 'mentor-duration-err',
+    'mentor-max-exits': 'mentor-max-exits-err', 'mentor-max-copypaste': 'mentor-max-copypaste-err',
+    'student-name': 'student-name-err', 'student-roll': 'student-roll-err', 'student-branch': 'student-branch-err',
+    'student-section': 'student-section-err', 'student-room-id': 'student-room-err'
+  };
+
+  const createPanelOpen = () => !!(el('exam-mentor-create-panel') && el('exam-mentor-create-panel').classList.contains('active'));
+
+  // The limits on the new exam room form: field, its switch, highest value, what it counts.
+  const CREATE_LIMITS = [
+    ['mentor-duration', 'mentor-timed-toggle', 300, 'minutes'],
+    ['mentor-max-exits', 'mentor-fullscreen-toggle', 20, 'exits'],
+    ['mentor-max-copypaste', 'mentor-block-copypaste-toggle', 50, 'attempts']
+  ];
+
+  function checkCreateField(id) {
+    if (id === 'mentor-title') return setFieldError(id, el(id).value.trim() ? '' : 'Enter a title');
+    if (id === 'mentor-schedule-at') {
+      const when = el('mentor-schedule-toggle').checked ? new Date(el(id).value).getTime() : Infinity;
+      return setFieldError(id, when >= Date.now() + 60 * 1000 ? '' : 'Pick a time at least a minute from now');
     }
-    const problems = [];
-    if (!title) problems.push('title is required');
-    if (checked('mentor-schedule-toggle') && !value('mentor-schedule-at')) problems.push('pick a start time');
-    const probEl = el('cx-problems');
-    if (probEl) {
-      probEl.textContent = problems.length ? `⊘ ${problems.length} problem${problems.length > 1 ? 's' : ''}` : '✓ ready';
-      probEl.title = problems.join('\n');
-      probEl.classList.toggle('is-ok', !problems.length);
+    const limit = CREATE_LIMITS.find(entry => entry[0] === id);
+    if (!limit) return true;
+    const [, toggle, max, unit] = limit;
+    const value = Number(el(id).value);
+    const fine = !el(toggle).checked || (Number.isInteger(value) && value >= 1 && value <= max);
+    return setFieldError(id, fine ? '' : `Enter 1 to ${max} ${unit}`);
+  }
+
+  // The form is kept for this tab, so signing in, going back or a reload loses nothing.
+  const CREATE_DRAFT_KEY = 'codeleaf.exam.createDraft';
+  const CREATE_FIELDS = ['mentor-title', 'mentor-schedule-at', 'mentor-duration', 'mentor-max-exits', 'mentor-max-copypaste'];
+  const CREATE_SWITCHES = ['mentor-schedule-toggle', 'mentor-timed-toggle', 'mentor-fullscreen-toggle', 'mentor-block-copypaste-toggle'];
+  const signedInUserId = () => String((window.Auth && Auth.user && Auth.user.id) || '');
+  let createDraftOwner = '';
+  let createDraftRestored = false;
+
+  function saveCreateDraft() {
+    createDraftOwner = createDraftOwner || signedInUserId();
+    const draft = { owner: createDraftOwner, fields: {}, switches: {}, startChosen: el('mentor-schedule-at').dataset.touched === '1',
+      paper: state.mentor.pendingPaper || null, paperName: state.mentor.pendingPaperName || '' };
+    CREATE_FIELDS.forEach(id => { draft.fields[id] = el(id).value; });
+    CREATE_SWITCHES.forEach(id => { draft.switches[id] = el(id).checked; });
+    try {
+      sessionStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify(draft));
+    } catch (e) {
+      // A paper with images can be too large for the browser's storage: keep the rest.
+      try { sessionStorage.setItem(CREATE_DRAFT_KEY, JSON.stringify({ ...draft, paper: null, paperTooLarge: true })); } catch (_) { /* storage unavailable */ }
     }
   }
 
-  // Outline follows the section in view.
-  document.addEventListener('scroll', e => {
-    const box = e.target;
-    if (!box || !box.classList || !box.classList.contains('cx-settings')) return;
-    let current = 'cx-sec-general';
-    box.querySelectorAll('.cx-sec').forEach(sec => { if (sec.offsetTop - box.offsetTop <= box.scrollTop + 24) current = sec.id; });
-    document.querySelectorAll('.cx-ol').forEach(a => a.classList.toggle('is-active', a.getAttribute('href') === '#' + current));
-  }, true);
+  function restoreCreateDraft() {
+    if (createDraftRestored) return;
+    createDraftRestored = true;
+    let draft = null;
+    try { draft = JSON.parse(sessionStorage.getItem(CREATE_DRAFT_KEY) || 'null'); } catch (e) { /* storage unavailable */ }
+    if (!draft || (draft.owner && signedInUserId() && draft.owner !== signedInUserId())) return;
+    createDraftOwner = draft.owner || '';
+    CREATE_FIELDS.forEach(id => { if (draft.fields && draft.fields[id] != null) el(id).value = draft.fields[id]; });
+    CREATE_SWITCHES.forEach(id => { el(id).checked = !!(draft.switches && draft.switches[id]); });
+    el('mentor-start-manual').checked = !el('mentor-schedule-toggle').checked;
+    if (draft.startChosen) el('mentor-schedule-at').dataset.touched = '1';
+    state.mentor.pendingPaper = draft.paper || null;
+    state.mentor.pendingPaperName = draft.paper ? draft.paperName : '';
+    if (draft.paperTooLarge) showFormError(el('mentor-paper-err'), `Load ${draft.paperName || 'the paper'} again: it is too large to keep over a reload`);
+  }
+
+  function resetCreateForm() {
+    CREATE_FIELDS.forEach(id => { el(id).value = el(id).defaultValue; setFieldError(id, ''); });
+    CREATE_SWITCHES.forEach(id => { el(id).checked = false; });
+    el('mentor-start-manual').checked = true;
+    delete el('mentor-schedule-at').dataset.touched;
+    state.mentor.pendingPaper = null;
+    state.mentor.pendingPaperName = '';
+    createDraftOwner = '';
+    showFormError(el('mentor-create-err'), '');
+    showFormError(el('mentor-paper-err'), '');
+    try { sessionStorage.removeItem(CREATE_DRAFT_KEY); } catch (e) { /* storage unavailable */ }
+    syncCreateForm();
+  }
+
+  // Shows the fields of the switches that are on, and the loaded paper.
+  function syncCreateForm() {
+    mentor.toggleScheduleField(el('mentor-schedule-toggle').checked);
+    mentor.toggleTimed(el('mentor-timed-toggle').checked);
+    mentor.toggleFullscreenRule(el('mentor-fullscreen-toggle').checked);
+    mentor.toggleCopyPasteRule(el('mentor-block-copypaste-toggle').checked);
+    const paper = state.mentor.pendingPaper;
+    const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    el('mentor-paper-loaded').hidden = !paper;
+    el('btn-load-paper-create').hidden = !!paper;
+    el('mentor-paper-hint').hidden = !!paper;
+    if (paper) {
+      el('mentor-paper-name').textContent = el('mentor-paper-name').title = state.mentor.pendingPaperName || paper.title || 'Saved paper';
+      el('mentor-paper-counts').textContent = `${count(paper.questions.length, 'question')}, ${count((paper.datasets || []).length, 'dataset')}`;
+    }
+  }
+
+  function setFormBusy(buttonId, label) {
+    const button = el(buttonId);
+    if (!button) return;
+    button.dataset.label = button.dataset.label || button.textContent;
+    button.disabled = !!label;
+    button.textContent = label || button.dataset.label;
+    if (label) button.setAttribute('aria-busy', 'true');
+    else button.removeAttribute('aria-busy');
+  }
+
   ['input', 'change'].forEach(type => document.addEventListener(type, e => {
-    if (e.target && e.target.closest && e.target.closest('#exam-mentor-create-panel')) updateCreateSummary();
+    const input = e.target;
+    if (!input || !input.id || !input.closest) return;
+    if (input.closest('#exam-mentor-create-panel')) {
+      // While typing only an error that is already shown is updated; leaving the field checks it.
+      if (CREATE_FIELDS.includes(input.id) && (type === 'change' || input.hasAttribute('aria-invalid'))) checkCreateField(input.id);
+      showFormError(el('mentor-create-err'), '');
+      if (input.type !== 'file') saveCreateDraft();
+    } else if (input.closest('#exam-student-join-panel') && input.hasAttribute('aria-invalid')) {
+      setFieldError(input.id, '');
+    }
   }));
   document.addEventListener('keydown', e => {
-    const panel = el('exam-mentor-create-panel');
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && panel && panel.classList.contains('active')) {
-      e.preventDefault();
-      const button = el('btn-create-room');
-      if (button && !button.disabled) mentor.createRoom();
-    }
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || !createPanelOpen()) return;
+    // Not while sign-in or another dialog is open above the form.
+    if (e.target !== document.body && !el('exam-mentor-create-panel').contains(e.target)) return;
+    e.preventDefault();
+    if (!el('btn-create-room').disabled) mentor.createRoom();
   });
 
   // Segmented countdown for the waiting room: [DD] HH : MM : SS
@@ -1020,6 +1008,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     e.style.display = text ? 'block' : 'none';
   }
 
+  function restoreHandInButton() {
+    const btn = el('btn-student-submit-exam');
+    if (!btn) return;
+    btn.disabled = false;
+    btn.innerHTML = 'Review &amp; submit <span>↗</span>';
+  }
+
   function setStudentSaveState(label, tone = 'saved') {
     const saveEl = el('student-save-state');
     if (!saveEl) return;
@@ -1040,6 +1035,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (body) opts.body = JSON.stringify(body);
       const res = await fetch(url, opts);
       let data = await res.json();
+      if (!res.ok && data) data.httpStatus = res.status;
       if (res.status === 401 && data && data.code === 'AUTH_REQUIRED') requireSignInThenReload();
       if (window.RateLimitNotice) window.RateLimitNotice.check(data);
       if (data && data.status === 'queued' && data.jobId && window.followJob && !options.noFollow) {
@@ -1052,6 +1048,15 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       return { status: 'error', error: '// Connection error — retrying...' };
     }
   }
+
+  // Every save has its own key: the shared one would answer "saved" to going back to an earlier option within
+  // seconds, without saving it. (Retries of one request still share its key.)
+  const answerRequest = () => ({
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': `save-${Date.now()}-${Math.random().toString(36).slice(2)}` }
+  });
+
+  // What the student answered in a submit request, to tell whether two requests say the same.
+  const answerKey = body => body && JSON.stringify([body.selectedOptions, body.selectedOption, body.code, body.language, body.query]);
 
   let signInPending = false;
   function requireSignInThenReload() {
@@ -1078,26 +1083,96 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return window.followJob ? window.followJob(first, { onProgress }) : first;
   }
 
-  // One progress bar per Run/Submit action, shown in the console header and
-  // mirrored in the execution card. `segment(lo, hi)` maps a request's
-  // 0-100% into part of the bar when one action makes two requests.
-  function startExamProgress(label) {
+  // One progress line per Run/Submit, in the console header; its stages also
+  // go to the console's log. `noun` is what is sent: a program, query or answer.
+  function startExamProgress(noun) {
     const status = el('student-console-status');
-    if (status) status.style.color = '';
+    if (status) {
+      status.style.color = '';
+      status.classList.remove('exam-query-verdict', 'is-accepted', 'is-wrong');
+    }
     state.student.progressBarActive = true;
-    const bar = ExecProgress.create(status);
-    if (bar) bar.update({ percent: 0, label: label || 'Connecting to the exam server', stage: 'connect' });
-    const apply = event => { if (bar) bar.update(event); };
-    return {
-      onProgress: apply,
-      segment(lo, hi, scope) {
-        return event => apply({ ...event, scope: scope || event.scope, percent: lo + (hi - lo) * (Number(event.percent) || 0) / 100 });
-      },
-      finish(outcome, finalLabel) {
-        state.student.progressBarActive = false;
-        if (bar) bar.finish(outcome, finalLabel);
+    state.student.runLog = [];
+    renderExamRunLog();
+    const run = ExecProgress.begin({
+      host: status, noun,
+      log: line => { state.student.runLog.push(line); renderExamRunLog(); }
+    });
+    const progress = {
+      onProgress: run.onProgress,
+      finish(outcome, end) {
+        if (state.student.runProgress === progress) state.student.progressBarActive = false;
+        run.finish(outcome, end);
       }
     };
+    state.student.runProgress = progress;
+    return progress;
+  }
+
+  // The log of the last run, opened from the console header (every question type has it).
+  function ensureExamRunLog() {
+    const panel = el('student-console-panel');
+    if (!panel) return null;
+    let log = el('student-run-log');
+    if (log) return log;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'student-run-log-btn';
+    button.className = 'run-log-btn';
+    button.textContent = 'Log';
+    button.title = 'Show the stages of the last run';
+    button.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-controls', 'student-run-log');
+    button.addEventListener('click', () => showExamRunLog(!panel.classList.contains('is-log-open')));
+    const close = panel.querySelector('.exam-console-hdr .console-close-btn');
+    close.parentNode.insertBefore(button, close);
+    log = document.createElement('div');
+    log.id = 'student-run-log';
+    log.className = 'run-log';
+    log.tabIndex = 0;
+    log.setAttribute('role', 'log');
+    log.setAttribute('aria-label', 'Run log');
+    log.setAttribute('aria-live', 'off');
+    panel.appendChild(log);
+    return log;
+  }
+
+  function showExamRunLog(open) {
+    const panel = el('student-console-panel');
+    if (!panel) return;
+    panel.classList.toggle('is-log-open', open);
+    const button = el('student-run-log-btn');
+    if (button) button.setAttribute('aria-pressed', String(open));
+    const log = el('student-run-log');
+    if (open && log) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderExamRunLog() {
+    const log = ensureExamRunLog();
+    if (!log) return;
+    log.innerHTML = ExecProgress.logHtml(state.student.runLog || [])
+      || '<div class="run-log-empty">Run or submit to see its stages here.</div>';
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // Which runtime a question's code or query runs in, for the log's last line.
+  function examEngine(q) {
+    if (q.type !== 'coding') return ExecProgress.engineName(isSqlQuestion(q) ? 'sql' : 'mongodb');
+    return ExecProgress.engineName(q.language === 'javascript' ? 'quickjs' : 'codeleaf-vercel');
+  }
+
+  // How a run with the student's own input ended.
+  function customRunEnding(res, q) {
+    const label = { accepted: 'Matches the expected output', wrong_answer: "Doesn't match the expected output", runtime_error: 'Runtime error' }[res.verdict]
+      || (isExecutionFailure(res.results[0]) ? 'Finished with errors' : 'Finished');
+    return [/^Matches|^Finished$/.test(label) ? 'done' : 'error', { label, engine: examEngine(q) }];
+  }
+
+  // How a run that did not complete ends the progress line.
+  function failExamProgress(progress, res, label) {
+    if (res.aborted) progress.finish('stopped', { label: 'Stopped' });
+    else if (res.code === 'RATE_LIMITED') progress.finish('limited', { label: 'Not run: too many runs in a short time', error: res.error });
+    else progress.finish('error', { label, error: res.error || label });
   }
 
   // Rooms can hold thousands of students; panels list the latest arrivals and
@@ -1183,7 +1258,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     showPanel('exam-role-panel');
   }
 
-  function resetStudentState() {
+  // `keepSession` leaves the saved exam in this browser, so it can still be resumed.
+  function resetStudentState({ keepSession = false } = {}) {
     // 1. Clear intervals & timeouts
     if (state.student.pollInterval) {
       clearInterval(state.student.pollInterval);
@@ -1202,9 +1278,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     if (state.student.timerInterval) {
       clearInterval(state.student.timerInterval);
     }
-    if (state.student.autoSaveTimeout) {
-      clearTimeout(state.student.autoSaveTimeout);
-    }
+    Object.values(state.student.saves).forEach(save => clearTimeout(save.timer));
+    state.student.saves = {};
 
     // 2. Destroy CodeMirror instance
     if (state.student.examEditor) {
@@ -1217,7 +1292,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     // 3. Clear localStorage credentials
     localStorage.removeItem('exam_student_id');
     localStorage.removeItem('exam_student_room');
-    clearExamSession('student');
+    if (!keepSession) clearExamSession('student');
 
     // 4. Reset entire student namespace object properties
     state.student.roomId = null;
@@ -1236,13 +1311,15 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     state.student.status = {};
     state.student.pollInterval = null;
     state.student.timerInterval = null;
+    state.student.timerMinutes = null;
+    state.student.timeIsUp = false;
     clearInterval(state.student.fullscreenWatchInterval);
     state.student.fullscreenWatchInterval = null;
     state.student.currentQIdx = null;
-    state.student.autoSaveTimeout = null;
     state.student.ignoreFullscreenChange = false;
     state.student.finalSubmissionConfirmed = false;
     state.student.finalSubmissionInFlight = false;
+    restoreHandInButton();
     state.student.copiedFromEditor = false;
     state.student.lastInternalCopiedText = '';
     state.student.isPasting = false;
@@ -1296,51 +1373,45 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   function selectRole(role) {
     state.mentor.isPlayback = false;
     if (role === 'mentor') {
-      // Generate room ID preview and show create form
-      _genPreviewRoomId();
+      restoreCreateDraft();
+      syncCreateForm();
       showPanel('exam-mentor-create-panel');
-      setTimeout(updateCreateSummary, 0);
+      createRoomIds.start();
+      // With a mouse and keyboard, start in the title (on a phone that would open the keyboard).
+      setTimeout(() => {
+        if (createPanelOpen() && !el('mentor-title').value && !document.body.classList.contains('auth-open')
+          && window.matchMedia('(pointer: fine)').matches) el('mentor-title').focus();
+      }, 50);
     } else {
-      resetStudentState();
+      // The router also opens this form while the account is still loading, or when the server did not answer:
+      // the saved exam must survive that. Joining another room replaces it.
+      resetStudentState({ keepSession: true });
       showPanel('exam-student-join-panel');
     }
   }
 
-  // ── Mentor: Room ID Generation ─────────────────────────────────────────────
-  // The server keeps drawing IDs until one is free everywhere and reserves it
-  // for this form (30 minutes), streaming each attempt; the form shows
-  // "Creating room…" until then. Creation redeems the reservation.
-  async function _genPreviewRoomId() {
-    const display = el('mentor-room-id-display');
-    const detail = el('mentor-room-id-detail');
-    const seq = (state.mentor.reserveSeq = (state.mentor.reserveSeq || 0) + 1);
-    state.mentor.roomId = '';
-    state.mentor.roomIdToken = '';
-    if (display) { display.textContent = 'Creating room…'; display.classList.add('is-pending'); }
-    if (detail) detail.textContent = 'Looking for a free room ID';
-    const reserved = window.CodeLeafRoomIds
-      ? await CodeLeafRoomIds.reserve('/api/exam/new-room-id', event => {
-        if (seq === state.mentor.reserveSeq && detail && event.detail) detail.textContent = event.detail;
-      })
-      : null;
-    if (seq !== state.mentor.reserveSeq) return;  // a newer request replaced this one
-    if (display) display.classList.remove('is-pending');
-    if (reserved) {
-      state.mentor.roomId = reserved.roomId;
-      state.mentor.roomIdToken = reserved.token;
-      if (display) display.textContent = reserved.display;
-      if (detail) detail.textContent = 'Reserved for you · students join with this ID or your invite link';
-    } else {
-      if (display) display.textContent = 'Assigned on create';
-      if (detail) detail.textContent = 'A unique ID is assigned when you create the room';
+  // ── Mentor: the room ID of the new exam room ───────────────────────────────
+  // One reservation is held while the form is open (retries, renewal and
+  // sign-in are handled by CodeLeafRoomIds.keep); creating the room redeems it.
+  const createRoomIds = CodeLeafRoomIds.keep('/api/exam/new-room-id', {
+    active: createPanelOpen,
+    onChange: ids => {
+      if (!createPanelOpen()) return;   // another screen uses state.mentor.roomId now
+      state.mentor.roomId = ids.roomId;
+      const row = el('mentor-room-id-row');
+      row.dataset.status = ids.status;
+      row.dataset.renewed = ids.renewed ? '1' : '';
+      el('mentor-room-id-display').textContent = ids.display || ids.message;
     }
-    updateCreateSummary();   // the room ID appears in exam.json
-  }
+  });
 
-  // Signing in on the create form (the API needs an account) reserves an ID.
+  // The form belongs to one account: signing out, or in as someone else, clears it.
+  let createLastUserId = '';
   window.addEventListener('codeleaf:auth-changed', event => {
-    const panel = el('exam-mentor-create-panel');
-    if (event.detail && panel && panel.classList.contains('active') && !state.mentor.roomId) _genPreviewRoomId();
+    const userId = event.detail ? String(event.detail.id || '') : '';
+    const owner = createDraftOwner || createLastUserId;
+    if (userId ? owner && owner !== userId : createLastUserId) resetCreateForm();
+    createLastUserId = userId;
   });
 
   // ── MENTOR NAMESPACE ───────────────────────────────────────────────────────
@@ -1354,11 +1425,40 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       showExamToast('Invite link copied: students open it to join');
     },
 
+    copyNewRoomId(button) {
+      if (!state.mentor.roomId) return;
+      copyText(fmtRoomId(state.mentor.roomId));
+      mentor._showCopied(button);
+    },
+
+    copyNewInviteLink(button) {
+      if (!state.mentor.roomId) return;
+      copyText(CodeLeafRoomIds.inviteUrl(state.mentor.roomId));
+      mentor._showCopied(button);
+    },
+
+    // "Copied" on the button itself; its width stays the same.
+    _showCopied(button) {
+      if (!button) return;
+      button.dataset.label = button.dataset.label || button.textContent;
+      button.style.minWidth = `${button.offsetWidth}px`;
+      button.textContent = 'Copied';
+      button.classList.add('is-copied');
+      clearTimeout(button._copiedTimer);
+      button._copiedTimer = setTimeout(() => {
+        button.textContent = button.dataset.label;
+        button.style.minWidth = '';
+        button.classList.remove('is-copied');
+      }, 1400);
+    },
+
+    retryRoomId() { createRoomIds.retry(); },
+
+    signInForRoomId() { createRoomIds.signIn(); },
+
     toggleScheduleField(checked) {
-      const field = el('mentor-schedule-field');
-      if (field) field.style.display = checked ? '' : 'none';
+      el('mentor-schedule-field').classList.toggle('is-off', !checked);
       const input = el('mentor-schedule-at');
-      if (!input) return;
       // Start from "now" (the earliest allowed minute) unless the mentor already chose a time.
       if (!input.dataset.bound) {
         input.dataset.bound = '1';
@@ -1366,6 +1466,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
       if (checked && input.dataset.touched !== '1') input.value = toLocalInput(earliestStart());
       input.min = toLocalInput(earliestStart());
+      if (!checked) setFieldError('mentor-schedule-at', '');
     },
 
     copyRoomId() {
@@ -1403,16 +1504,20 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     toggleTimed(checked) {
-      el('mentor-duration-field').style.display = checked ? '' : 'none';
+      mentor._toggleLimit('mentor-duration', 'mentor-duration-field', checked);
     },
 
     toggleFullscreenRule(checked) {
-      el('mentor-max-exits-field').style.display = checked ? '' : 'none';
+      mentor._toggleLimit('mentor-max-exits', 'mentor-max-exits-field', checked);
     },
 
     toggleCopyPasteRule(checked) {
-      const field = el('mentor-max-copypaste-field');
-      if (field) field.style.display = checked ? '' : 'none';
+      mentor._toggleLimit('mentor-max-copypaste', 'mentor-max-copypaste-field', checked);
+    },
+
+    _toggleLimit(inputId, fieldId, checked) {
+      el(fieldId).classList.toggle('is-off', !checked);
+      if (!checked) setFieldError(inputId, '');
     },
 
     showFlaggedDetails(studentName, fullscreenExits, copyPasteAttempts, lastFlaggedAt) {
@@ -1442,20 +1547,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     async createRoom() {
+      const wrong = CREATE_FIELDS.filter(id => !checkCreateField(id));
+      if (wrong.length) { el(wrong[0]).focus(); return; }
       if (window.Auth && !Auth.user) {
         Auth.require(() => ExamPortal.mentor.createRoom());
         return;
       }
-      const title = el('mentor-title').value.trim();
-      if (!title) {
-        el('mentor-title').classList.add('has-err');
-        el('mentor-title-err').textContent = '// Title is required';
-        el('mentor-title-err').style.display = 'block';
-        return;
-      }
-      el('mentor-title').classList.remove('has-err');
-      el('mentor-title-err').style.display = 'none';
+      if (el('btn-create-room').disabled) return;
+      showFormError(el('mentor-create-err'), '');
 
+      const title = el('mentor-title').value.trim();
       const timed = el('mentor-timed-toggle').checked;
       const duration = parseInt(el('mentor-duration').value) || 60;
       const fullscreenMode = el('mentor-fullscreen-toggle').checked;
@@ -1463,35 +1564,26 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const maxFullscreenExits = parseInt(el('mentor-max-exits').value) || 5;
       const maxCopyPasteAttempts = Math.max(1, Math.min(parseInt(el('mentor-max-copypaste').value) || 3, 50));
       const mentorId = state.mentor.mentorId || genId();
-      const roomId = state.mentor.roomId;
+      const { roomId, token } = createRoomIds.current();
+      const scheduledStartAt = el('mentor-schedule-toggle').checked
+        ? Math.floor(new Date(el('mentor-schedule-at').value).getTime() / 1000) : 0;
 
-      let scheduledStartAt = 0;
-      const scheduleErr = el('mentor-schedule-err');
-      if (scheduleErr) scheduleErr.style.display = 'none';
-      if (el('mentor-schedule-toggle') && el('mentor-schedule-toggle').checked) {
-        const value = el('mentor-schedule-at') ? el('mentor-schedule-at').value : '';
-        const when = value ? new Date(value).getTime() : NaN;
-        if (!Number.isFinite(when) || when < Date.now() + 60 * 1000) {
-          if (scheduleErr) {
-            scheduleErr.textContent = '// Pick a start time at least a minute from now';
-            scheduleErr.style.display = 'block';
-          }
-          return;
-        }
-        scheduledStartAt = Math.floor(when / 1000);
+      setFormBusy('btn-create-room', 'Creating…');
+
+      const payload = {
+        title, mentorId, timed, duration, roomId, roomIdToken: token, scheduledStartAt,
+        fullscreenMode, blockCopyPaste, maxFullscreenExits, maxCopyPasteAttempts
+      };
+      let res = await apiCall('/api/exam/room/create', 'POST', payload);
+      if (res.status !== 'ok' && roomId && /reservation|already in use/i.test(String(res.error || ''))) {
+        // The reservation was lost on the way: the server picks another ID.
+        res = await apiCall('/api/exam/room/create', 'POST', { ...payload, roomId: '', roomIdToken: '' });
+        if (res.status === 'ok') showExamToast(`The reserved ID had run out. This room's ID is ${fmtRoomId(res.roomId)}.`);
       }
 
-      el('btn-create-room').disabled = true;
-      el('btn-create-room').textContent = 'Creating...';
-
-      const res = await apiCall('/api/exam/room/create', 'POST', {
-        title, mentorId, timed, duration, roomId, roomIdToken: state.mentor.roomIdToken || '', scheduledStartAt,
-        fullscreenMode, blockCopyPaste, maxFullscreenExits, maxCopyPasteAttempts
-      });
-
       if (res.status === 'ok') {
+        createRoomIds.used();
         state.mentor.roomId = res.roomId || roomId;
-        state.mentor.roomIdToken = '';
         state.mentor.scheduledStartAt = res.scheduledStartAt ? Number(res.scheduledStartAt) : null;
         state.mentor.scheduleReady = false;
         state.mentor.revealHiddenFailures = false;
@@ -1521,64 +1613,59 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           } finally {
             importProgress.done();
           }
-          state.mentor.pendingPaper = null; // Clear it
         }
 
-        el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Create room<kbd>Ctrl ↵</kbd>';
+        setFormBusy('btn-create-room', '');
+        resetCreateForm();
 
         mentor.initDashboard();
       } else {
-        el('btn-create-room').disabled = false;
-        el('btn-create-room').innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Create room<kbd>Ctrl ↵</kbd>';
-        el('mentor-create-err').textContent = res.error || 'Failed to create room';
-        el('mentor-create-err').style.display = 'block';
+        setFormBusy('btn-create-room', '');
+        showFormError(el('mentor-create-err'), formProblem(res, 'The room could not be created'));
       }
     },
 
     loadPaperForCreate(input) {
       const file = input.files[0];
       if (!file) return;
+      const failed = message => showFormError(el('mentor-paper-err'), message);
+      failed('');
       const reader = new FileReader();
+      reader.onerror = () => failed(`${file.name} could not be read`);
       reader.onload = (e) => {
-        try {
-          const paper = JSON.parse(e.target.result);
-          if (!paper.questions) {
-            showExamAlert('Invalid quiz paper template file.', { title: 'Invalid Template', danger: true });
-            return;
-          }
-
-          // Save pending paper configuration
-          state.mentor.pendingPaper = paper;
-
-          // Populate creation form fields
-          el('mentor-title').value = paper.title || 'Imported Quiz';
-          const isTimed = paper.timed === '1' || paper.timed === true;
-          el('mentor-timed-toggle').checked = isTimed;
-          mentor.toggleTimed(isTimed);
-          el('mentor-duration').value = parseInt(paper.duration) || 60;
-
-          // Populate proctoring configurations from imported paper
-          const fullscreen = paper.fullscreenMode === '1' || paper.fullscreenMode === true;
-          if (el('mentor-fullscreen-toggle')) el('mentor-fullscreen-toggle').checked = fullscreen;
-          mentor.toggleFullscreenRule(fullscreen);
-
-          const maxExits = parseInt(paper.maxFullscreenExits) || 5;
-          if (el('mentor-max-exits')) el('mentor-max-exits').value = maxExits;
-
-          const blockCopy = paper.blockCopyPaste === '1' || paper.blockCopyPaste === true;
-          if (el('mentor-block-copypaste-toggle')) el('mentor-block-copypaste-toggle').checked = blockCopy;
-          mentor.toggleCopyPasteRule(blockCopy);
-          if (el('mentor-max-copypaste')) el('mentor-max-copypaste').value = parseInt(paper.maxCopyPasteAttempts) || 3;
-
-          showExamAlert(`Successfully pre-loaded quiz template: "${paper.title || 'Imported'}" (${paper.questions.length} questions, ${paper.datasets ? paper.datasets.length : 0} datasets).\n\nClick "Create Room" to instantiate the test.`, { title: 'Template Loaded' });
-
-        } catch (err) {
-          showExamAlert('Failed to parse quiz template JSON: ' + err.message, { title: 'Parse Error', danger: true });
+        let paper = null;
+        try { paper = JSON.parse(e.target.result); } catch (err) { /* reported below */ }
+        if (!paper || !Array.isArray(paper.questions)) {
+          failed(`${file.name} is not a saved paper`);
+          return;
         }
+        state.mentor.pendingPaper = paper;
+        state.mentor.pendingPaperName = file.name;
+
+        // The paper brings its own title and rules.
+        const on = value => value === '1' || value === true;
+        el('mentor-title').value = paper.title || 'Imported Quiz';
+        el('mentor-timed-toggle').checked = on(paper.timed);
+        el('mentor-duration').value = parseInt(paper.duration) || 60;
+        el('mentor-fullscreen-toggle').checked = on(paper.fullscreenMode);
+        el('mentor-max-exits').value = parseInt(paper.maxFullscreenExits) || 5;
+        el('mentor-block-copypaste-toggle').checked = on(paper.blockCopyPaste);
+        el('mentor-max-copypaste').value = parseInt(paper.maxCopyPasteAttempts) || 3;
+        syncCreateForm();
+        CREATE_FIELDS.forEach(checkCreateField);
+        saveCreateDraft();
       };
       reader.readAsText(file);
       input.value = '';
+    },
+
+    removePaperForCreate() {
+      state.mentor.pendingPaper = null;
+      state.mentor.pendingPaperName = '';
+      showFormError(el('mentor-paper-err'), '');
+      syncCreateForm();
+      saveCreateDraft();
+      el('btn-load-paper-create').focus();
     },
 
     async loadPaperData(roomId, mentorId, paper, onProgress) {
@@ -1818,6 +1905,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const pop = el('exam-settings-pop');
       if (!meta || (pop && !pop.hidden)) return;   // never overwrite what the mentor is editing
       const on = value => value === '1' || value === 1 || value === true;
+      const before = Number(state.mentor.duration);
       Object.assign(state.mentor, {
         timed: on(meta.timed),
         duration: parseInt(meta.duration, 10) || 60,
@@ -1827,6 +1915,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         maxCopyPasteAttempts: parseInt(meta.maxCopyPasteAttempts, 10) || 3,
         revealHiddenFailures: on(meta.revealHiddenFailures),
       });
+      // Time was added, perhaps after the countdown had already stopped at zero.
+      if (state.mentor.status === 'live' && state.mentor.duration > before) mentor._startTimer();
     },
 
     // Top-bar schedule chip and the main button follow the schedule's state.
@@ -2109,7 +2199,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         localStorage.removeItem('exam_room_id');
       } catch (e) { /* storage unavailable */ }
       Object.assign(state.mentor, {
-        roomId: null, roomIdToken: '', title: '', questions: [], datasets: [], pendingPaper: null, currentQId: null,
+        roomId: null, title: '', questions: [], datasets: [], pendingPaper: null, currentQId: null,
         renderedRoomId: null, status: 'waiting', startedAt: null, scheduledStartAt: null, scheduleReady: false,
         revealHiddenFailures: false, lbRowsById: {}, lbPrev: null, lb: null, lastSavedBody: null, participantCount: 0,
       });
@@ -2220,14 +2310,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     _startTimer() {
-      const { startedAt, duration } = state.mentor;
-      if (!startedAt || !state.mentor.timed) return;
+      if (!state.mentor.startedAt || !state.mentor.timed) return;
       el('mentor-timer-row').style.display = 'flex';
 
       clearInterval(state.mentor.timerInterval);
+      let checkedAt = Date.now();
       state.mentor.timerInterval = setInterval(() => {
-        const elapsed = Math.floor((mentor._serverNow() / 1000) - startedAt);
-        const remaining = (duration * 60) - elapsed;
+        const remaining = mentor._secondsLeft();
         const timerEl = el('mentor-timer-display');
         if (!timerEl) return;
         timerEl.textContent = formatTime(remaining);
@@ -2236,9 +2325,36 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         else if (remaining <= 300) timerEl.classList.add('exam-timer-warning');
         if (remaining <= 0) {
           clearInterval(state.mentor.timerInterval);
-          mentor.endExam();
+          mentor._timeIsUp();
+        } else if (Date.now() - checkedAt > 30000) {
+          checkedAt = Date.now();
+          mentor._refreshDuration();
         }
       }, 1000);
+    },
+
+    // Read on every tick: an administrator can add time to a running exam.
+    _secondsLeft() {
+      const { startedAt, duration } = state.mentor;
+      return (duration * 60) - Math.floor((mentor._serverNow() / 1000) - startedAt);
+    },
+
+    // False when the server did not answer.
+    async _refreshDuration() {
+      const roomId = state.mentor.roomId;
+      const res = await apiCall(`/api/exam/room/${roomId}/status`);
+      if (!res || res.status !== 'ok') return false;
+      if (state.mentor.roomId === roomId && Number(res.duration) > 0) state.mentor.duration = Number(res.duration);
+      return true;
+    },
+
+    async _timeIsUp() {
+      const roomId = state.mentor.roomId;
+      const answered = await mentor._refreshDuration();
+      if (state.mentor.roomId !== roomId || state.mentor.status !== 'live') return;
+      if (mentor._secondsLeft() > 0) mentor._startTimer();
+      else if (answered) mentor.endExam();
+      else state.mentor.timerInterval = setTimeout(mentor._timeIsUp, 5000);   // never end an exam on a guess
     },
 
     _updateQCounts() {
@@ -3302,7 +3418,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         statusEl.style.color = 'var(--text3)';
       }
 
-      const res = await runExamSql(state.mentor.roomId, datasetIds, query);
+      const res = await runExamSql(state.mentor.roomId, datasetIds, query, 10000, {
+        onProgress: event => { if (statusEl) statusEl.textContent = event.waitSeconds ? `${event.label}, ${event.detail}` : event.label; }
+      });
       if (res.status === 'ok') {
         q.lastOutputPreview = (res.rows || []).slice(0, 20);
         q.lastOutputError = null;
@@ -4595,85 +4713,27 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const section = (el('student-section') ? el('student-section').value.trim().toUpperCase() : 'A') || 'A';
       const roomId = normRoomId(el('student-room-id').value);
 
-      // Strict Validation
-      let valid = true;
-      
-      // Name: minimum 3 chars, letters/spaces/dots/hyphens only
-      if (!name || name.length < 3) {
-        el('student-name').classList.add('has-err');
-        el('student-name-err').textContent = '// Full Name must be at least 3 characters';
-        el('student-name-err').style.display = 'block';
-        valid = false;
-      } else if (!/^[a-zA-Z\s\.\-']+$/.test(name)) {
-        el('student-name').classList.add('has-err');
-        el('student-name-err').textContent = '// Name can only contain letters, spaces, or dots';
-        el('student-name-err').style.display = 'block';
-        valid = false;
-      } else {
-        el('student-name').classList.remove('has-err');
-        el('student-name-err').style.display = 'none';
-      }
-
-      // Roll Number: alphanumeric, 3-20 chars
-      if (!rollNo || rollNo.length < 3) {
-        el('student-roll').classList.add('has-err');
-        el('student-roll-err').textContent = '// Valid Roll number required (min 3 chars)';
-        el('student-roll-err').style.display = 'block';
-        valid = false;
-      } else if (!/^[A-Z0-9\-]+$/.test(rollNo)) {
-        el('student-roll').classList.add('has-err');
-        el('student-roll-err').textContent = '// Roll number must be alphanumeric (no special symbols)';
-        el('student-roll-err').style.display = 'block';
-        valid = false;
-      } else {
-        el('student-roll').classList.remove('has-err');
-        el('student-roll-err').style.display = 'none';
-      }
-
-      // Branch
-      if (!branch) {
-        el('student-branch').classList.add('has-err');
-        el('student-branch-err').textContent = '// Select a branch';
-        el('student-branch-err').style.display = 'block';
-        valid = false;
-      } else {
-        el('student-branch').classList.remove('has-err');
-        el('student-branch-err').style.display = 'none';
-      }
-
-      // Section
-      if (!section || !/^[A-Z0-9\-]+$/.test(section)) {
-        if (el('student-section')) el('student-section').classList.add('has-err');
-        if (el('student-section-err')) {
-          el('student-section-err').textContent = '// Enter a valid Section';
-          el('student-section-err').style.display = 'block';
-        }
-        valid = false;
-      } else {
-        if (el('student-section')) el('student-section').classList.remove('has-err');
-        if (el('student-section-err')) el('student-section-err').style.display = 'none';
-      }
-
-      // Room ID
-      if (!roomId || (window.CodeLeafRoomIds && !CodeLeafRoomIds.isValid(roomId))) {
-        el('student-room-id').classList.add('has-err');
-        el('student-room-err').textContent = '// Enter the 11-digit Room ID (e.g. 123 4567 8901)';
-        el('student-room-err').style.display = 'block';
-        valid = false;
-      } else {
-        el('student-room-id').classList.remove('has-err');
-        el('student-room-err').style.display = 'none';
-      }
+      const checks = {
+        'student-name': !name || name.length < 3 ? 'Enter your full name (at least 3 characters)'
+          : !/^[a-zA-Z\s\.\-']+$/.test(name) ? 'Use only letters, spaces, dots, hyphens and apostrophes' : '',
+        'student-roll': !rollNo || rollNo.length < 3 ? 'Enter your roll number (at least 3 characters)'
+          : !/^[A-Z0-9\-]+$/.test(rollNo) ? 'Use only letters, digits and hyphens' : '',
+        'student-branch': branch ? '' : 'Select your branch',
+        'student-section': /^[A-Z0-9\-]+$/.test(section) ? '' : 'Use only letters, digits and hyphens',
+        'student-room-id': !roomId || !CodeLeafRoomIds.isValid(roomId) ? 'Enter the 11-digit room ID' : '',
+      };
+      const wrong = Object.keys(checks).filter(id => !setFieldError(id, checks[id]));
+      if (wrong.length) el(wrong[0]).focus();
+      const valid = !wrong.length;
+      showFormError(el('student-join-err'), '');
 
       if (!valid) return;
 
-      el('btn-join-room').disabled = true;
-      el('btn-join-room').textContent = 'Verifying & Joining...';
+      setFormBusy('btn-join-room', 'Joining…');
 
       // The mentor typing their own room ID gets the mentor console back.
       if (await resumeMentorSession(roomId)) {
-        el('btn-join-room').disabled = false;
-        el('btn-join-room').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M10 17l5-5-5-5v10zm-5 0l5-5-5-5v10z"/></svg> Join Room';
+        setFormBusy('btn-join-room', '');
         return;
       }
 
@@ -4681,8 +4741,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         name, rollNo, branch, section
       });
 
-      el('btn-join-room').disabled = false;
-      el('btn-join-room').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="white"><path d="M10 17l5-5-5-5v10zm-5 0l5-5-5-5v10z"/></svg> Join Room';
+      setFormBusy('btn-join-room', '');
 
       if (res.status === 'ok') {
         state.student.roomId = roomId;
@@ -4711,8 +4770,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           showPanel('exam-thankyou-panel');
           return;
         }
-        el('student-join-err').textContent = res.message || res.error || '// Verification Failed: Unable to join room';
-        el('student-join-err').style.display = 'block';
+        showFormError(el('student-join-err'), formProblem(res, 'Could not join this room'));
       }
     },
 
@@ -4737,7 +4795,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             clearInterval(state.student.pollInterval);
             studentNS._clearWaitSchedule();
             await studentNS.autoSaveAllResponses();
-            studentNS.handleKicked(reason);
+            studentNS.handleKicked(reason, res.kickedBy);
             return;
           }
           // Students never see who else is in the room (the server sends that list to mentors only).
@@ -4767,7 +4825,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       clearInterval(state.student.pollInterval);
       clearInterval(state.student.timerInterval);
       clearInterval(state.student.fullscreenWatchInterval);
-      clearTimeout(state.student.autoSaveTimeout);
       studentNS._clearWaitSchedule();
       state.student.roomId = null;
       clearExamSession('student');
@@ -4895,6 +4952,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     async initExam(roomId) {
+      if (state.student.roomId === roomId) await studentNS.autoSaveAllResponses();   // opened again: the server's copy replaces this one
       const res = await apiCall(`/api/exam/room/${roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
       if (roomIsGone(res)) { studentNS._roomGone(); return; }
       if (res.status !== 'ok') {
@@ -4906,7 +4964,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (isStudentKicked(res.kicked, state.student.studentId)) {
         const reason = res.kicked[state.student.studentId];
         await studentNS.autoSaveAllResponses();
-        studentNS.handleKicked(reason);
+        studentNS.handleKicked(reason, res.kickedBy);
         return;
       }
       if (res.meta && res.meta.status === 'ended') { showPanel('exam-thankyou-panel'); return; }
@@ -4965,6 +5023,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
                   q._studentDrafts[sub.language] = sub.code || '';
                 }
               }
+              state.student.saves[q.id] = { stored: answerKey(studentNS._draftBody(q)), loaded: true };
             }
           });
         }
@@ -5004,7 +5063,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             clearInterval(state.student.pollInterval);
             clearInterval(state.student.timerInterval);
             await studentNS.autoSaveAllResponses();
-            studentNS.handleKicked(reason);
+            studentNS.handleKicked(reason, statusRes.kickedBy);
             return;
           }
           if (statusRes.roomStatus === 'ended') {
@@ -5014,6 +5073,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             studentNS._lockExam();
             return;
           }
+          // Handed in already (an administrator can do it for a student): nothing more is accepted.
+          if (statusRes.finished) {
+            clearInterval(state.student.pollInterval);
+            clearInterval(state.student.timerInterval);
+            studentNS._lockExam();
+            return;
+          }
+          studentNS._followExtension(statusRes);
           if (statusRes.paperVersion && statusRes.paperVersion !== state.student.paperVersion) {
             await studentNS._syncUpdatedPaper(statusRes.paperVersion);
           }
@@ -5031,8 +5098,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (state.student.paperSyncInFlight || !state.student.roomId) return;
       state.student.paperSyncInFlight = true;
       try {
-        clearTimeout(state.student.autoSaveTimeout);
-        studentNS.saveCurrentActiveDraft();
         await studentNS.autoSaveAllResponses();
 
         const res = await apiCall(`/api/exam/room/${state.student.roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
@@ -5089,6 +5154,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       startedAt = parseInt(startedAt);
       durationMin = parseInt(durationMin);
       if (isNaN(startedAt) || isNaN(durationMin) || durationMin <= 0) return;
+      state.student.timerMinutes = durationMin;
 
       timerEl.style.display = 'flex';
       timerEl.style.fontFamily = "'JetBrains Mono',monospace";
@@ -5102,11 +5168,36 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         timerEl.style.color = remaining <= 60 ? 'var(--red)' : remaining <= 300 ? 'var(--yellow)' : 'var(--green2)';
         if (remaining <= 0) {
           clearInterval(state.student.timerInterval);
-          studentNS.autoSaveAllResponses().then(function() {
-            studentNS._lockExam();
-          });
+          studentNS._timeIsUp();
         }
       }, 1000);
+    },
+
+    async _timeIsUp() {
+      const { roomId, studentId, timerMinutes } = state.student;
+      await studentNS.autoSaveAllResponses();
+      // Time may have been added since the last poll.
+      const res = await apiCall(`/api/exam/room/${roomId}/status?studentId=${encodeURIComponent(studentId || '')}`);
+      if (state.student.roomId !== roomId || state.student.timerMinutes !== timerMinutes) return;   // left, or a poll was faster
+      if (res && res.status === 'ok' && studentNS._followExtension(res)) return;
+      state.student.timeIsUp = true;
+      studentNS._lockExam();
+    },
+
+    // An administrator added time: the countdown follows, and a paper that closed at the old end opens again.
+    _followExtension(status) {
+      const minutes = Number(status.duration);
+      if (status.roomStatus !== 'live' || status.finished || !status.startedAt
+          || !state.student.timerMinutes || !(minutes > state.student.timerMinutes)) return false;
+      studentNS._startExamTimer(status.startedAt, minutes);
+      if (state.student.timeIsUp) {
+        state.student.timeIsUp = false;
+        state.student.ignoreFullscreenChange = false;
+        if (state.student.examEditor) state.student.examEditor.setOption('readOnly', false);
+        showPanel('exam-student-exam-panel');
+      }
+      setStudentSaveState(`More time was added: ${minutes} minutes in total`, 'saved');
+      return true;
     },
 
     _initStudentEditor() {
@@ -5151,24 +5242,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       cm.on('change', () => {
         const currentQ = state.student.questions[state.student.currentQIdx];
         if (currentQ) {
-          if (currentQ.type === 'query') {
-            currentQ._studentDraft = cm.getValue();
-          } else if (currentQ.type === 'coding') {
-            currentQ._studentDrafts = currentQ._studentDrafts || {};
-            currentQ._studentDrafts[currentQ.language || 'python'] = cm.getValue();
-            currentQ._studentDraft = cm.getValue();
-          }
+          studentNS.saveCurrentActiveDraft();
           if (state.student.status[currentQ.id] !== 'submitted') {
             state.student.status[currentQ.id] = 'draft';
             studentNS._renderQNav();
           }
           setStudentSaveState('Unsaved', 'dirty');
-          
-          // Debounce auto-save to Redis
-          clearTimeout(state.student.autoSaveTimeout);
-          state.student.autoSaveTimeout = setTimeout(() => {
-            studentNS.autoSaveSingleQuestion(currentQ);
-          }, 500);
+          studentNS._saveSoon(currentQ.id);
         }
       });
       cm.on('paste', (instance, e) => {
@@ -5581,12 +5661,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       studentNS._renderMCQOptions(q);
       studentNS._renderQNav();
       setStudentSaveState('Saving…', 'saving');
-
-      // Debounce auto-save to Redis
-      clearTimeout(state.student.autoSaveTimeout);
-      state.student.autoSaveTimeout = setTimeout(() => {
-        studentNS.autoSaveSingleQuestion(q);
-      }, 500);
+      studentNS._saveSoon(q.id);
     },
 
     // The console is fully hidden when closed (panel and resize handle), opens
@@ -5651,7 +5726,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
       
       // Auto-save the new draft immediately
-      studentNS.autoSaveSingleQuestion(q);
+      studentNS.autoSaveSingleQuestion(q.id);
     },
 
     setConsoleTab(tab) {
@@ -5661,18 +5736,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const pane = el(`student-pane-${t}`);
         if (pane) pane.classList.toggle('active', t === tab);
       });
-    },
-
-    toggleExecutionLog() {
-      const card = el('student-execution-card');
-      const toggle = el('student-execution-toggle');
-      if (!card) return;
-      const collapsed = card.classList.toggle('is-collapsed');
-      if (toggle) {
-        toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-        toggle.setAttribute('title', collapsed ? 'Expand execution log' : 'Collapse execution log');
-        toggle.textContent = collapsed ? '⌄' : '⌃';
-      }
     },
 
     async runQuery() {
@@ -5703,25 +5766,26 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           return;
         }
         setStudentRunButton(true);
-        setExamExecutionOrigin('remote');
-        const res = await runExamSql(state.student.roomId, datasetIds, query, 10000, { signal: execution.controller.signal });
+        const progress = startExamProgress('query');
+        const res = await runExamSql(state.student.roomId, datasetIds, query, 10000,
+          { signal: execution.controller.signal, onProgress: progress.onProgress });
         if (studentExecutionStopped(execution)) return;
         setStudentRunButton(false);
+        if (res.status === 'ok') {
+          const count = (res.rows || []).length;
+          progress.finish('done', { label: `${count} row${count === 1 ? '' : 's'}`, engine: examEngine(q) });
+        } else failExamProgress(progress, res, 'The query failed');
         if (!studentNS.isCurrentQ(q)) return;
         if (res.status === 'ok') {
           state.student.sqlResult = res;
           q._studentResult = res;
           state.student.lastRunOutput = { columns: res.columns || [], rows: res.rows || [] };
-          el('student-console-status').textContent = `— ${(res.rows || []).length} row(s)`;
-          el('student-console-status').style.color = 'var(--text3)';
           el('student-pane-yours').innerHTML = renderExamSqlResult(res);
           state.student.hasRunOnce = true;
           el('student-submit-query-btn').disabled = false;
           el('student-submit-query-btn').style.opacity = '1';
         } else {
-          el('student-console-status').textContent = '— Error';
-          el('student-console-status').style.color = 'var(--red)';
-          el('student-pane-yours').innerHTML = `<span style="color:var(--red)">${escapeExamHtml(res.error || '// Unknown error')}</span>`;
+          el('student-pane-yours').innerHTML = `<div class="run-error">${escapeExamHtml(res.error || 'The query failed')}</div>`;
         }
         studentNS._fetchExpectedPreview(q.id);
         return;
@@ -5733,19 +5797,15 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         // Run executes the sample cases. Neither is graded: hidden cases are
         // only ever run by Submit.
         const hasCustomInput = state.student.activeConsoleTab === 'custom' && customInputVal.trim().length > 0;
-        const languageLabel = String(q.language || 'program').toUpperCase();
 
         setStudentRunButton(true);
-        startStudentExecutionCard(q.language);
-        setExamExecutionOrigin('remote');
-        el('student-console-status').style.color = 'var(--text3)';
         state.student.runResults = state.student.runResults || {};
         state.student.testResults = state.student.testResults || {};
 
         if (hasCustomInput) {
           // The student's code (with the hidden driver code) and the
           // reference solution both run on this input; the outputs are compared.
-          const customProgress = startExamProgress(`Sending ${languageLabel} to the exam server`);
+          const customProgress = startExamProgress('program');
           const customResult = await apiStream(`/api/exam/room/${state.student.roomId}/question/${q.id}/custom-verify`, {
             studentId: state.student.studentId,
             language: q.language,
@@ -5761,20 +5821,19 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
               expectedOutput: customResult.expectedOutput || ''
             };
             state.student.hasRunOnce = true;
-            customProgress.finish('done', 'Execution finished');
+            customProgress.finish(...customRunEnding(customResult, q));
             if (studentNS.isCurrentQ(q)) {
               studentNS.initConsoleTabs();
               studentNS.selectConsoleTab('custom');
             }
           } else {
-            customProgress.finish(customResult.aborted ? 'stopped' : 'error', customResult.aborted ? 'Execution stopped' : 'Execution failed');
-            if (!customResult.aborted) showExamAlert('Failed to run: ' + (customResult.error || 'Unknown error'), { title: 'Run Failed', danger: true });
+            failExamProgress(customProgress, customResult, 'The run could not be completed');
+            if (!customResult.aborted && customResult.code !== 'RATE_LIMITED') showExamAlert('Failed to run: ' + (customResult.error || 'Unknown error'), { title: 'Run Failed', danger: true });
           }
-          finishStudentExecutionCard();
           return;
         }
 
-        const runProgress = startExamProgress(`Sending ${languageLabel} to the exam server`);
+        const runProgress = startExamProgress('program');
         const sampled = await apiStream(`/api/exam/room/${state.student.roomId}/run`, {
           studentId: state.student.studentId,
           questionId: q.id,
@@ -5785,21 +5844,19 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         if (studentExecutionStopped(execution)) return;
         setStudentRunButton(false);
         if (sampled.status !== 'ok') {
-          runProgress.finish(sampled.aborted ? 'stopped' : 'error', sampled.aborted ? 'Execution stopped' : 'Execution failed');
-          if (!sampled.aborted) showExamAlert('Failed to run: ' + (sampled.error || 'Unknown error'), { title: 'Run Failed', danger: true });
-          finishStudentExecutionCard();
+          failExamProgress(runProgress, sampled, 'The run could not be completed');
+          if (!sampled.aborted && sampled.code !== 'RATE_LIMITED') showExamAlert('Failed to run: ' + (sampled.error || 'Unknown error'), { title: 'Run Failed', danger: true });
           return;
         }
         state.student.hasRunOnce = true;
         if (!sampled.cases || !sampled.cases.length) {
           // No sample cases: just show what the program printed.
           state.student.runResults[`${q.id}-custom`] = sampled.plain || { stdout: '', stderr: '', code: 0 };
-          runProgress.finish('done', 'Execution finished');
+          runProgress.finish('done', { label: 'Finished', engine: examEngine(q) });
           if (studentNS.isCurrentQ(q)) {
             studentNS.initConsoleTabs();
             studentNS.selectConsoleTab('custom');
           }
-          finishStudentExecutionCard();
           return;
         }
         state.student.testResults[q.id] = { ...sampled, graded: false };
@@ -5809,12 +5866,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             code: c.verdict === 'Accepted' || c.verdict === 'Wrong Answer' ? 0 : 1
           };
         });
-        runProgress.finish('done', 'Sample run finished');
+        const matched = sampled.passed === sampled.total;
+        runProgress.finish(matched ? 'done' : 'error', {
+          label: `${sampled.passed} of ${sampled.total} sample ${sampled.total === 1 ? 'case matches' : 'cases match'}`, engine: examEngine(q)
+        });
         if (studentNS.isCurrentQ(q)) {
           studentNS.initConsoleTabs();
           studentNS.selectConsoleTab('result');
         }
-        finishStudentExecutionCard();
         return;
       }
 
@@ -5825,34 +5884,30 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
 
       setStudentRunButton(true);
-      setExamExecutionOrigin('remote');
-      el('student-console-status').style.color = 'var(--text3)';
-
-      const res = await apiCall(`/api/exam/room/${state.student.roomId}/query`, 'POST', {
+      const progress = startExamProgress('query');
+      const res = await apiStream(`/api/exam/room/${state.student.roomId}/query`, {
         datasetIds,
         query,
         limit: 100,
-      }, { signal: execution.controller.signal });
+      }, { signal: execution.controller.signal, onProgress: progress.onProgress });
 
       if (studentExecutionStopped(execution)) return;
 
-      el('student-run-btn').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg> Run';
-      el('student-run-btn').disabled = false;
+      setStudentRunButton(false);
+      const found = res.results !== undefined ? res.results : (res.data || []);
+      if (res.status === 'ok') {
+        progress.finish('done', { label: `${found.length} document${found.length === 1 ? '' : 's'}`, engine: examEngine(q) });
+      } else failExamProgress(progress, res, 'The query failed');
       if (!studentNS.isCurrentQ(q)) return;
 
       if (res.status === 'ok' || res.data || res.results) {
-        const results = res.results !== undefined ? res.results : (res.data || []);
-        state.student.lastRunOutput = results;
-        el('student-console-status').textContent = `— ${results.length} doc(s)`;
-        el('student-console-status').style.color = 'var(--text3)';
-        el('student-pane-yours').innerHTML = `<pre style="color:var(--text);font-size:11px;white-space:pre-wrap">${JSON.stringify(results, null, 2)}</pre>`;
+        state.student.lastRunOutput = found;
+        el('student-pane-yours').innerHTML = `<pre style="color:var(--text);font-size:11px;white-space:pre-wrap">${escapeExamHtml(JSON.stringify(found, null, 2))}</pre>`;
         state.student.hasRunOnce = true;
         el('student-submit-query-btn').disabled = false;
         el('student-submit-query-btn').style.opacity = '1';
       } else {
-        el('student-console-status').textContent = '— Error';
-        el('student-console-status').style.color = 'var(--red)';
-        el('student-pane-yours').innerHTML = `<span style="color:var(--red)">${escapeExamHtml(res.error || '// Unknown error')}</span>`;
+        el('student-pane-yours').innerHTML = `<div class="run-error">${escapeExamHtml(res.error || 'The query failed')}</div>`;
       }
 
       // Run only shows the output next to the expected-output preview; the
@@ -5999,8 +6054,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         // The server compiles and grades the submission against its private
         // test cases; the browser never receives hidden inputs or outputs.
         if (submitBtn) submitBtn.textContent = 'Grading on server...';
-        startStudentExecutionCard(q.language);
-        setExamExecutionOrigin('remote');
       } else {
         const cm = state.student.examEditor;
         body.query = cm ? cm.getValue() : '';
@@ -6021,15 +6074,16 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         el('student-mcq-status').style.color = 'var(--text3)';
       }
 
-      const gradeProgress = q.type === 'coding' ? startExamProgress('Submitting for grading') : null;
-      if (q.type === 'coding') body.submissionKey = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const gradeProgress = isMCQ ? null : startExamProgress('answer');
+      if (!isMCQ) body.submissionKey = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       let res = gradeProgress
         ? await apiStream(`/api/exam/room/${state.student.roomId}/submit`, body, { onProgress: gradeProgress.onProgress })
         : await apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', body);
       if (res && res.status === 'queued') res = await waitForGrading(res, gradeProgress && gradeProgress.onProgress);
       if (gradeProgress) {
-        gradeProgress.finish(res.status === 'ok' ? 'done' : 'error', res.status === 'ok' ? 'Graded on the server' : 'Grading failed');
-        finishStudentExecutionCard();
+        if (res.status === 'ok') {
+          gradeProgress.finish(res.correct ? 'done' : 'error', { label: res.correct ? 'Accepted' : 'Wrong answer', engine: examEngine(q) });
+        } else failExamProgress(gradeProgress, res, 'The answer was not submitted');
       }
 
       if (submitBtn) {
@@ -6039,6 +6093,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       if (res.status === 'ok') {
         const isCorrect = res.correct;
+        // Work typed while this was graded stays. A server of the previous version has just written the
+        // submitted answer over it: send it again.
+        const save = state.student.saves[q.id];
+        if (!isMCQ && save && answerKey(studentNS._draftBody(q)) !== answerKey(body)) {
+          save.stored = null;
+          studentNS._saveSoon(q.id);
+        }
         if (isMCQ) {
           el('student-mcq-status').textContent = '// Answer submitted.';
           el('student-mcq-status').style.color = 'var(--green3)';
@@ -6050,15 +6111,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         } else if (q.type === 'coding') {
           const passed = res.passedCount !== undefined ? res.passedCount : (isCorrect ? (q.testCases || []).length : 0);
           const total = res.totalCount !== undefined ? res.totalCount : (q.testCases || []).length;
-          
-          if (studentNS.isCurrentQ(q)) {
-            el('student-console-status').textContent = isCorrect ? '— Accepted' : '— Wrong Answer';
-            el('student-console-status').style.color = isCorrect ? 'var(--green3)' : 'var(--red)';
-          }
-          
-          q._studentDrafts = q._studentDrafts || {};
-          q._studentDrafts[q.language] = body.code;
-          q._studentDraft = body.code;
 
           if (Array.isArray(res.cases) && res.cases.length) {
             state.student.testResults = state.student.testResults || {};
@@ -6079,17 +6131,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             if (outputArea) outputArea.innerHTML = `<div style="color:var(--green3);font-weight:bold;font-size:12px">Submitted</div><div style="margin-top:6px;font-size:11px;color:var(--text3)">Score: ${res.score} / ${q.marks}</div>`;
           }
         } else {
-          if (studentNS.isCurrentQ(q)) {
-            el('student-console-status').textContent = isCorrect ? '— Accepted' : '— Wrong Answer';
-            el('student-console-status').style.color = isCorrect ? 'var(--green3)' : 'var(--red)';
-          }
-          q._studentDraft = body.query;
           studentNS._fetchExpectedPreview(q.id);
         }
         state.student.status[q.id] = 'submitted';
       } else {
         if (res.error === 'kicked' || res.status === 403) {
-          studentNS.handleKicked(res.message);
+          studentNS.handleKicked(res.message, res.kickedBy);
           return;
         }
         // Revert optimistic update on error
@@ -6097,9 +6144,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         if (isMCQ) {
           el('student-mcq-status').textContent = res.error || '// Submission failed';
           el('student-mcq-status').style.color = 'var(--red)';
-        } else if (studentNS.isCurrentQ(q)) {
-          el('student-console-status').textContent = '— Submission failed';
-          el('student-console-status').style.color = 'var(--red)';
         }
       }
       studentNS._renderQNav();
@@ -6121,143 +6165,119 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
     },
 
-    async autoSaveAllResponses() {
-      // 1. Sync current active editor value to drafts
-      studentNS.saveCurrentActiveDraft();
-      
-      // 2. Prepare submission payloads for all modified questions
-      const promises = [];
-      
-      if (state.student.questions && state.student.questions.length > 0) {
-        state.student.questions.forEach(function(q) {
-          let body = {
-            studentId: state.student.studentId,
-            questionId: q.id,
-            type: q.type,
-            marks: q.marks,
-            isAutoSave: true
-          };
-          
-          let hasValue = false;
-          
-          if (q.type === 'mcq') {
-            if (q.isMultiSelect) {
-              if (state.student.selectedOptions && state.student.selectedOptions.length > 0) {
-                body.selectedOptions = state.student.selectedOptions;
-                hasValue = true;
-              } else if (q._studentSelectedOptions && q._studentSelectedOptions.length > 0) {
-                body.selectedOptions = q._studentSelectedOptions;
-                hasValue = true;
-              }
-            } else {
-              if (state.student.selectedOption !== null && state.student.selectedOption !== undefined) {
-                body.selectedOption = state.student.selectedOption;
-                hasValue = true;
-              } else if (q._studentSelectedOption !== null && q._studentSelectedOption !== undefined) {
-                body.selectedOption = q._studentSelectedOption;
-                hasValue = true;
-              }
-            }
-          } else if (q.type === 'coding') {
-            const draft = q._studentDrafts ? q._studentDrafts[q.language] : q._studentDraft;
-            if (draft && draft.trim()) {
-              body.code = draft;
-              body.language = q.language;
-              hasValue = true;
-            }
-          } else if (isDataQuestion(q)) {
-            const draft = q._studentDraft;
-            if (draft && draft.trim()) {
-              body.query = draft;
-              body.datasetIds = q.datasetIds || (q.datasetId ? [q.datasetId] : []);
-              if (q.type === 'sql') {
-                body.queryType = 'sql';
-                body.studentResult = q._studentResult || (state.student.currentQIdx === state.student.questions.indexOf(q) ? state.student.sqlResult : null) || { columns: [], rows: [] };
-              } else {
-                body.studentOutput = (state.student.currentQIdx === state.student.questions.indexOf(q)) ? (state.student.lastRunOutput || []) : [];
-              }
-              hasValue = true;
-            }
-          }
-          
-          if (hasValue) {
-            promises.push(
-              apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', body)
-                .catch(function(err) { console.error("Auto-save failed for question " + q.id, err); })
-            );
-          }
-        });
-      }
-      
-      if (promises.length > 0) {
-        setStudentSaveState('Saving…', 'saving');
-        await Promise.all(promises);
-        setStudentSaveState('Saved', 'saved');
-      }
-    },
-
-    async autoSaveSingleQuestion(q) {
-      if (!q) return;
-      let body = {
+    // The student's own answer to `q` as an autosave request; null when there is nothing to save.
+    _draftBody(q) {
+      const body = {
         studentId: state.student.studentId,
         questionId: q.id,
         type: q.type,
         marks: q.marks,
         isAutoSave: true
       };
-      
-      let hasValue = false;
       if (q.type === 'mcq') {
         if (q.isMultiSelect) {
-          const opts = (state.student.currentQIdx === state.student.questions.indexOf(q)) ? state.student.selectedOptions : q._studentSelectedOptions;
-          if (opts && opts.length > 0) {
-            body.selectedOptions = opts;
-            hasValue = true;
-          }
-        } else {
-          const opt = (state.student.currentQIdx === state.student.questions.indexOf(q)) ? state.student.selectedOption : q._studentSelectedOption;
-          if (opt !== null && opt !== undefined) {
-            body.selectedOption = opt;
-            hasValue = true;
-          }
+          // An empty list is saved too: the student cleared every option again.
+          return Array.isArray(q._studentSelectedOptions) ? { ...body, selectedOptions: q._studentSelectedOptions } : null;
         }
-      } else if (q.type === 'coding') {
+        const option = q._studentSelectedOption;
+        return option !== null && option !== undefined ? { ...body, selectedOption: option } : null;
+      }
+      if (q.type === 'coding') {
         const draft = q._studentDrafts ? q._studentDrafts[q.language] : q._studentDraft;
-        if (draft && draft.trim()) {
-          body.code = draft;
-          body.language = q.language;
-          hasValue = true;
-        }
-      } else if (isDataQuestion(q)) {
-        const draft = q._studentDraft;
-        if (draft && draft.trim()) {
-          body.query = draft;
-          body.datasetIds = q.datasetIds || (q.datasetId ? [q.datasetId] : []);
-          if (q.type === 'sql') {
-            body.queryType = 'sql';
-            body.studentResult = q._studentResult || (state.student.currentQIdx === state.student.questions.indexOf(q) ? state.student.sqlResult : null) || { columns: [], rows: [] };
-          } else {
-            body.studentOutput = (state.student.currentQIdx === state.student.questions.indexOf(q)) ? (state.student.lastRunOutput || []) : [];
-          }
-          hasValue = true;
-        }
+        return draft && draft.trim() ? { ...body, code: draft, language: q.language } : null;
       }
-      
-      if (hasValue) {
-        setStudentSaveState('Saving…', 'saving');
-        apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', body)
-          .then(function(res) {
-            if (res && res.status === 'ok') setStudentSaveState('Saved', 'saved');
-            else setStudentSaveState('Offline', 'error');
-          })
-          .catch(function(err) {
-            console.error("Debounced auto-save failed for question " + q.id, err);
-            setStudentSaveState('Offline', 'error');
-          });
+      if (!isDataQuestion(q) || !(q._studentDraft || '').trim()) return null;
+      const open = state.student.currentQIdx === state.student.questions.indexOf(q);
+      Object.assign(body, { query: q._studentDraft, datasetIds: q.datasetIds || (q.datasetId ? [q.datasetId] : []) });
+      if (q.type === 'sql') {
+        body.queryType = 'sql';
+        body.studentResult = q._studentResult || (open ? state.student.sqlResult : null) || { columns: [], rows: [] };
+      } else {
+        body.studentOutput = open ? (state.student.lastRunOutput || []) : [];
       }
+      return body;
     },
 
-    handleKicked(reason) {
+    // Resolves to false when the server did not get every answer.
+    async autoSaveAllResponses() {
+      studentNS.saveCurrentActiveDraft();
+      const saved = await Promise.all((state.student.questions || []).map(q => studentNS.autoSaveSingleQuestion(q.id)));
+      return saved.every(Boolean);
+    },
+
+    // Every question has its own timer: an answer to the next question must not cancel this one's save.
+    _saveSoon(id, delay = 500) {
+      const save = state.student.saves[id] = state.student.saves[id] || {};
+      clearTimeout(save.timer);
+      save.timer = setTimeout(() => studentNS.autoSaveSingleQuestion(id), delay);
+    },
+
+    // Saves the newest answer to a question, unless the server has it already. One request at a time per
+    // question, so an older answer never lands after a newer one. Resolves to false when it could not be
+    // saved; it is then tried again in the background.
+    autoSaveSingleQuestion(id) {
+      const { saves } = state.student;
+      const save = saves[id] = saves[id] || {};
+      clearTimeout(save.timer);
+      save.timer = null;
+      save.sending = save.sending || studentNS._sendAnswer(id, save, saves).then(saved => {
+        save.sending = null;
+        save.failed = !saved;
+        if (state.student.saves !== saves) return saved;   // left the exam meanwhile
+        if (!saved && !save.timer) studentNS._saveSoon(id, 4000 + Math.random() * 3000);
+        studentNS._showSaveState();
+        return saved;
+      });
+      return save.sending;
+    },
+
+    async _sendAnswer(id, save, saves) {
+      for (let failures = 0; state.student.saves === saves;) {
+        save.refused = false;
+        const q = state.student.questions.find(question => question.id === id);
+        const body = q && studentNS._draftBody(q);
+        const answer = answerKey(body);
+        if (!body || answer === save.stored) return true;
+        setStudentSaveState('Saving…', 'saving');
+        const res = await apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', body, answerRequest());
+        if (res.status === 'ok') {
+          save.stored = answer;
+          save.loaded = false;
+          failures = 0;
+          if (save.timer) return true;   // still typing: that timer saves the rest
+        } else if (res.httpStatus >= 400 && res.httpStatus < 500 && ![401, 408, 429].includes(res.httpStatus)
+            && res.code !== 'IDEMPOTENCY_IN_PROGRESS') {
+          save.refused = true;
+          return true;   // for good (the exam is over, the question was removed): asking again cannot help
+        } else {
+          failures += 1;
+          if (failures > 2) return false;
+          await new Promise(resolve => setTimeout(resolve, 1000 * failures));
+        }
+      }
+      return true;
+    },
+
+    _showSaveState() {
+      const saves = state.student.questions.map(q => state.student.saves[q.id]).filter(Boolean);
+      if (saves.some(save => save.failed)) setStudentSaveState('Not saved, trying again', 'error');
+      else if (saves.some(save => save.refused)) setStudentSaveState('Not saved', 'error');
+      else if (saves.some(save => save.sending || save.timer)) setStudentSaveState('Saving…', 'saving');
+      else setStudentSaveState('Saved', 'saved');
+    },
+
+    // The page is being left or reloaded: send what still waits for its timer or behind a running save.
+    _saveBeforeLeaving() {
+      Object.entries(state.student.saves).filter(([, save]) => save.timer || save.sending || save.failed).forEach(([id, save]) => {
+        const q = state.student.questions.find(question => question.id === id);
+        const body = q && studentNS._draftBody(q);
+        if (!body || answerKey(body) === save.stored) return;
+        apiCall(`/api/exam/room/${state.student.roomId}/submit`, 'POST', body, { ...answerRequest(), keepalive: true });
+      });
+    },
+
+    // `by`: who removed the student (mentor, admin, proctoring, self); a violation reported here has only a reason.
+    handleKicked(reason, by) {
       // The fullscreen gate sits above every panel; a blocked student must see
       // the blocked screen, never "Enter Fullscreen & Begin" again.
       hideFullscreenGate();
@@ -6265,9 +6285,19 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       window.onbeforeunload = null;
       state.student.ignoreFullscreenChange = true;
 
-      const isSystem = reason && reason !== 'Removed by Mentor';
-      
-      if (isSystem) {
+      const isSystem = by ? by !== 'mentor' && by !== 'admin' : reason && reason !== 'Removed by Mentor';
+
+      if (by === 'admin') {
+        if (el('kicked-status-chip')) el('kicked-status-chip').textContent = 'REMOVED BY AN ADMINISTRATOR';
+        if (el('kicked-title')) el('kicked-title').textContent = 'Removed From The Exam';
+        if (el('kicked-message')) {
+          const given = reason && !/^removed by an administrator$/i.test(reason);
+          el('kicked-message').innerHTML = `
+            <strong style="color:#ffffff;font-size:15px;display:block;margin-bottom:8px">An administrator removed you from this exam</strong>
+            ${given ? `Reason: ${esc(reason)}<br>` : ''}Please contact your mentor if you have questions.
+          `;
+        }
+      } else if (isSystem) {
         if (el('kicked-status-chip')) {
           el('kicked-status-chip').textContent = 'BLOCKED BY SYSTEM';
           el('kicked-status-chip').style.background = 'rgba(255, 77, 77, 0.15)';
@@ -6464,18 +6494,18 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         btn.textContent = 'Submitting...';
       }
 
-      // Auto save all responses (including current active question's draft)!
-      await studentNS.autoSaveAllResponses();
-
-      const res = await apiCall(`/api/exam/room/${state.student.roomId}/student/${state.student.studentId}/finish`, 'POST');
+      // Auto save all responses (including current active question's draft)! What is stored is what counts, so
+      // the exam is not handed in while an answer is missing.
+      // An answer read when the page loaded may have been replaced since by a slow save from before the reload:
+      // send what the student sees.
+      Object.values(state.student.saves).forEach(save => { if (save.loaded) save.stored = null; });
+      const saved = await studentNS.autoSaveAllResponses();
+      const res = !saved ? { error: 'Your latest answers could not be saved, so the exam was not submitted. Your work is still here: please try again in a moment.' } : await apiCall(`/api/exam/room/${state.student.roomId}/student/${state.student.studentId}/finish`, 'POST');
       if (res.status === 'ok') {
         studentNS._lockExam();
       } else {
         showExamAlert(res.error || 'Failed to submit final exam. Please try again.', { title: 'Submission Failed', danger: true });
-        if (btn) {
-          btn.disabled = false;
-          btn.innerHTML = 'Review &amp; submit <span>↗</span>';
-        }
+        restoreHandInButton();
         state.student.finalSubmissionInFlight = false;
         state.student.ignoreFullscreenChange = false;
       }
@@ -6581,6 +6611,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.student.sqlResult = null;
       state.student.lastRunOutput = null;
       state.student.hasRunOnce = false;
+      state.student.runLog = [];
+      renderExamRunLog();
+      showExamRunLog(false);
       const results = el('student-test-results');
       if (results) { results.hidden = true; results.innerHTML = ''; }
       const panes = el('student-console-panes-box');
@@ -6624,7 +6657,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       // The verdict and counts appear once, in the graded header below; a
       // sample run needs none because each case carries its own mark.
       const statusEl = el('student-console-status');
-      if (statusEl && !state.student.progressBarActive) {
+      if (statusEl && !state.student.progressBarActive && !statusEl.querySelector('.run-line')) {
         statusEl.style.color = '';
         statusEl.textContent = '';   // the result below already leads with the verdict
       }
@@ -6733,6 +6766,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     selectConsoleTab(tabId) {
       state.student.activeConsoleTab = tabId;
+      showExamRunLog(false);   // it would cover the tab
 
       document.querySelectorAll('.console-tabbar-item').forEach(el => el.classList.remove('active'));
       const tabEl = el(`c-tab-${tabId}`);
@@ -6797,7 +6831,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const cached = state.student.runResults && state.student.runResults[`${q.id}-${tabId}`];
       
       const statusEl = el('student-console-status');
-      if (statusEl) {
+      if (statusEl && !statusEl.querySelector('.run-line')) {   // the last run's line stays until the next one
         if (cached) {
           if (tabId.startsWith('case-')) {
             const idx = parseInt(tabId.split('-')[1]);
@@ -6822,16 +6856,14 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             }
 
             const verdictClass = isError ? 'error' : matched ? 'accepted' : 'wrong';
-            const fallbackReason = state.student.executionOriginQuestionId === q.id ? (state.student.executionOriginReason || '') : '';
-            statusEl.innerHTML = `— <span class="exam-verdict exam-verdict-${verdictClass}">${resultTitle}</span>${fallbackReason ? ` <span class="execution-phase execution-fallback-reason" title="${escapeExamHtml(fallbackReason)}">· ${escapeExamHtml(fallbackReason)}</span>` : ''}`;
+            statusEl.innerHTML = `— <span class="exam-verdict exam-verdict-${verdictClass}">${resultTitle}</span>`;
             statusEl.style.color = '';
           } else {
             if (cached.customVerdict) {
               const accepted = cached.customVerdict === 'accepted';
               const verdictClass = accepted ? 'accepted' : 'wrong';
               const title = accepted ? 'Accepted' : (cached.customVerdict === 'runtime_error' ? 'Runtime Error' : 'Wrong Answer');
-              const fallbackReason = state.student.executionOriginQuestionId === q.id ? (state.student.executionOriginReason || '') : '';
-              statusEl.innerHTML = `— <span class="exam-verdict exam-verdict-${verdictClass}">${title}</span>${fallbackReason ? ` <span class="execution-phase execution-fallback-reason" title="${escapeExamHtml(fallbackReason)}">· ${escapeExamHtml(fallbackReason)}</span>` : ''}`;
+              statusEl.innerHTML = `— <span class="exam-verdict exam-verdict-${verdictClass}">${title}</span>`;
               statusEl.style.color = '';
             } else {
               const exitCode = cached.code !== undefined ? cached.code : 0;
@@ -7100,6 +7132,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       showPanel('exam-thankyou-panel');
     },
   }; // end student namespace
+  window.addEventListener('pagehide', () => studentNS._saveBeforeLeaving());
 
   // ── Public API ─────────────────────────────────────────────────────────────
   // ── Drag Resizers Initializer ──────────────────────────────────────────────

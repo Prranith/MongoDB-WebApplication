@@ -12,6 +12,7 @@ Use cases depend on the narrow session roles :class:`SessionIssuer` and
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -25,6 +26,20 @@ from codeleaf.services.identity.domain.model import (
     User,
     UserStatus,
 )
+
+
+@dataclass(frozen=True)
+class UserQuestion:
+    """What the operators' user list asks for: text and filters, and the order of the answer."""
+
+    text: str = ""
+    status: UserStatus | None = None
+    verified: bool | None = None
+    college: str = ""
+    created_after: datetime | None = None
+    created_before: datetime | None = None
+    among: tuple[str, ...] | None = None   # only these ids (None: any)
+    sort: str = "newest"                   # see contracts.identity.USER_SORTS
 
 
 class UserRepository(Protocol):
@@ -43,6 +58,8 @@ class UserRepository(Protocol):
 
     def set_password(self, user_id: str, password_hash: str, now: datetime) -> bool: ...
 
+    def set_email_verified(self, user_id: str, verified: bool, now: datetime) -> User | None: ...
+
     def set_status(self, user_id: str, status: UserStatus, now: datetime) -> User | None: ...
 
     def delete(self, user_id: str) -> bool: ...
@@ -55,6 +72,12 @@ class UserSearch(Protocol):
                match_email: bool = False, newest_first: bool = False) -> list[User]:
         """Users matching ``text`` (name, college, bio; email too if asked), ordered by id
         (newest first if asked), after the ``after`` id (cursor). ``status=None`` means any status."""
+
+    def find(self, question: UserQuestion, *, after: tuple[str, str] | None, limit: int) -> list[User]:
+        """The operators' list: accounts that fit ``question`` in its order, after the ``(sort value, id)`` row."""
+
+    def count_matching(self, question: UserQuestion, *, limit: int) -> int:
+        """How many accounts fit, counting no further than ``limit``."""
 
     def get_many(self, user_ids: list[str]) -> dict[str, User]:
         """Users by id, as a list projection: ``password_hash`` and ``cover`` are empty, like ``search()``."""
@@ -80,6 +103,12 @@ class SessionRevoker(Protocol):
 
     def revoke_user(self, user_id: str, *, keep_token: str | None = None) -> int:
         """End every session of ``user_id`` except the one for ``keep_token``; returns how many ended."""
+
+
+class SingleSessionRevoker(SessionRevoker, Protocol):
+    """Ending one session by its stored id too: what operators need."""
+
+    def revoke(self, session_id: str) -> bool: ...
 
 
 class SessionRepository(Protocol):
@@ -110,6 +139,9 @@ class SessionActivity(Protocol):
     def count_seen_since(self, since: datetime) -> int:
         """Distinct users with session activity since ``since``."""
 
+    def users_seen_since(self, since: datetime, *, limit: int) -> list[str]:
+        """Their ids, at most ``limit``."""
+
 
 class PendingSignupRepository(Protocol):
     def get(self, email: str) -> PendingSignup | None: ...
@@ -137,7 +169,9 @@ class PasswordResetRepository(Protocol):
 class AuthEventLog(Protocol):
     def record(self, event: AuthEvent) -> None: ...
 
-    def recent(self, *, limit: int, user_id: str | None = None) -> list[AuthEvent]: ...
+    def recent(self, *, limit: int, user_id: str | None = None, until: datetime | None = None,
+               since: datetime | None = None, kind: str = "", success: bool | None = None) -> list[AuthEvent]:
+        """Newest first by ``(created_at, id)``; the time bounds are inclusive."""
 
 
 class CollegeSource(Protocol):

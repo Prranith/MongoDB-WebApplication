@@ -119,6 +119,12 @@ def test_rate_limits() -> None:
         "workspace.run": {"burst": 7, "every": 6.0, "custom": True, "label": "running code"}}
     patch, problem = classic_admin.check_rate_limits({"rules": {"workspace.query": {"burst": 9}}})
     assert problem is None and set(patch["rules"]) == {"playground.query"}
+    assert view["load"]["level"] in ("quiet", "normal", "busy", "very_busy")
+    changed = client.post("/api/admin/rate-limits", json={"adaptive": {"floor": 0.7, "ceiling": 2}}).json()
+    assert changed["adaptive"]["floor"] == 0.7 and changed["adaptive"]["defaults"]["floor"] == 0.5
+    assert client.post("/api/admin/rate-limits", json={"adaptive": None}).json()["adaptive"]["floor"] == 0.5
+    refused = client.post("/api/admin/rate-limits", json={"adaptive": {"floor": 9}})
+    assert refused.status_code >= 400 and "adaptive.floor" in refused.json()["error"]
     bad = client.post("/api/admin/rate-limits", json={"rules": {"exam.run": {"burst": 0}}})
     assert bad.status_code == 400 and bad.json() == {"error": "exam.run.burst must be between 1 and 100"}
 
@@ -153,9 +159,9 @@ def test_meeting_end_keeps_the_room_and_delete_removes_it() -> None:
     assert meetings.closed == [("22222222222", ADMIN_EMAIL)] and meetings.deleted == []
     assert client.delete("/api/admin/meetings/22222222222").json() == {"deleted": True, "roomId": "22222222222"}
     assert meetings.deleted == [("22222222222", ADMIN_EMAIL)]
-    row = classic_admin.meeting_row({"roomId": "1", "isOpen": False, "endedAt": "2026-12-01T09:00:00Z"}, None, {})
+    row = classic_admin.meeting_row({"roomId": "1", "isOpen": False, "endedAt": "2026-12-01T09:00:00Z"})
     assert row["isOpen"] is False and row["endedAt"] == "2026-12-01T09:00:00Z"
-    fresh = classic_admin.meeting_row({"roomId": "2", "isOpen": True, "participantCount": 0}, None, {})
+    fresh = classic_admin.meeting_row({"roomId": "2", "isOpen": True, "participantCount": 0})
     assert fresh["isOpen"] is True and fresh["endedAt"] == ""
 
 
@@ -178,6 +184,12 @@ def test_exam_list_reads_room_counts_without_a_detail_call_per_row() -> None:
     assert not [c for c in exams.calls if c[0] == "exam_detail"]
 
 
+def test_exam_runs_name_their_owner() -> None:
+    _, client = _console()
+    job = client.get("/api/admin/exams/12345678900?limit=1").json()["jobs"][0]
+    assert job["owner"] == "user:u1" and job["user"] == {"name": "User 1", "email": "u1@example.com"}
+
+
 def test_exam_detail_shows_answers_violations_and_frozen_answers() -> None:
     detail = {"exam": {"roomId": "R1", "status": "live"}, "settings": {}, "total": 1, "page": 1, "limit": 25,
               "participants": [{
@@ -194,7 +206,7 @@ def test_exam_detail_shows_answers_violations_and_frozen_answers() -> None:
                          "fullscreenExits": 2, "copyPasteAttempts": 1, "averageScore": 5.0}}
     paper = {"questions": [{"id": "q1", "title": "Sum"}, {"id": "q2", "title": "Pick"}],
              "frozenAnswers": {"q3": [{"name": "ann"}]}}
-    view = classic_admin.exam_detail("R1", detail, paper, [], [], {})
+    view = classic_admin.exam_detail("R1", detail, paper, [], [])
     ann = view["participants"][0]
     assert (ann["fullscreenExits"], ann["copyPasteAttempts"], ann["submissionCount"]) == (2, 1, 2)
     code, choice = ann["submissions"]
@@ -249,6 +261,21 @@ def test_request_filters_fill_the_page_and_rows_carry_email() -> None:
     assert [r["path"] for r in older["items"]] == ["/api/exam/room/12345678900/run"] and older["nextBefore"] is None
     server = client.get("/api/admin/requests?hours=24&status=5xx&limit=50").json()["failures"]["items"]
     assert len(server) == 3 and {r["email"] for r in server} == {"u2@example.com"}
+
+
+def test_the_request_log_has_every_request_with_its_account() -> None:
+    harness, client = _console()
+    _record(harness, 200, "/api/v1/executions")
+    harness.clock.advance(1)
+    _record(harness, 500, "/api/v1/mongo/queries", subject="user:u2")
+
+    page = client.get("/api/admin/requests/log?limit=1").json()
+    assert [(r["path"], r["status"], r["email"]) for r in page["items"]] == [("/api/query", 500, "u2@example.com")]
+    older = client.get(f"/api/admin/requests/log?limit=1&before={page['nextBefore']}").json()
+    assert older["items"][0]["path"] == "/api/sandbox/run" and older["items"][0]["id"]
+    assert len(client.get("/api/admin/requests/log?minStatus=400").json()["items"]) == 1
+    assert [r["userId"] for r in client.get("/api/admin/requests/log?userId=u1").json()["items"]] == ["u1"]
+    assert client.get("/api/admin/requests/log?minStatus=abc").status_code == 400
 
 
 def test_user_detail_profile_and_request_rows_as_before() -> None:

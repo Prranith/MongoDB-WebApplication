@@ -44,6 +44,31 @@ def test_summary_totals_and_failure_groups() -> None:
     assert {(g["route"], g["status"]) for g in groups["byRoute"]} == {("GET /api/v1/x", 500), ("GET /api/v1/x", 429)}
 
 
+def test_refusals_by_a_switch_are_failures_but_not_server_errors() -> None:
+    paused = "FEATURE_DISABLED: Sign-in is paused"
+    log = RequestLog(mongomock.MongoClient(tz_aware=True).db.requests, FrozenClock())
+    for error in (paused, "INTERNAL: x"):
+        log.record(method="POST", path="/api/v1/auth/sessions", route="/r", status=503, duration_ms=1, subject="s",
+                   correlation_id="c", error=error)
+    summary = log.summary(900)
+    assert (summary["failures"], summary["serverErrors"]) == (2, 1)
+    assert sum(point["serverErrors"] for point in summary["timeline"]) == 1
+    assert log.failures()["byCaller"][0]["serverErrors"] == 1
+    log.record(method="GET", path="/x", route="/r", status=504, duration_ms=1, subject="s", correlation_id="c")
+    assert [row.get("error") for row in log.recent(min_status=500)] == [None, "INTERNAL: x"]
+    assert len(log.recent(min_status=400)) == 3   # they stay in the list of failures
+
+    clock = FrozenClock()
+    monitor = InstanceMonitor(mongomock.MongoClient(tz_aware=True).db.instances, clock, instance_id="host:1")
+    monitor.record(status=503, duration_ms=1, error=paused)
+    monitor.record(status=503, duration_ms=1, error="INTERNAL: x")
+    now = monitor.snapshot()
+    assert (now["serverErrorsServed"], now["recentRequests"], now["recentServerErrors"]) == (1, 2, 1)
+    clock.advance(301)
+    later = monitor.snapshot()
+    assert (later["serverErrorsServed"], later["recentRequests"], later["recentServerErrors"]) == (1, 0, 0)
+
+
 def test_request_log_keyset_paging_with_equal_timestamps() -> None:
     log = RequestLog(mongomock.MongoClient(tz_aware=True).db.requests, FrozenClock())
     for i in range(5):
@@ -57,9 +82,81 @@ def test_request_log_keyset_paging_with_equal_timestamps() -> None:
         "s": {"requests": 5, "failures": 0, "last": last["at"]}}
 
 
+def test_polls_that_worked_are_kept_an_hour_and_everything_else_a_week() -> None:
+    clock = FrozenClock()
+    requests = mongomock.MongoClient(tz_aware=True).db.requests
+    log = RequestLog(requests, clock, routine={"GET /poll"})
+    for method, route, status in (("GET", "/poll", 200), ("GET", "/poll", 500), ("POST", "/poll", 200)):
+        log.record(method=method, path=route, route=route, status=status, duration_ms=1, subject="s",
+                   correlation_id="c")
+    kept = [(row["expireAt"] - row["at"]).total_seconds() for row in requests.find().sort("_id", 1)]
+    assert kept == [3600, 7 * 86400, 7 * 86400]
+
+
+def test_long_windows_count_the_same_before_and_after_the_polls_expire() -> None:
+    clock = FrozenClock()
+    requests = mongomock.MongoClient(tz_aware=True).db.requests
+    log = RequestLog(requests, clock, routine={"GET /poll", "POST /beat"})
+    start = clock.now()
+    for method, route, status in [("GET", "/poll", 200)] * 6 + [("POST", "/beat", 204), ("GET", "/poll", 500),
+                                                               ("POST", "/poll", 200), ("POST", "/run", 429)]:
+        log.record(method=method, path=route, route=route, status=status, duration_ms=10, subject="s",
+                   correlation_id="c")
+
+    def seen() -> tuple:
+        day, user = log.summary(86400), log.subject_stats(["s"], since=clock.now() - timedelta(days=7))["s"]
+        assert day["routineIncluded"] is False
+        return day["requests"], day["errorRate"], user["requests"], user["failures"]
+
+    hour = log.summary(3600)
+    assert (hour["requests"], hour["routineIncluded"]) == (10, True)
+    assert log.subject_stats(["s"], since=start - timedelta(seconds=1))["s"]["requests"] == 10
+    before = seen()
+    requests.delete_many({"expireAt": {"$lte": clock.now() + RequestLog.ROUTINE_RETENTION}})   # as the TTL index will
+    assert requests.count_documents({}) == 3
+    assert before == seen() == (3, 66.67, 3, 2)
+
+
+def test_telemetry_does_not_wait_for_a_cluster_that_is_out_of_reach() -> None:
+    from pymongo.errors import ServerSelectionTimeoutError
+
+    from codeleaf.common.persistence.mongo import Outage
+
+    clock = FrozenClock()
+    outage, tries = Outage(clock), []
+    down = mongomock.MongoClient(tz_aware=True).db.anything
+
+    def unreachable(*_args, **_options) -> None:
+        tries.append(1)
+        raise ServerSelectionTimeoutError("no servers")
+
+    down.create_index = unreachable  # type: ignore[method-assign]
+    recorder = FanOutRecorder(RequestLog(down, clock, outage=outage),
+                              InstanceMonitor(down, clock, instance_id="host:1", outage=outage))
+    row = {"method": "GET", "path": "/p", "route": "/p", "status": 200, "duration_ms": 1, "subject": "s",
+           "correlation_id": "c"}
+    for _ in range(3):
+        recorder.record(**row)
+    assert len(tries) == 1
+    clock.advance(Outage.RETRY_SECONDS)
+    recorder.record(**row)
+    assert len(tries) == 2
+
+
+def test_routine_calls_name_real_routes() -> None:
+    from codeleaf.app import create_app
+    from codeleaf.app.factory import ROUTINE_CALLS
+
+    routes = {f"{method} {route.path}" for route in create_app().routes for method in getattr(route, "methods", None) or ()}
+    assert routes >= ROUTINE_CALLS
+
+
 def test_error_summary_reads_the_error_envelope() -> None:
     assert error_summary(b'{"error": {"code": "NOT_FOUND", "message": "Exam not found"}}') == \
         "NOT_FOUND: Exam not found"
+    assert error_summary(b'{"error": "Sign-in is paused", "code": "FEATURE_DISABLED"}') == \
+        "FEATURE_DISABLED: Sign-in is paused"   # the classic envelope
+    assert error_summary(b'{"error": "Not here"}') == "Not here" and error_summary(b'{"code": "X"}') == ""
     assert error_summary(b"not json") == "" and error_summary(b"") == ""
 
 

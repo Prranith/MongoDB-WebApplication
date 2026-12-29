@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from codeleaf.common.clock import Clock
@@ -16,6 +17,23 @@ log = get_logger(__name__)
 T = TypeVar("T")
 
 _MAX_TARGET = 200
+
+
+@dataclass(frozen=True)
+class BulkOutcome:
+    done: tuple[str, ...]
+    failed: tuple[dict[str, str], ...]
+
+    def view(self) -> dict[str, Any]:
+        return {"done": list(self.done), "failed": list(self.failed)}
+
+
+def changes(before: Mapping[str, Any] | None, after: Mapping[str, Any] | None,
+            keys: Iterable[str] | None = None) -> dict[str, Any]:
+    """``{"before", "after"}`` with only the values that differ, for an entry's metadata."""
+    before, after = before or {}, after or {}
+    differ = [k for k in (keys or dict.fromkeys([*before, *after])) if before.get(k) != after.get(k)]
+    return {"before": {k: before.get(k) for k in differ}, "after": {k: after.get(k) for k in differ}}
 
 
 class Auditor:
@@ -40,6 +58,19 @@ class Auditor:
         extra = dict(describe(result)) if describe else {}
         self.record(actor, action, target, metadata={**(metadata or {}), **extra})
         return result
+
+    def perform_each(self, actor: AdminActor, action: str, targets: Sequence[str], operation: Callable[[str], Any],
+                     *, metadata: Mapping[str, Any] | None = None) -> BulkOutcome:
+        """The same write on several targets, each with its own entry; one refusal does not stop the others."""
+        done: list[str] = []
+        failed: list[dict[str, str]] = []
+        for target in dict.fromkeys(targets):
+            try:
+                self.perform(actor, action, target, lambda target=target: operation(target), metadata=metadata)
+                done.append(target)
+            except AppError as exc:
+                failed.append({"id": target, "code": exc.code, "message": exc.message})
+        return BulkOutcome(tuple(done), tuple(failed))
 
     def record(self, actor: AdminActor, action: str, target: str = "", *, outcome: Outcome = Outcome.SUCCESS,
                metadata: Mapping[str, Any] | None = None) -> None:

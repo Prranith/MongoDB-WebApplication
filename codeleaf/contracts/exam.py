@@ -6,6 +6,7 @@ mentor contact), media (who may upload/view question images) and admin.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
@@ -105,3 +106,55 @@ class ExamAdmin(Protocol):
         """The paper as the mentor sees it, for the console's drawer:
         ``{"paperVersion", "questions": [...], "datasets": [{..., "sample": [...]}], "paperAudit": [...],
         "mediaIds": [...]}``; None when the exam does not exist."""
+
+
+#: ``state`` values of :meth:`ExamOperations.participants`; "flagged" has at least one proctoring violation.
+PARTICIPANT_STATES = ("active", "finished", "removed", "flagged")
+PARTICIPANT_SORTS = ("score", "name", "roll", "joined")
+
+
+class ExamOperations(Protocol):
+    """Running somebody else's exam from the admin console, under the exam's own rules.
+
+    Changes return the exam as in :meth:`ExamAdmin.list_exams` plus ``settings`` and ``schedule``. Errors are
+    the exam's own (``EXAM_STARTED``, ``EXAM_ENDED``, ``PARTICIPANT_NOT_FOUND``...).
+    """
+
+    def exam(self, room_id: str) -> dict[str, Any]:
+        """The exam's current state; raises ``NotFound``."""
+
+    def rename(self, room_id: str, title: str) -> dict[str, Any]: ...
+
+    def update_settings(self, room_id: str, changes: Mapping[str, Any]) -> dict[str, Any]:
+        """``changes`` use the settings' snake_case names. What may change during the exam is limited."""
+
+    def set_schedule(self, room_id: str, *, start_at: datetime | None, confirmed: bool,
+                     tz_offset_minutes: int = 0, tz_label: str = "UTC") -> dict[str, Any]:
+        """Before the exam only. ``start_at=None`` clears the schedule."""
+
+    def start(self, room_id: str) -> dict[str, Any]:
+        """Start now, whatever was scheduled. A running exam is left alone."""
+
+    def extend(self, room_id: str, minutes: int) -> dict[str, Any]:
+        """Add time to a timed exam that is running."""
+
+    def set_locked(self, room_id: str, locked: bool) -> dict[str, Any]:
+        """Locked: no new students; those inside go on."""
+
+    def participants(self, room_id: str, *, state: str = "", query: str = "", sort: str = "score", page: int = 1,
+                     limit: int = 100) -> dict[str, Any]:
+        """``{"items", "total", "page", "limit", "totals"}``; each with progress, score and violations."""
+
+    def submissions(self, room_id: str, student_id: str) -> dict[str, Any]:
+        """``{"participant", "items": [...]}``: the student's latest answer and grade per question."""
+
+    def results(self, room_id: str) -> dict[str, Any]:
+        """``{"exam", "maxScore", "questionCount", "items": [ranked rows]}``."""
+
+    def remove_participant(self, room_id: str, student_id: str, *, reason: str, keep_score: bool) -> dict[str, Any]: ...
+
+    def reinstate_participant(self, room_id: str, student_id: str) -> dict[str, Any]:
+        """Let a removed (or already submitted) student continue."""
+
+    def submit_for(self, room_id: str, student_id: str) -> dict[str, Any]:
+        """Submit a student's exam with the answers saved so far."""

@@ -6,13 +6,17 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 
 from codeleaf.common import progress
+from codeleaf.common.clock import FrozenClock
 from codeleaf.common.errors import Forbidden, NotFound
-from codeleaf.contracts.jobs import JobContext, JobRejected, JobSpec, JobState, Priority
+from codeleaf.contracts.jobs import JobContext, JobRejected, JobSpec, JobState, JobView, Priority
+from codeleaf.services.jobs.application.queue_service import _WaitReport
+from codeleaf.services.jobs.domain.model import Job
 from codeleaf.services.jobs.tests.support import Jobs
 
 
@@ -335,3 +339,44 @@ def test_specs_are_plain_contract_objects(jobs: Jobs) -> None:
 
     assert jobs.doc(view.id)["meta"] == {"roomId": "r1"}
     assert "meta" not in view.result["echo"]
+
+
+def test_a_waiting_caller_hears_its_place_in_the_queue_once_per_change(jobs: Jobs) -> None:
+    jobs.block_slots()
+    jobs.submit(payload={"first": True})
+    events: list[progress.ProgressEvent] = []
+    token = progress.activate(progress.ProgressReporter(sink=events.append))
+    try:
+        view = jobs.submit(wait=4)
+    finally:
+        progress.deactivate(token)
+
+    assert view.state is JobState.QUEUED and view.position == 1
+    assert [e.stage for e in events] == ["queue"]
+    assert events[0].label == "Queued: 1 job ahead of yours"
+    assert events[0].wait_seconds and events[0].detail == f"about {events[0].wait_seconds} s"
+    assert events[0].to_dict()["waitSeconds"] == events[0].wait_seconds
+
+
+def test_the_place_in_the_queue_is_not_looked_up_on_every_pass() -> None:
+    clock = FrozenClock()
+    looked_up: list[str] = []
+
+    def view(job: Job) -> JobView:
+        looked_up.append(job.id)
+        return JobView(job.id, job.kind, job.state, position=3, estimated_wait_seconds=30 - len(looked_up))
+
+    job = Job.new(JobSpec(kind="test.echo", payload={}, owner="user:u1"), job_id="j1", now=clock.now())
+    events: list[progress.ProgressEvent] = []
+    token = progress.activate(progress.ProgressReporter(sink=events.append))
+    try:
+        waiting = _WaitReport(view, clock)
+        for _ in range(11):   # five seconds of half-second passes
+            waiting.report(job)
+            clock.advance(0.5)
+        waiting.report(replace(job, state=JobState.RUNNING))   # told at once
+    finally:
+        progress.deactivate(token)
+
+    assert len(looked_up) == 3
+    assert [e.wait_seconds for e in events] == [29, 28, 27, None] and events[-1].label == "Running on the server"

@@ -106,12 +106,13 @@ class JavaScriptRunner:
     def run(self, job: RunJob) -> list[CaseResult]:
         if len(job.source) > MAX_SOURCE_LENGTH:
             raise InputTooLarge("JavaScript source exceeds the 128 KB limit.")
+        progress.report(0.05, "Preparing the JavaScript sandbox", "QuickJS, isolated from the server", "prepare")
         quickjs = _quickjs()
         total = len(job.stdins)
 
         def run_one(index: int, stdin: str) -> CaseResult:
-            progress.report(0.1 + 0.85 * index / total, f"Running {case_text(index, total)} in the JavaScript sandbox",
-                            "QuickJS", "run")
+            progress.report(0.25 + 0.7 * index / total, f"Running {case_text(index, total)}", "main.js in QuickJS",
+                            "run")
             if len(stdin) > MAX_STDIN_LENGTH:
                 return CaseResult(status=CaseStatus.UNSUPPORTED, exit_code=results.FAILURE_EXIT, engine=self.engine,
                                   stderr="JavaScript standard input exceeds the 64 KB limit.")

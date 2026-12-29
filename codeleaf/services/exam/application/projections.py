@@ -127,7 +127,8 @@ class ParticipantProjector:
     @staticmethod
     def own(p: Participant) -> dict[str, Any]:
         return {**ParticipantProjector.public(p), "finished": p.finished, "finishedAt": iso(p.finished_at),
-                "removed": {"reason": p.removed.reason, "at": iso(p.removed.at)} if p.removed else None}
+                "removed": {"reason": p.removed.reason, "by": p.removed.by, "at": iso(p.removed.at)}
+                if p.removed else None}
 
     @staticmethod
     def mentor(p: Participant, violations: ViolationCounts | None = None) -> dict[str, Any]:
@@ -223,9 +224,11 @@ class ExamViews:
         return {"roomId": exam.room_id, "status": exam.status.value, "locked": exam.closed_to_new_students,
                 "startedAt": iso(exam.started_at), "endedAt": iso(exam.ended_at),
                 "remainingSeconds": exam.remaining_seconds(now), "paperVersion": exam.paper.version,
+                "durationMinutes": exam.settings.duration_minutes if exam.settings.timed else None,
                 "participantCount": exam.member_count,
                 "schedule": {"startAt": iso(schedule.start_at), "confirmed": schedule.confirmed} if schedule else None,
                 "serverTime": iso(now),
                 "me": {"studentId": participant.student_id, "finished": participant.finished,
-                       "removed": {"reason": participant.removed.reason} if participant.removed else None}
+                       "removed": {"reason": participant.removed.reason, "by": participant.removed.by}
+                       if participant.removed else None}
                 if participant else None}

@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from codeleaf.common.clock import Clock, iso
 from codeleaf.common.errors import NotFound, ValidationFailed
 from codeleaf.common.pagination import clamp_limit, decode_cursor, trim_overfetch
-from codeleaf.contracts.identity import AccountActivity, UserDetail, UserListPage, UserSummary
+from codeleaf.contracts.identity import USER_SORTS, AccountActivity, UserDetail, UserFilter, UserListPage, UserSummary
 from codeleaf.services.identity.application.deletion import AccountDeletion
 from codeleaf.services.identity.application.ports import (
     AuthEventLog,
     PendingSignupRepository,
     SessionActivity,
     SessionRevoker,
+    UserQuestion,
     UserRepository,
     UserSearch,
 )
@@ -24,7 +25,7 @@ from codeleaf.services.identity.domain.model import AuthEvent, ClientInfo, Sessi
 
 def summary_of(user: User) -> UserSummary:
     return UserSummary(id=user.id, name=user.display_name, email=user.email, college=user.college,
-                       status=user.status.value, created_at=user.created_at)
+                       status=user.status.value, created_at=user.created_at, email_verified=user.email_verified)
 
 
 class UserDirectoryService:
@@ -50,6 +51,8 @@ class IdentityAdminService:
     LIST_AVATAR_MAX = 120_000
     ONLINE_WINDOW = timedelta(minutes=10)
     NEW_USER_WINDOW = timedelta(hours=24)
+    #: Filtered lists count their matches, and look for people online, up to this many accounts.
+    COUNT_LIMIT = 5000
 
     def __init__(self, *, users: UserRepository, search: UserSearch, sessions: SessionRevoker,
                  activity: SessionActivity, pending: PendingSignupRepository, auth_events: AuthEventLog,
@@ -63,17 +66,28 @@ class IdentityAdminService:
         self._deletion = deletion
         self._clock = clock
 
-    def list_users(self, *, query: str = "", status: str = "", cursor: str | None = None,
-                   limit: int = 50) -> UserListPage:
+    def list_users(self, *, query: str = "", status: str = "", cursor: str | None = None, limit: int = 50,
+                   filters: UserFilter | None = None, sort: str = "newest") -> UserListPage:
+        if sort not in USER_SORTS:
+            raise ValidationFailed(f"sort must be one of {', '.join(USER_SORTS)}", details={"field": "sort"})
         wanted = _status(status) if status else None
         size = clamp_limit(limit, default=50, maximum=200)
-        after = (decode_cursor(cursor) or {}).get("after")
-        # Newest accounts first, as the operations console always listed them.
-        found = self._search.search(query.strip()[:120], after=str(after) if after else None, limit=size + 1,
-                                    status=wanted, match_email=True, newest_first=True)
-        items, next_cursor = trim_overfetch(found, size, lambda user: {"after": user.id})
-        return UserListPage(items=[summary_of(u) for u in items], next_cursor=next_cursor,
-                            total=self._search.count(wanted))
+        position = decode_cursor(cursor) or {}
+        after = (str(position.get("value") or ""), str(position["after"])) if position.get("after") else None
+        filters = filters or UserFilter()
+        online = tuple(self._activity.users_seen_since(self._clock.now() - self.ONLINE_WINDOW, limit=self.COUNT_LIMIT)
+                       ) if filters.online else None
+        question = UserQuestion(
+            text=query.strip()[:120], status=wanted, verified=filters.verified, college=filters.college.strip()[:180],
+            created_after=filters.created_after, created_before=filters.created_before, among=online, sort=sort)
+        found = self._search.find(question, after=after, limit=size + 1)
+        items, next_cursor = trim_overfetch(found, size, lambda user: {
+            "after": user.id, **({"value": getattr(user, sort)} if sort in ("name", "email") else {})})
+        total = self._search.count(wanted)
+        narrowed = question != UserQuestion(status=wanted, sort=sort)
+        return UserListPage(items=[summary_of(u) for u in items], next_cursor=next_cursor, total=total,
+                            matched=self._search.count_matching(question, limit=self.COUNT_LIMIT)
+                            if narrowed else total)
 
     def user_detail(self, user_id: str) -> UserDetail | None:
         user = self._users.get(user_id)
@@ -108,8 +122,12 @@ class IdentityAdminService:
     def delete_user(self, user_id: str) -> None:
         self._deletion.delete(user_id, self._ADMIN, reason="admin")
 
-    def recent_auth_events(self, limit: int = 300) -> list[dict[str, Any]]:
-        return [_event_view(e) for e in self._auth_events.recent(limit=clamp_limit(limit, default=300))]
+    def recent_auth_events(self, limit: int = 300, *, until: datetime | None = None, since: datetime | None = None,
+                           user_id: str = "", kind: str = "",
+                           success: bool | None = None) -> list[dict[str, Any]]:
+        return [_event_view(e) for e in self._auth_events.recent(
+            limit=clamp_limit(limit, default=300), user_id=user_id or None, until=until, since=since, kind=kind,
+            success=success)]
 
     def stats(self) -> dict[str, int]:
         now = self._clock.now()
@@ -149,5 +167,5 @@ def _session_view(session: Session) -> dict[str, Any]:
 
 
 def _event_view(event: AuthEvent) -> dict[str, Any]:
-    return {"kind": event.kind.value, "userId": event.user_id, "success": event.success, "reason": event.reason,
-            "ip": event.ip, "userAgent": event.user_agent, "createdAt": iso(event.created_at)}
+    return {"id": event.id, "kind": event.kind.value, "userId": event.user_id, "success": event.success,
+            "reason": event.reason, "ip": event.ip, "userAgent": event.user_agent, "createdAt": iso(event.created_at)}

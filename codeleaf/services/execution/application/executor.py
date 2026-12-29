@@ -63,9 +63,8 @@ class SandboxExecutor:
         progress.report(0.04, f"Validating {name} program", f"{total} input{'s' if total != 1 else ''}", "validate")
         outcome = self._run(request, stdins, name)
         elapsed = self._now() - started
-        finished = all(r.status not in _REFUSED for r in outcome)
-        progress.report(1.0, "Execution finished" if finished else "Execution could not be completed",
-                        f"{_engine(outcome)} · {_elapsed(elapsed)}", "done" if finished else "error")
+        ending, stage = _ending(outcome)
+        progress.report(1.0, ending, f"{_engine(outcome)} · {_elapsed(elapsed)}", stage)
         log.info("code_executed", language=request.language.value, cases=total, engine=_engine(outcome),
                  statuses=sorted({r.status.value for r in outcome}), ms=int(elapsed * 1000))
         if publish and self._events is not None:
@@ -130,6 +129,15 @@ def _complete(produced: list[CaseResult], expected: int, engine: str) -> list[Ca
     if len(produced) >= expected:
         return produced[:expected]
     return produced + [results.not_run(engine=engine) for _ in range(expected - len(produced))]
+
+
+def _ending(outcome: list[CaseResult]) -> tuple[str, str]:
+    """(label, stage) of the last progress event. A program that ran and failed did finish."""
+    if any(r.status in _REFUSED for r in outcome):
+        return "Execution could not be completed", "error"
+    if all(r.status is CaseStatus.COMPILE_ERROR for r in outcome):
+        return "Compilation failed", "error"
+    return "Execution finished", "done"
 
 
 def _engine(outcome: list[CaseResult]) -> str:

@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from codeleaf.common.errors import ServiceUnavailable
+from codeleaf.contracts.jobs import JobError
+from codeleaf.services.jobs.domain.estimate import QueueActivity
 from codeleaf.services.jobs.domain.model import Completion, Job
 
 
@@ -85,9 +87,22 @@ class JobStatsReader(Protocol):
         """Newest first; ``room_id`` matches ``meta.roomId``."""
 
 
+class QueueActivityReader(Protocol):
+    def activity(self, *, now: datetime, since: datetime) -> QueueActivity:
+        """Queued and running jobs, and the averages of those finished since ``since``, in one query."""
+
+
 class JobAdminStore(Protocol):
     def requeue(self, job_id: str, *, now: datetime, actor: str) -> Job | None:
         """Failed/superseded -> queued with attempts reset; None if not eligible."""
+
+    def cancel(self, job_id: str, *, now: datetime, actor: str, error: JobError) -> Job | None:
+        """Queued -> failed with ``error``; None if it is not (or no longer) queued."""
+
+    def ids_in_state(self, state: str, *, kind: str | None, limit: int, newest_first: bool) -> list[str]: ...
+
+    def delete_finished(self, *, before: datetime, states: Iterable[str], limit: int) -> int:
+        """Delete jobs in ``states`` that finished before ``before``, oldest first."""
 
 
 class SerialLocks(Protocol):

@@ -1,6 +1,6 @@
 """Wires the exam service into the platform.
 
-Provides:  ExamDirectory, ExamAdmin.
+Provides:  ExamDirectory, ExamAdmin, ExamOperations.
 Requires:  RoomIdRegistry, Grader (used through its AnswerGrader and SandboxRunner roles), JobQueue,
            JobHandlerRegistry.
 Optional:  MongoQueryEngine, SqlQueryEngine, CodeExecutor, ProctoringLedger, MediaScopes, MediaLibrary
@@ -21,7 +21,7 @@ from codeleaf.common.kernel import ServiceContext, ServiceModule
 from codeleaf.common.ratelimit import RateLimiter, RateRule
 from codeleaf.contracts.assessment import Grader
 from codeleaf.contracts.events import UserDeleted, ViolationLimitReached
-from codeleaf.contracts.exam import ExamAdmin, ExamDirectory
+from codeleaf.contracts.exam import ExamAdmin, ExamDirectory, ExamOperations
 from codeleaf.contracts.execution import CodeExecutor
 from codeleaf.contracts.jobs import JobHandlerRegistry, JobQueue
 from codeleaf.contracts.media import MediaLibrary, MediaScopes
@@ -46,6 +46,7 @@ from codeleaf.services.exam.application.grading import GradingJob
 from codeleaf.services.exam.application.grading_map import GradableQuestionMapper
 from codeleaf.services.exam.application.lifecycle import ExamLifecycle
 from codeleaf.services.exam.application.moderation import Moderation
+from codeleaf.services.exam.application.operator_desk import ExamOperatorDesk
 from codeleaf.services.exam.application.paper_editing import PaperEditor
 from codeleaf.services.exam.application.participation import Participation
 from codeleaf.services.exam.application.ports import TimerScheduler
@@ -70,6 +71,7 @@ from codeleaf.services.exam.application.roster import ParticipantListing
 from codeleaf.services.exam.application.run_jobs import RunJobHandler
 from codeleaf.services.exam.application.runs import RUN_JOB, Runs
 from codeleaf.services.exam.application.services import ExamServices
+from codeleaf.services.exam.application.settlement import ChoiceSettlement
 from codeleaf.services.exam.application.stores import ExamStores
 from codeleaf.services.exam.application.submissions import GRADE_JOB, Submissions
 from codeleaf.services.exam.application.timer import ExamTimer, TimerWebhook
@@ -86,7 +88,7 @@ from codeleaf.services.exam.infrastructure.qstash import (
 
 class Module(ServiceModule):
     name = "exam"
-    provides = (ExamDirectory, ExamAdmin)
+    provides = (ExamDirectory, ExamAdmin, ExamOperations)
     requires = (RoomIdRegistry, Grader, JobQueue, JobHandlerRegistry)
     optional = (MongoQueryEngine, SqlQueryEngine, CodeExecutor, ProctoringLedger, MediaScopes, MediaLibrary)
 
@@ -108,6 +110,9 @@ class Module(ServiceModule):
             stores.exams, stores.catalog, stores.roster, stores.accounts, core.lifecycle, core.removal,
             AdminPaperInspector(stores.exams, stores.datasets, stores.answer_keys),
             violations=core.violations, submissions=stores.submissions))
+        ctx.container.provide(ExamOperations, ExamOperatorDesk(
+            core.access, core.lifecycle, self._services.authoring, self._services.moderation, stores.roster,
+            stores.submissions, core.standings, core.violations))
         _define_rate_rules(ctx.rate_limiter)
 
     def routers(self, ctx: ServiceContext):
@@ -140,6 +145,7 @@ class _Core:
     media: MediaResolver
     retention: RetentionKeeper
     timer: ExamTimer
+    settlement: ChoiceSettlement
     lifecycle: ExamLifecycle
     access: ExamAccess
     loader: DatasetLoader
@@ -154,19 +160,24 @@ class _Core:
         retention = RetentionKeeper(stores.room_data, RetentionPolicy(config.retention_seconds), clock,
                                     touch_interval_seconds=config.retention_touch_seconds)
         timer = ExamTimer(stores.timers, _scheduler(ctx, config), clock)
-        lifecycle = ExamLifecycle(stores.exams, stores.transitions, clock, events, timer, retention)
-        access = ExamAccess(lifecycle, stores.participants)
         loader = DatasetLoader(stores.datasets)
+        settlement = ChoiceSettlement(stores.submissions, stores.standings, stores.settlements,
+                                      container.resolve(Grader), GradableQuestionMapper(stores.answer_keys, loader),
+                                      clock)
+        lifecycle = ExamLifecycle(stores.exams, stores.transitions, clock, events, timer, retention, settlement)
+        access = ExamAccess(lifecycle, stores.participants)
         engines = QueryEngines([MongoQueryAdapter(container.lazy(MongoQueryEngine)),
                                 SqlQueryAdapter(container.lazy(SqlQueryEngine))])
         return cls(
             clock=clock, events=events,
             violations=LedgerViolationCounter(container.lazy(ProctoringLedger)),
             media=MediaResolver(container.lazy(MediaLibrary)),
-            retention=retention, timer=timer, lifecycle=lifecycle, access=access, loader=loader, engines=engines,
+            retention=retention, timer=timer, settlement=settlement, lifecycle=lifecycle, access=access,
+            loader=loader, engines=engines,
             freezer=AnswerKeyFreezer(stores.answer_keys, loader, engines, clock, retention),
             removal=ExamRemoval(access, stores.room_data, stores.catalog, stores.accounts, retention, events),
-            standings=Standings(stores.roster, clock, ttl_seconds=config.leaderboard_cache_seconds),
+            standings=Standings(stores.roster, stores.submissions, clock,
+                                ttl_seconds=config.leaderboard_cache_seconds),
         )
 
 
@@ -184,10 +195,10 @@ def _build_services(ctx: ServiceContext, config: ExamConfig, stores: ExamStores,
         queries=ExamQueries(access, stores.answer_keys, core.media, clock),
         hosted=HostedExams(stores.catalog, core.lifecycle, clock),
         participation=Participation(stores.participants, stores.participant_writes, stores.seats, access, clock,
-                                    retention, capacity=config.max_students),
+                                    retention, core.settlement, capacity=config.max_students),
         roster=ParticipantListing(access, stores.roster, core.violations),
         moderation=Moderation(stores.participants, stores.participant_writes, stores.submissions, access, clock,
-                              core.events),
+                              core.events, core.settlement),
         datasets=DatasetService(stores.datasets, stores.dataset_links, access, clock, retention),
         answer_keys=AnswerKeys(stores.answer_keys, access, core.freezer),
         dataset_queries=DatasetQueries(access, core.loader, core.engines),

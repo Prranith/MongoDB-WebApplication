@@ -1,6 +1,6 @@
 """Wires the identity service into the platform.
 
-Provides: PrincipalResolver (session cookie -> caller), UserDirectory, IdentityAdmin.
+Provides: PrincipalResolver (session cookie -> caller), UserDirectory, IdentityAdmin, AccountAdmin.
 Requires: Mailer (verification codes and reset links).
 Publishes: UserRegistered, UserDeleted.
 """
@@ -13,10 +13,11 @@ from datetime import timedelta
 from codeleaf.common.http.edge_cache import SLOW_CHANGING, EdgeCacheRule
 from codeleaf.common.kernel import ServiceContext, ServiceModule
 from codeleaf.common.security import PrincipalResolver
-from codeleaf.contracts.identity import IdentityAdmin, UserDirectory
+from codeleaf.contracts.identity import AccountAdmin, IdentityAdmin, UserDirectory
 from codeleaf.contracts.notification import Mailer
 from codeleaf.services.identity.api.cookies import SessionCookie
 from codeleaf.services.identity.api.router import RATE_RULES, IdentityUseCases, build_router
+from codeleaf.services.identity.application.account_admin import AccountAdminService
 from codeleaf.services.identity.application.account_emails import AccountEmails
 from codeleaf.services.identity.application.audit import AuthAudit
 from codeleaf.services.identity.application.colleges import CollegeDirectory
@@ -81,7 +82,7 @@ class _Stores:
 
 class Module(ServiceModule):
     name = "identity"
-    provides = (PrincipalResolver, UserDirectory, IdentityAdmin)
+    provides = (PrincipalResolver, UserDirectory, IdentityAdmin, AccountAdmin)
     requires = (Mailer,)
 
     def __init__(self) -> None:
@@ -111,16 +112,21 @@ class Module(ServiceModule):
         deletion = AccountDeletion(users=users, sessions=sessions, pending=pending, resets=resets, audit=audit,
                                    events=ctx.events)
 
+        passwords = PasswordService(
+            users=users, resets=resets, hasher=hasher, policy=password_policy, digests=digests, secrets=secrets,
+            emails=emails, sessions=sessions, audit=audit, clock=clock,
+            reset_ttl=timedelta(minutes=config.reset_ttl_minutes))
+        ctx.container.provide(AccountAdmin, AccountAdminService(
+            users=users, activity=stores.activity, sessions=sessions, passwords=passwords, policy=ProfilePolicy(),
+            colleges=colleges, hasher=hasher, secrets=secrets, audit=audit, events=ctx.events, clock=clock))
+
         self._use_cases = IdentityUseCases(
             signup=SignupService(
                 users=users, pending=pending, hasher=hasher, password_policy=password_policy,
                 otp=otp, digests=digests, codes=codes, sessions=sessions, colleges=colleges, audit=audit,
                 events=ctx.events, clock=clock),
             login=LoginService(users=users, hasher=hasher, sessions=sessions, audit=audit, clock=clock),
-            passwords=PasswordService(
-                users=users, resets=resets, hasher=hasher, policy=password_policy, digests=digests, secrets=secrets,
-                emails=emails, sessions=sessions, audit=audit, clock=clock,
-                reset_ttl=timedelta(minutes=config.reset_ttl_minutes)),
+            passwords=passwords,
             profiles=ProfileService(users=users, search=user_search, policy=ProfilePolicy(), colleges=colleges,
                                     clock=clock),
             deletion=deletion,

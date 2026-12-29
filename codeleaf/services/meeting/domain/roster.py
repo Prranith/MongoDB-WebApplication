@@ -29,6 +29,7 @@ from codeleaf.services.meeting.domain.errors import (
     MeetingEnded,
     NotHost,
     ParticipantNotFound,
+    RemovedFromMeeting,
 )
 from codeleaf.services.meeting.domain.model import DisplayName, Meeting, Participant
 
@@ -44,6 +45,14 @@ class JoinRequest:
 class JoinRule(Protocol):
     def check(self, meeting: Meeting, request: JoinRequest) -> None:
         """Raise a domain error to refuse the join."""
+
+
+class NotRemovedByAdmin:
+    """Without this the removed browser's next heartbeat would put it straight back."""
+
+    def check(self, meeting: Meeting, request: JoinRequest) -> None:
+        if meeting.is_barred(request.peer_id, request.account_id):
+            raise RemovedFromMeeting()
 
 
 class CreatorNotElsewhere:
@@ -69,7 +78,7 @@ class UniqueDisplayName:
 
 
 def default_join_rules() -> tuple[JoinRule, ...]:
-    return CreatorNotElsewhere(), OneParticipantPerAccount(), UniqueDisplayName()
+    return NotRemovedByAdmin(), CreatorNotElsewhere(), OneParticipantPerAccount(), UniqueDisplayName()
 
 
 class SuccessionPolicy(Protocol):
@@ -148,6 +157,17 @@ class Roster:
         if target_peer not in meeting.participants:
             raise ParticipantNotFound()
         return self.leave(meeting, target_peer, at)
+
+    def expel(self, meeting: Meeting, peer: str, at: datetime, *, bar_account: bool = False) -> bool:
+        """An administrator removes a participant, whoever the host is. That browser stays out;
+        with ``bar_account`` so does every other browser of the same account."""
+        participant = meeting.participants.get(peer)
+        if participant is None:
+            raise ParticipantNotFound()
+        meeting.barred_peers.add(peer)
+        if bar_account and participant.account_id:
+            meeting.barred_accounts.add(participant.account_id)
+        return self.leave(meeting, peer, at)
 
     def end(self, meeting: Meeting, *, peer: str, account_id: str) -> bool:
         """Empty the room; only the host may. The caller then deletes it."""

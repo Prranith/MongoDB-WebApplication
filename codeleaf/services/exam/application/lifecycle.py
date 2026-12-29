@@ -10,6 +10,7 @@ from codeleaf.common.security import Principal
 from codeleaf.contracts.events import ExamEnded, ExamStarted
 from codeleaf.services.exam.application.ports import ExamReader, ExamTransitions
 from codeleaf.services.exam.application.retention import RetentionKeeper
+from codeleaf.services.exam.application.settlement import ChoiceSettlement
 from codeleaf.services.exam.application.timer import ExamTimer
 from codeleaf.services.exam.domain.errors import ExamNotFound
 from codeleaf.services.exam.domain.exam import Exam, StartKind
@@ -33,13 +34,14 @@ class ExamLifecycle:
     """Owns the exam's state machine: every transition and the reads that apply due ones."""
 
     def __init__(self, exams: ExamReader, transitions: ExamTransitions, clock: Clock, events: EventBus,
-                 timer: ExamTimer, retention: RetentionKeeper) -> None:
+                 timer: ExamTimer, retention: RetentionKeeper, settlement: ChoiceSettlement) -> None:
         self._exams = exams
         self._transitions = transitions
         self._clock = clock
         self._events = events
         self._timer = timer
         self._retention = retention
+        self._settlement = settlement
 
     def _now(self):
         return utc_from_timestamp(int(self._clock.timestamp()))
@@ -62,10 +64,14 @@ class ExamLifecycle:
         if exam.timer_expired(now):
             ended_at = exam.timer_end_time()
             if self._transitions.end(room_id, ended_at=ended_at, reason="timer",
-                               from_statuses=Lifecycle.sources(LifecycleEvent.TIMER_END)):
+                                     settle_at=self._settlement.again_at(),
+                                     from_statuses=Lifecycle.sources(LifecycleEvent.TIMER_END)):
+                self._settlement.settle_ended(self._load(room_id))   # before anyone is told: the e-mail has the scores
                 self._events.publish(ExamEnded(room_id=room_id, mentor_id=exam.mentor_id, ended_at=ended_at,
                                                reason="timer"))
             exam = self._load(room_id)
+        if exam.status is ExamStatus.ENDED:
+            self._settlement.recheck(exam)
         self._retention.touch(exam)
         return exam
 
@@ -107,8 +113,10 @@ class ExamLifecycle:
         if exam.status is ExamStatus.ENDED:
             return EndResult(exam, already_ended=True)
         ended_at = self._now()
-        won = self._transitions.end(room_id, ended_at=ended_at, reason=reason, from_statuses=Lifecycle.sources(event))
+        won = self._transitions.end(room_id, ended_at=ended_at, reason=reason, settle_at=self._settlement.again_at(),
+                                    from_statuses=Lifecycle.sources(event))
         if won:
+            self._settlement.settle_ended(self._load(room_id))
             self._events.publish(ExamEnded(room_id=room_id, mentor_id=exam.mentor_id, ended_at=ended_at,
                                            reason=reason))
         return EndResult(self._load(room_id), already_ended=not won)

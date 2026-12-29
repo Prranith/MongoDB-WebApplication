@@ -1,0 +1,124 @@
+/* progress.css: Live execution progress and the rate-limit notice. Uses the tokens in ide.css. */
+
+/* The progress line: one row in a console header (stage, percent, time) and a
+   2px bar along the header's bottom edge. The bar is placed against the
+   header, so it takes no room from the tabs at any width. */
+#console-header, .exam-console-hdr, .sql-notebook-cell-header { position: relative; }
+.run-line { flex: 1 1 0; min-width: 0; font: 12px/1.4 var(--ide-ui); color: var(--ide-fg); }
+.run-line-row { display: flex; align-items: center; gap: 7px; min-width: 0; container: runline / inline-size; }
+.run-line-icon { flex: none; width: 14px; height: 14px; color: var(--ide-accent-fg); }
+.run-line-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-line-word { display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.run-line-detail { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ide-fg-3); }
+.run-line-detail:empty, .run-line-pct:empty { display: none; }
+.run-line-pct, .run-line-time { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.run-line-pct { color: var(--ide-fg-strong); }
+.run-line-time { color: var(--ide-fg-2); }
+.run-line-track { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--ide-line); overflow: hidden; pointer-events: none; }
+.run-line-fill { display: block; height: 100%; background: var(--ide-accent-2); transform: scaleX(0); transform-origin: 0 50%; transition: transform 180ms ease-out; }
+
+.run-line.is-running .run-line-icon { animation: run-line-turn 900ms linear infinite; }
+@keyframes run-line-turn { to { transform: rotate(360deg); } }
+.run-line:not(.is-running) .run-line-track { opacity: 0; transition: opacity 250ms 200ms; }
+.run-line.is-error .run-line-icon, .run-line.is-error .run-line-label, .run-line.is-error .run-line-word { color: var(--ide-danger); }
+.run-line.is-error .run-line-fill { background: var(--ide-danger); }
+.run-line:is(.is-stopped, .is-limited) .run-line-icon { color: var(--ide-fg-2); }
+.run-line:is(.is-stopped, .is-limited) .run-line-fill { background: var(--ide-fg-3); }
+
+/* Narrow headers: first the detail goes, then the label becomes one word, then the time goes */
+@container runline (max-width: 420px) { .run-line-detail { display: none; } }
+@container runline (max-width: 250px) {
+  .run-line-label { display: none; }
+  .run-line-word { display: block; }
+}
+@container runline (max-width: 135px) { .run-line-time { display: none; } }
+@container runline (max-width: 95px) { .run-line.is-running .run-line-icon { display: none; } }
+@container runline (max-width: 84px) { .run-line-pct, .run-line .run-line-icon { display: none; } }
+
+/* Where the line lives */
+#console-status:has(.run-line) { flex: 1 1 0; }
+#student-console-status:has(.run-line) { font-family: var(--ide-ui) !important; }
+/* The line carries the time and the count, so the header does not repeat them */
+#console-header:has(.run-line) :is(#console-time, #console-count) { display: none !important; }
+.sql-cell-status { flex: 1 1 0; min-width: 0; display: flex; }
+.sql-notebook-cell-header .sql-notebook-icon { flex: none; margin-left: 0; }
+.sql-notebook-header > span { margin-right: auto; white-space: nowrap; }
+.sql-notebook-header > strong { white-space: nowrap; }
+.sql-notebook-header .sql-notebook-action { margin-left: 0; white-space: nowrap; }
+@media (max-width: 480px) {
+  .sql-notebook-header { flex-wrap: wrap; }
+  #console-header:has(.run-line) :is([aria-label="Zoom out"], [aria-label="Zoom in"]) { display: none; }
+}
+
+/* The run's log: the Logs tab, under a notebook cell, and in the exam console */
+.run-log-line { margin: 0 0 2px; color: var(--ide-fg-2); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-log-line:last-child { color: var(--ide-fg); }
+.run-log-line.is-error { color: var(--ide-danger); }
+.run-error { padding: 10px 14px; color: var(--ide-danger); font: 12px/1.5 var(--ide-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.run-log-fold { border-top: 1px solid var(--ide-line); font: 12px/1.5 var(--ide-mono); }
+.run-log-fold > summary { padding: 4px 12px; color: var(--ide-fg-2); font: 12px/1.5 var(--ide-ui); cursor: pointer; }
+.run-log-fold > summary:hover { color: var(--ide-fg-strong); background: var(--ide-hover); }
+.run-log-fold > summary:focus-visible { outline: 1px solid var(--ide-accent-2); outline-offset: -1px; }
+.run-log-lines { padding: 4px 12px 10px; }
+
+.run-log-btn {
+  flex: none; height: 20px; padding: 0 7px; border: 0; border-radius: 3px;
+  background: transparent; color: var(--ide-fg-2); font: 11.5px/1 var(--ide-ui); cursor: pointer;
+}
+.run-log-btn:hover { background: var(--ide-hover); color: var(--ide-fg-strong); }
+.run-log-btn[aria-pressed="true"] { background: var(--ide-active); color: var(--ide-fg-strong); }
+.run-log-btn:focus-visible { outline: 1px solid var(--ide-accent-2); }
+.run-log { display: none; flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px; background: var(--ide-editor); font: 12px/1.5 var(--ide-mono); }
+.run-log:focus-visible { outline: 1px solid var(--ide-accent-2); outline-offset: -1px; }
+.run-log-empty { color: var(--ide-fg-3); font-family: var(--ide-ui); }
+#student-console-panel.is-log-open > .run-log { display: block; }
+#student-console-panel.is-log-open > :not(.exam-console-hdr, .run-log) { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .run-line.is-running .run-line-icon { animation: none; }
+  .run-line-fill, .run-line:not(.is-running) .run-line-track { transition: none; }
+}
+
+/* ── Waiting: rate limits and the job queue ──────────────────────────────
+   Cards above the console, stacked upwards (placed by WaitDock in api.js). */
+.rl-dock {
+  position: fixed; z-index: 9000; right: 12px; bottom: 30px;
+  display: flex; flex-direction: column; gap: 6px; width: 320px; max-width: calc(100vw - 16px);
+  pointer-events: none;
+}
+.rl-card {
+  padding: 6px 6px 10px 12px; border: 1px solid var(--ide-line-2); border-radius: var(--ide-r-lg);
+  background: var(--ide-raised); color: var(--ide-fg); box-shadow: var(--ide-shadow);
+  font: 12.5px/1.45 var(--ide-ui); pointer-events: auto;
+  animation: rl-in 140ms ease-out;
+}
+@keyframes rl-in { from { opacity: 0; transform: translateY(6px); } }
+.rl-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.rl-icon { flex: none; width: 16px; height: 16px; color: var(--ide-warn); }
+.rl-title { flex: 1 1 auto; min-width: 0; color: var(--ide-fg-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rl-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.rl-close { flex: none; width: 24px; min-height: 24px; }
+.rl-why { margin: 0; text-wrap: pretty; padding: 0 6px 0 24px; color: var(--ide-fg-2); }
+.rl-actions { display: flex; padding: 8px 6px 0 24px; }
+.rl-actions[hidden] { display: none; }
+.rl-actions .ide-btn { min-height: 26px; }
+.rl-spin {
+  flex: none; width: 14px; height: 14px; margin: 1px; border: 1.5px solid var(--ide-line-2); border-top-color: var(--ide-accent-fg);
+  border-radius: 50%; animation: run-line-turn 900ms linear infinite;
+}
+
+/* A button whose limit was reached: still readable, with the seconds left */
+.rl-waiting { cursor: default !important; }
+/* also while the pointer is still on the button: `#win-controls .tbtn-run:hover` is green */
+:is(#win-controls, body) :is(.tbtn, .exam-btn).rl-waiting.rl-waiting { background: var(--ide-active) !important; color: var(--ide-fg-2) !important; opacity: 1 !important; }
+.rl-waiting:not(.sql-notebook-icon)::after { content: attr(data-rl-left); margin-left: 5px; font-variant-numeric: tabular-nums; color: var(--ide-fg-strong); }
+.sql-notebook-icon.rl-waiting { opacity: .45; }
+@media (max-width: 600px) {     /* no room for both: the seconds stand in for the word */
+  .tbtn-run.rl-waiting { font-size: 0 !important; }
+  .tbtn-run.rl-waiting::after { font-size: 11px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rl-card, .rl-spin { animation: none; }
+}

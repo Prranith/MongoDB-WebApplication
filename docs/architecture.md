@@ -29,7 +29,7 @@ deploy/           One folder per Vercel project of the split deployment
 
 | Service            | Owns                                                        | Provides (contracts)                             |
 |--------------------|-------------------------------------------------------------|--------------------------------------------------|
-| `identity`         | accounts, sessions, sign-up/verification, password reset, profiles | `PrincipalResolver`, `UserDirectory`, `IdentityAdmin` |
+| `identity`         | accounts, sessions, sign-up/verification, password reset, profiles | `PrincipalResolver`, `UserDirectory`, `IdentityAdmin`, `AccountAdmin` |
 | `notification`     | email transport and templates, exam emails                  | `Mailer`                                         |
 | `room_registry`    | the shared 11-digit room-number space and reservations      | `RoomIdRegistry`                                 |
 | `jobs`             | durable lease-based job queue, live queue settings          | `JobQueue`, `JobHandlerRegistry`, `JobsAdmin`    |
@@ -38,13 +38,14 @@ deploy/           One folder per Vercel project of the split deployment
 | `mongo_playground` | mongo-shell query parsing/execution, schema, snippets       | `MongoQueryEngine`                               |
 | `sql_playground`   | SQL validation, MySQL dialect, SQLite execution             | `SqlQueryEngine`                                 |
 | `grading`          | judging answers (MCQ, coding, mongo, SQL)                   | `Grader`                                         |
-| `exam`             | rooms, paper, participants, lifecycle, timer, leaderboard, results | `ExamDirectory`, `ExamAdmin`               |
+| `exam`             | rooms, paper, participants, lifecycle, timer, leaderboard, results | `ExamDirectory`, `ExamAdmin`, `ExamOperations` |
 | `proctoring`       | violation counting and limits                               | `ProctoringLedger`                               |
 | `media`            | uploaded images, chunked uploads, scoped access             | `MediaScopes`, `MediaLibrary`                    |
 | `meeting`          | meeting rooms, host election, chat/reaction events          | `MeetingAdmin`                                   |
-| `assistant`        | AI code review with provider fallback                       | —                                                |
+| `assistant`        | coding assistant: conversation turns with proposed edits, code review, provider fallback | —                                                |
 | `analytics`        | anonymous usage counters                                    | —                                                |
-| `admin`            | operations console (admin identity, audit, live settings)   | —                                                |
+| `platform_controls` | feature switches, maintenance mode, the announcement; enforced for every request | `PlatformControls`, `RequestGate` |
+| `admin`            | operations console (admin identity, audit, event stream, exports, live settings) | —                           |
 | `web`              | serving the browser app and content pages                   | —                                                |
 
 `CODELEAF_SERVICES=identity,exam,...` selects services (default: all).
@@ -136,6 +137,8 @@ layers. A service never imports another service: only `codeleaf.common` and
 | `events`               | `DomainEvent`, `EventBus`                                               |
 | `persistence.mongo`    | `MongoProvider`, `ensure_index`, `ensure_ttl_index`, `LazyIndexes`, `unacknowledged` |
 | `ratelimit`            | `RateLimiter.define(name, RateRule(...))` in `register`; routers take `RateLimitGate` |
+| `load`                 | `LoadMonitor`, `LoadPolicy`, `LoadSource`: how busy the platform is, for the limits that follow it |
+| `traffic`              | `RequestTraffic`: the request log as a `LoadSource`                     |
 | `http.deps`            | `Depends(rate_limited(limiter, "rule"))`                                |
 | `http.envelope`        | `error_body`, `internal_error_body`, `send_json` (the one error envelope) |
 | `http.schema`          | `ApiModel`, `PageOut`                                                   |
@@ -147,6 +150,7 @@ layers. A service never imports another service: only `codeleaf.common` and
 | `pagination`           | cursor encode/decode, limit clamping, `trim_overfetch` (limit + 1 pages)|
 | `request_stats`        | request timelines and failure groupings for the operations console      |
 | `instances`            | per-instance process stats and warm-instance heartbeats                 |
+| `http.request_gate`    | `RequestGate`: refuse a request before any route runs (platform switches) |
 | `clock`                | `Clock`, `FrozenClock` (tests), `as_utc` (naive stored times read as UTC) |
 
 The test `Harness` (the real app with chosen services, in-memory Mongo, fakes
@@ -165,7 +169,9 @@ CORS
   -> CorrelationMiddleware          X-Correlation-ID on every response, even rejections
   -> OriginGuardMiddleware          policy object: SameOriginOrAllowList(cors_origins, trust_forwarded=prod)
   -> RequestTelemetryMiddleware     access log + request_stats timeline
+  -> RequestGateMiddleware          paused features and maintenance (503), when a service provides RequestGate
   -> IdempotencyMiddleware          Idempotency-Key claim / replay
+  -> EdgeCacheMiddleware            CDN cache headers on the declared public reads
   -> routers
 ```
 
@@ -177,6 +183,19 @@ CORS
   (defaults plus live overrides), `TokenBucket` takes tokens from a bucket
   store, and `RateLimiter` is the facade services register rules with. Routers
   depend only on the `RateLimitGate` protocol (`check(rule, subject)`).
+  The rules named in `ADAPTIVE_RULES` (`app/factory.py`: runs, queries, exam
+  submissions, the assistant) follow the load. `LoadMonitor` reads one
+  `LoadSource` (the job queue or the request log) at most every 3 s,
+  and `LoadPolicy` turns that into a multiplier for the declared limits. All
+  other rules, such as sign-in and password reset, never change with the load,
+  and without a reading every limit applies as declared.
+* **Platform controls.** `platform_controls` keeps the feature switches,
+  maintenance mode and the announcement in one live-settings document, which
+  each instance caches for 10 s. Its `RequestGate` checks every `/api/v1` request, so
+  services never check a switch and the classic routes obey it too. If the
+  settings have never been readable, everything stays on. The browser reads
+  `GET /api/platform/status`. A new switch is an entry in the service's
+  `domain/catalogue.py` and its routes in `domain/routes.py`.
 * **Persistence policies.** `LazyIndexes(collection, ttl=..., indexes=[...]).ensure()`
   is the thread-safe once-guard for stores that create indexes on first use
   (serverless cold starts never block on the database); `unacknowledged(collection)`
@@ -185,16 +204,21 @@ CORS
 
 ## Browser application (`web/`)
 
-The browser app is the original CodeLeaf frontend, kept exactly as it was:
-classic scripts (no modules, no build step) that call the original `/api/...`
-endpoints.
+The browser app is made of classic scripts (no modules, no build step to run
+it) that call the original `/api/...` endpoints. Scripts that belong together
+share one global object and load in the order the page lists them.
 
 ```
 web/
   index.html          App shell (workspace, playgrounds, exams, meetings)
   style.css           App styles
-  js/                 Classic scripts: core/, features/ (exam.js, meeting, auth, ...)
+  css/                ide.css (shared dark tokens and controls), then one file per screen:
+                      auth, exam-create, assistant, meeting, progress, platform
+  js/                 Classic scripts: core/, ui/, utils/, features/ (exam.js, auth.js, ...)
+    features/assistant/   Parts of ai_assistant.js: diff, in-editor review, diff view, Markdown, request, chats
+    features/meeting/     Parts of meeting.js: ui, media, stage, panels, lobby
   admin.html, admin.js, admin.css   Operations console at /admin
+  admin/              Parts of the console: core, ui, parts, shell and views-*.js
   site-pages/         Content pages (/about, /faq, /guides/...)
   assets/, image*.png, robots.txt, sitemap.xml
 ```
@@ -202,24 +226,28 @@ web/
 * **classic_api service (anti-corruption layer).** The frontend is not aware
   of `/api/v1`. `codeleaf/services/classic_api` keeps every original
   `/api/...` route and answers it by calling the matching `/api/v1` endpoint
-  in-process (`gateway.py`: `V1Gateway` over `httpx.ASGITransport`). It then
+  in-process (`gateway.py`: `V1Gateway`). It then
   turns the reply back into the original response shape: flat
   `{"error", "code"}` errors, sorted keys and the original field names
-  (`routes/exam_shapes.py`, for example). There is one route module per
+  (`routes/exam_shapes.py`, for example). NDJSON answers go through
+  `classic_stream`, whose `StreamingASGITransport` hands each line on as v1
+  sends it. There is one route module per
   area (`routes/playground.py`, `auth_misc.py`, `workspace.py`,
-  `exam_rooms.py`, `exam_participants.py`, `meeting.py`, `admin.py`). The
+  `exam_rooms.py`, `exam_participants.py`, `meeting.py`, `assistant.py`,
+  `platform.py`, `admin.py`, `admin_control.py`). The
   services hold all business rules, and the adapter only translates.
 * **Serving.** The `web` service serves the files and resolves the original
   page routes (`/j/<id>`, `/meeting/<id>/<user>`, `/<student>/submission`,
   site pages, `/admin`) through a chain of resolvers in
   `codeleaf/services/web/application/resolvers.py`.
-* **Static delivery (CDN).** `web/` is never edited. The build
+* **Static delivery (CDN).** The build never changes `web/`. It
   (`scripts/build_web.py build`, run by the Vercel build) writes `public/`,
   which Vercel serves from its CDN without starting the function. That folder
   holds every file of `web/`, plus pages rewritten by
   `codeleaf/services/web/domain/optimize.py`:
   * back-to-back local scripts become one bundle, in the same order and at
-    the same place in the page (3 script files for the app shell instead of 21);
+    the same place in the page (3 script files for the app shell instead of 35),
+    so a script must not have `"use strict"` at file level: the build refuses it;
   * bundles and stylesheets are copied to `_b/<name>.<hash>.<ext>` and cached
     for a year; images get `?v=<hash>`, so each image has one URL;
   * the 1280 px emblem is replaced by a 512 px copy (`derived/`, made by
@@ -235,7 +263,8 @@ web/
   (`SiteCache`), so both paths serve identical HTML. A test checks this.
 * **Edge-cached reads.** Public GETs that are the same for every caller are
   shared by the CDN: bundled datasets, snippets, samples, SQL tables (1 day,
-  and a new deployment starts with an empty cache) and colleges (5 minutes).
+  and a new deployment starts with an empty cache), colleges (5 minutes) and
+  the platform status (15 seconds).
   A service declares them in `ServiceModule.edge_cache()`, and
   `codeleaf/common/http/edge_cache.py` marks only 200 responses that set no
   cookie. Schema views are left out because analytics counts each one.
@@ -261,7 +290,7 @@ browser ──> codeleaf (web: CDN, no function)
               ├──────────────> codeleaf-engine  (runs code: playground runs)
               │  /api/meeting/*, /api/ai/*, /api/v1/meetings|assistant/*
               ├──────────────> codeleaf-collab
-              │  everything else: /api/auth|admin|analytics/*, /api/v1/auth|users|colleges|room-ids|admin/*,
+              │  everything else: /api/auth|admin|analytics|platform/*, /api/v1/auth|users|colleges|room-ids|admin|platform/*,
               │  /j/<room>, /meeting/<id>/<user>, /<student>/submission, /reset-password
               └──────────────> codeleaf-core
                                     all four (Mumbai, bom1) ──> MongoDB Atlas (Mumbai), each database on
@@ -321,7 +350,7 @@ that cluster. It opens one client per cluster, on first use.
 | `MONGO_URI` | accounts and sessions, admin, meetings, notifications, room numbers, anything unlisted | permanent data |
 | `MONGO_URI_EXAM` | exam rooms and submissions, proctoring, exam media | a live exam's traffic |
 | `MONGO_URI_JOBS` | the run and grading queue | constant claims, leases and polls |
-| `MONGO_URI_PLATFORM` | request log, rate limits, idempotency keys, instance heartbeats, live settings, visitor counters | written on every request |
+| `MONGO_URI_PLATFORM` | request log, rate limits, idempotency keys, instance heartbeats, live settings and platform switches, visitor counters | written on every request |
 
 Each cluster takes one workload, so an exam with hundreds of students cannot
 use up the connections or operations budget that sign-ins and meetings need,

@@ -90,7 +90,9 @@ class MongoMeetingStore(MeetingsCollection):
 
     def save(self, meeting: Meeting, *, expected_version: int, expire_at: datetime) -> bool:
         fields = {**_roster_fields(meeting), "ownerAccountId": meeting.owner_account_id, "expireAt": expire_at}
-        result = self._meetings.update_one({"_id": meeting.room_id, "version": expected_version}, {"$set": fields})
+        result = self._meetings.update_one({"_id": meeting.room_id, "version": expected_version},
+                                           {"$set": fields, "$addToSet": {"pastAccountIds": {
+                                               "$each": meeting.account_ids}}})
         return result.matched_count == 1
 
     def delete(self, room_id: str, *, expected_version: int | None = None) -> bool:
@@ -145,6 +147,11 @@ class MongoMeetingCatalog(MeetingsCollection):
         return _meetings(self._meetings.find({"$or": [{"ownerAccountId": account_id}, {"accountIds": account_id}]},
                                              _NO_EVENTS).sort("createdAt", DESCENDING))
 
+    def has_attended(self, room_id: str, account_id: str) -> bool:
+        return self._meetings.count_documents(
+            {"_id": room_id, "$or": [{"ownerAccountId": account_id}, {"accountIds": account_id},
+                                     {"pastAccountIds": account_id}]}, limit=1) > 0
+
     def totals(self) -> dict[str, int]:
         rows = list(self._meetings.aggregate([
             {"$group": {"_id": None, "meetings": {"$sum": 1}, "participants": {"$sum": "$participantCount"},
@@ -175,6 +182,8 @@ def _roster_fields(meeting: Meeting) -> dict[str, Any]:
         "participants": {pid: _participant_doc(p) for pid, p in meeting.participants.items()},
         "accountIds": meeting.account_ids,
         "participantCount": meeting.participant_count,
+        "barredPeers": sorted(meeting.barred_peers),
+        "barredAccounts": sorted(meeting.barred_accounts),
     }
 
 
@@ -199,4 +208,5 @@ def _to_meeting(doc: dict[str, Any] | None) -> Meeting | None:
         creator_active=bool(doc.get("creatorActive")), participants=participants,
         join_seq=int(doc.get("joinSeq", 0)), version=int(doc.get("version", 0)),
         ended_at=doc.get("endedAt") or None,
+        barred_peers=set(doc.get("barredPeers") or ()), barred_accounts=set(doc.get("barredAccounts") or ()),
     )

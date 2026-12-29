@@ -63,14 +63,15 @@ class JavaRunner:
         entry = java_naming.entry_class(job.source, job.filename)
         main_file = java_naming.main_file_name(job.source, job.filename)
         last: RuntimeUnavailable | None = None
-        for engine in self._available():
+        engines = self._available()
+        for engine in engines:
             try:
                 return engine.run(job.source, job.stdins, main_file=main_file, entry_class=entry, limits=job.limits,
                                   budget=job.budget)
             except RuntimeUnavailable as exc:
                 last = exc
-                progress.report(0.08, f"{engine.name} unavailable on this instance, trying the next Java runtime",
-                                exc.detail, "prepare")
+                if engine is not engines[-1]:
+                    progress.report(0.08, "Switching to the other Java runtime", exc.detail, "prepare")
         raise last or RuntimeUnavailable(UnavailableReason.MISSING_ASSET, "no Java runtime is bundled")
 
     def run_trusted(self, source: str, *, budget: BatchBudget) -> CaseResult | None:

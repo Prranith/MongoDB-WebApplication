@@ -28,9 +28,10 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from codeleaf.common.errors import AppError
 from codeleaf.common.security import current_principal
 from codeleaf.contracts import room_ids
-from codeleaf.services.classic_api.gateway import V1Gateway, V1Reply, classic_json
+from codeleaf.services.classic_api.gateway import V1Gateway, V1Reply, classic_json, refused_result
 
 NDJSON = "application/x-ndjson"
 
@@ -48,6 +49,11 @@ def _fail(message: str, status: int) -> JSONResponse:
     return classic_json({"status": "error", "error": message}, status)
 
 
+#: Failures the browser must tell apart by code; the others keep the classic body without one.
+TOLD_APART = frozenset({"REMOVED_FROM_MEETING", "MEETING_NOT_FOUND", "MEETING_ENDED", "DISPLAY_NAME_TAKEN",
+                        "ACCOUNT_ALREADY_JOINED", "CREATOR_ALREADY_PRESENT", "PARTICIPANT_NOT_FOUND"})
+
+
 def meeting_error(reply: V1Reply, room_id: str, messages: dict[str, str] | None = None) -> JSONResponse:
     """A v1 failure in the classic meeting shape (messages the old UI matches on are kept)."""
     if reply.status == 401:
@@ -62,7 +68,7 @@ def meeting_error(reply: V1Reply, room_id: str, messages: dict[str, str] | None 
     status = reply.status
     if status == 422 or code in _BAD_REQUEST_CODES:
         status = 400
-    response = classic_json({"status": "error", "error": message}, status)
+    response = classic_json({"status": "error", "error": message, **({"code": code} if code in TOLD_APART else {})}, status)
     if reply.headers.get("retry-after"):
         response.headers["Retry-After"] = reply.headers["retry-after"]
     return response
@@ -73,7 +79,9 @@ def status_shape(body: dict[str, Any]) -> dict[str, Any]:
             "participantCount": body.get("participantCount", 0), "isOpen": body.get("isOpen", True) is not False,
             "createdAt": body.get("createdAt", ""), "activeAt": body.get("activeAt", ""),
             "hostPeerId": body.get("hostPeerId", ""), "isHost": bool(body.get("isHost")),
-            "endedAt": body.get("endedAt") or "", "endedBy": ""}
+            "endedAt": body.get("endedAt") or "", "endedBy": "",
+            # Listed by v1 only for callers who are in the meeting: whom to connect to, and as whom to show them.
+            "participants": [{"peerId": p["peerId"], "name": p["name"]} for p in body.get("participants", [])]}
 
 
 def event_body(peer_id: str, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -143,7 +151,10 @@ def _progress(percent: float, label: str, detail: str, started: datetime) -> str
 
 
 async def _reserve(gateway: V1Gateway) -> tuple[int, dict[str, Any]]:
-    reply = await gateway.call("POST", "/meetings/reservations")
+    try:
+        reply = await gateway.call("POST", "/meetings/reservations")
+    except AppError as refusal:   # paused by an administrator; the answer may already have begun
+        return refused_result(refusal)
     if reply.status == 401:
         return 401, {"error": "Sign in to continue", "code": "AUTH_REQUIRED"}
     if not reply.ok:

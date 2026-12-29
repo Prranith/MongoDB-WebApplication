@@ -39,14 +39,16 @@ import asyncio
 import hashlib
 import json
 from collections.abc import AsyncIterator
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from codeleaf.common.errors import AppError
 from codeleaf.contracts import room_ids
-from codeleaf.services.classic_api.gateway import ClassicJSONResponse, V1Gateway, V1Reply
+from codeleaf.services.classic_api.gateway import ClassicJSONResponse, V1Gateway, V1Reply, refused_result
 from codeleaf.services.classic_api.routes.exam_shapes import extended_ids
 from codeleaf.services.classic_api.routes.exam_shapes import (
     NDJSON,
@@ -63,9 +65,12 @@ from codeleaf.services.classic_api.routes.exam_shapes import (
     classic_submission,
     classic_work,
     epoch,
+    failure_body,
+    is_superseded,
     kicked_map,
     read_body,
     row_dicts,
+    queue_place,
     split_job,
     v1_question,
     v1_question_from_view,
@@ -190,7 +195,7 @@ def exam_job_answer(job_id: str, status: int, body: Any) -> tuple[int, dict[str,
         return None
     if status == 202 and isinstance(body, dict) and "job" in body:
         return 200, classic_job_pending(body, tag)
-    if status == 409:
+    if is_superseded(status, body):
         return 200, {"status": "superseded", "job": "superseded", "jobId": job_id, "supersededBy": None}
     if 200 <= status < 300:
         code, data = shape(body if body is not None else {})
@@ -212,10 +217,8 @@ def job_shape(reply: V1Reply, job_id: str) -> JSONResponse:
         return ClassicJSONResponse(answer[1], status_code=answer[0])
     if reply.status == 202:
         job = (reply.body or {}).get("job") or {}
-        body = {"status": "queued", "job": job.get("state") or "queued", "jobId": job_id}
-        if job.get("position") is not None:
-            body["position"] = job["position"]
-        return ClassicJSONResponse(body)
+        return ClassicJSONResponse({"status": "queued", "job": job.get("state") or "queued", "jobId": job_id,
+                                    **queue_place(job)})
     if reply.ok:
         result = reply.body if isinstance(reply.body, dict) else {"result": reply.body}
         return ClassicJSONResponse({"status": "ok", **result, "jobId": job_id, "job": "done"})
@@ -306,13 +309,24 @@ def build_router() -> APIRouter:
 
 
 async def _reserve(gateway: V1Gateway) -> tuple[int, dict[str, Any]]:
-    reply = await gateway.call("POST", "/room-ids", json_body={"kind": "exam"})
-    if reply.status == 401:
-        return 401, {"error": "Sign in to continue", "code": "AUTH_REQUIRED"}
+    try:
+        reply = await gateway.call("POST", "/room-ids", json_body={"kind": "exam"})
+    except AppError as refusal:   # maintenance; the answer may already have begun
+        return refused_result(refusal)
+    if reply.status in (401, 429):   # the form asks to sign in, or waits ``retryAfter`` seconds
+        return failure_body(reply.status, reply.error)
     if not reply.ok:
         return 503, {"status": "error", "error": reply.error.get("message") or "Could not reserve a room ID"}
     body = reply.body
-    return 200, {"status": "ok", "roomId": body["roomId"], "display": body["display"], "token": body["token"]}
+    return 200, {"status": "ok", "roomId": body["roomId"], "display": body["display"], "token": body["token"],
+                 "expiresInSeconds": seconds_until(body.get("expiresAt"), datetime.now(timezone.utc))}
+
+
+def seconds_until(moment: str | None, now: datetime) -> int:
+    """Whole seconds from ``now`` to an ISO time (0 when unknown or past): independent of the browser's clock."""
+    if not moment:
+        return 0
+    return max(0, int((datetime.fromisoformat(moment.replace("Z", "+00:00")) - now).total_seconds()))
 
 
 def _progress(percent: float, label: str, detail: str = "", stage: str = "reserve") -> str:
@@ -392,16 +406,17 @@ def _room_routes(router: APIRouter) -> None:
         if limit > 0:
             participants = participants[-limit:]
         if is_mentor:
-            kicked = kicked_map(roster)
+            kicked, kicked_by = kicked_map(roster), None
         else:
             me = view.get("me") or {}
-            kicked = {me["studentId"]: me["removed"].get("reason") or "Removed by Mentor"} \
-                if isinstance(me.get("removed"), dict) else {}
+            removed = me.get("removed") if isinstance(me.get("removed"), dict) else {}
+            kicked = {me["studentId"]: removed.get("reason") or "Removed by Mentor"} if removed else {}
+            kicked_by = removed.get("by")
         return classic_ok({"roomId": clean, "meta": classic_meta(view),
                            "questions": [classic_question(q, clean) for q in view.get("questions") or []],
                            "participants": participants, "participantCount": count,
                            "datasets": [classic_dataset(d) for d in view.get("datasets") or []],
-                           "kicked": kicked, "isMentor": is_mentor})
+                           "kicked": kicked, "kickedBy": kicked_by, "isMentor": is_mentor})
 
     @router.delete("/room/{room_id}")
     async def delete_room(room_id: str, request: Request) -> JSONResponse:

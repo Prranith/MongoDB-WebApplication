@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta, timezone
 
 import mongomock
+import pytest
 from pymongo import DESCENDING
+from pymongo.errors import AutoReconnect, OperationFailure, ServerSelectionTimeoutError
 
-from codeleaf.common.clock import as_utc, iso
-from codeleaf.common.persistence.mongo import LazyIndexes, is_memory_collection, unacknowledged
+from codeleaf.common.clock import FrozenClock, as_utc, iso
+from codeleaf.common.persistence.mongo import LazyIndexes, Outage, is_memory_collection, unacknowledged
 from codeleaf.common.security import Principal, client_ip_of, known_subject_of, session_token_of
 
 
@@ -48,6 +50,63 @@ def test_lazy_indexes_are_created_once() -> None:
 
     assert indexes.done and calls == ["expireAt_ttl", "at_desc"]
     assert {"expireAt_ttl", "at_desc"} <= set(collection.index_information())
+
+
+def test_lazy_indexes_try_an_unreachable_cluster_once_for_everyone_waiting_and_again_later() -> None:
+    import threading
+    import time
+
+    calls = []
+
+    class Down:
+        name = "things"
+
+        def create_index(self, *_args, **_options) -> None:
+            calls.append(1)
+            time.sleep(0.2)
+            raise ServerSelectionTimeoutError("no servers")
+
+    indexes = LazyIndexes(Down(), ttl=True)  # type: ignore[arg-type]
+    raised = []
+
+    def ensure() -> None:
+        try:
+            indexes.ensure()
+        except ServerSelectionTimeoutError:
+            raised.append(1)
+
+    threads = [threading.Thread(target=ensure) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(calls) == len(raised) == 1 and not indexes.done
+
+    time.sleep(0.05)
+    ensure()
+    assert len(calls) == 2
+
+
+def _fail(outage: Outage, error: Exception) -> None:
+    with pytest.raises(type(error)), outage.watch():
+        raise error
+
+
+def test_an_outage_pauses_the_store_and_lets_one_caller_try_again() -> None:
+    clock = FrozenClock()
+    outage = Outage(clock)
+    for answered_at_once in (OperationFailure("over quota"), AutoReconnect("primary stepped down")):
+        _fail(outage, answered_at_once)
+        assert not outage.skip()
+
+    _fail(outage, ServerSelectionTimeoutError("no servers"))
+    assert outage.skip() and outage.skip()
+
+    clock.advance(Outage.RETRY_SECONDS)
+    assert [outage.skip() for _ in range(3)] == [False, True, True]   # one tries, the others still go on without
+    with outage.watch():
+        pass
+    assert not outage.skip()
 
 
 # security: caller identity over the ASGI scope ---------------------------------------

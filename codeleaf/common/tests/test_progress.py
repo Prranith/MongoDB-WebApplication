@@ -56,3 +56,26 @@ def test_module_span_delegates_to_the_active_reporter_or_does_nothing() -> None:
         progress.deactivate(token)
 
     assert [e.percent for e in events] == [50]
+
+
+def test_scope_names_the_part_and_details_can_be_kept_from_the_reader() -> None:
+    reporter, events = _reporter()
+
+    with reporter.span(0.0, 0.5, "Your code"):
+        with reporter.span(0.0, 1.0):
+            reporter.report(1.0, "Running", "./main")
+        with reporter.span(0.0, 1.0, details=False):
+            reporter.report(1.0, "Preparing the result", "132 rows")
+    reporter.report(1.0, "Finished", "3 ms")
+
+    assert [(e.scope, e.label, e.detail) for e in events] == [
+        ("Your code", "Running", "./main"), ("Your code", "Preparing the result", ""), ("", "Finished", "3 ms")]
+    assert events[0].to_dict()["scope"] == "Your code" and "scope" not in events[-1].to_dict()
+
+
+def test_active_only_while_someone_listens() -> None:
+    assert not progress.active()
+    token = progress.activate(_reporter()[0])
+    assert progress.active()
+    progress.deactivate(token)
+    assert not progress.active()

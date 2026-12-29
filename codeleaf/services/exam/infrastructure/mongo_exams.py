@@ -7,6 +7,7 @@ One focused adapter per port role, all over the same collection and codec:
 * :class:`MongoExamEditor`       -> ``ExamEditor``
 * :class:`MongoDatasetLinks`     -> ``DatasetLinks``
 * :class:`MongoTimerBookings`    -> ``TimerBookings``
+* :class:`MongoSettlementBookings` -> ``SettlementBookings``
 * :class:`MongoSeatLedger`       -> ``SeatLedger``
 * :class:`MongoExamCatalog`      -> ``ExamCatalog`` (in :mod:`mongo_exam_catalog`)
 
@@ -88,10 +89,12 @@ class MongoExamTransitions(ExamCollection):
             fields["schedule"] = None
         return self._modified(query, {"$set": fields})
 
-    def end(self, room_id: str, *, ended_at: datetime, reason: str, from_statuses: tuple[ExamStatus, ...]) -> bool:
+    def end(self, room_id: str, *, ended_at: datetime, reason: str, settle_at: datetime,
+            from_statuses: tuple[ExamStatus, ...]) -> bool:
         return self._modified(
             {"_id": room_id, "status": in_statuses(from_statuses)},
-            {"$set": {"status": ExamStatus.ENDED.value, "endedAt": ended_at, "endReason": reason, "locked": True}})
+            {"$set": {"status": ExamStatus.ENDED.value, "endedAt": ended_at, "endReason": reason, "locked": True,
+                      "settleAt": settle_at}})
 
     def set_locked(self, room_id: str, locked: bool, *, allowed_statuses: tuple[ExamStatus, ...]) -> bool:
         return self._matched({"_id": room_id, "status": in_statuses(allowed_statuses)}, {"$set": {"locked": locked}})
@@ -106,6 +109,9 @@ class MongoExamEditor(ExamCollection):
             return True
         except DuplicateKeyError:
             return False
+
+    def save_title(self, room_id: str, title: str) -> bool:
+        return self._matched({"_id": room_id}, {"$set": {"title": title}})
 
     def save_settings(self, room_id: str, settings: ExamSettings, *,
                       allowed_statuses: tuple[ExamStatus, ...]) -> bool:
@@ -145,6 +151,13 @@ class MongoTimerBookings(ExamCollection):
 
     def set_timer(self, room_id: str, booking: TimerBooking | None) -> None:
         self._exams.update_one({"_id": room_id}, {"$set": {"timer": codec.timer_to_doc(booking)}})
+
+
+class MongoSettlementBookings(ExamCollection):
+    """``SettlementBookings``: only the caller that saw the current booking moves it."""
+
+    def rebook(self, room_id: str, booked: datetime, at: datetime | None) -> bool:
+        return self._modified({"_id": room_id, "settleAt": booked}, {"$set": {"settleAt": at}})
 
 
 class MongoSeatLedger(ExamCollection):

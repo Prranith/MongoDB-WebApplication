@@ -62,6 +62,16 @@ def parse_before(before: str | None, cursor: str | None) -> datetime | None:
     return None
 
 
+def parse_optional_moment(name: str, raw: str) -> datetime | None:
+    """A time filter: "" means none, anything unreadable is refused."""
+    if not raw.strip():
+        return None
+    moment = parse_moment(raw)
+    if moment is None:
+        raise ValidationFailed(f"{name} must be an ISO-8601 timestamp", details={"field": name})
+    return moment
+
+
 def parse_keyset(before: str | None, cursor: str | None) -> tuple[datetime | None, str | None]:
     """Like :func:`parse_before`, plus the row id a ``(time, id)`` cursor carries."""
     moment = parse_before(before, cursor)

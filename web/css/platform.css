@@ -1,0 +1,27 @@
+/* platform.css: the notification bar for announcements, maintenance and paused features
+   (js/ui/platform_notice.js). Uses the tokens in ide.css.
+   The bar takes its own space at the top of the window: the shell shrinks and full-window screens
+   start below it, so it never covers a control. */
+
+.pn-bar { position: relative; z-index: 12500; flex: 0 0 auto; background: var(--ide-side); font: 400 12.5px/1.45 var(--ide-ui); color: var(--ide-fg); }
+.pn-row { display: flex; align-items: flex-start; gap: 9px; min-height: 31px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--ide-line); box-shadow: inset 2px 0 0 var(--ide-info); }
+.pn-row svg { flex: 0 0 auto; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pn-kind { margin-top: 8px; color: var(--ide-info); }
+.pn-row.is-warning { box-shadow: inset 2px 0 0 var(--ide-warn); }
+.pn-row.is-warning .pn-kind { color: var(--ide-warn); }
+.pn-row.is-critical { background: var(--ide-danger-bg); box-shadow: inset 2px 0 0 var(--ide-danger); }
+.pn-row.is-critical .pn-kind { color: var(--ide-danger); }
+.pn-text { flex: 1 1 auto; min-width: 0; margin: 0; padding: 6px 0; overflow-wrap: anywhere; }
+.pn-text strong { margin-right: 3px; color: var(--ide-fg-strong); font-weight: 600; }
+.pn-close { flex: 0 0 auto; display: grid; place-items: center; width: 28px; height: 27px; margin: 2px 0; padding: 0; border: 0; border-radius: var(--ide-r); background: transparent; color: var(--ide-fg-2); cursor: pointer; }
+.pn-close:hover { background: var(--ide-hover); color: var(--ide-fg-strong); }
+.pn-close:focus-visible { outline: 1px solid var(--ide-accent-2); outline-offset: -1px; }
+
+/* Full-window screens start below the bar */
+html.pn-open :is(.exam-overlay, .au-overlay, .modal-bg, .profile-modal, .walkthrough-overlay, .app-alert-overlay, .mt-exit, .mt-call:not(.is-mini)) { top: var(--pn-height, 32px); }
+
+@media (max-width: 600px) {
+  /* A long text scrolls inside the bar instead of pushing the page away */
+  .pn-bar { max-height: 30vh; overflow-y: auto; }
+  .pn-close { width: 36px; }
+}

@@ -68,7 +68,7 @@ const S = {
   lastRaw: '',
   files: [], // { name, path, content, type: 'file'/'folder' }
   activeFile: null, // path of currently open file
-  activeFolder: null, // selected folder; activeFile remains the single selected item
+  activeFolder: null, // selected in the Explorer ('' is the root); null: the open file is the selected item
   tabs: [], // paths of open files
   history: [], // query runs
   dbRootOpen: true,

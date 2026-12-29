@@ -15,6 +15,16 @@ Responsibilities are split (Single Responsibility):
 * :class:`RateLimitGate` is the narrow port routers depend on (Interface
   Segregation): they only ever call ``check``.
 
+Limits follow the load: rules named in ``adaptive_rules`` give callers more
+room while the platform is quiet and less while it is busy (see
+:mod:`codeleaf.common.load`). Every other rule, the security ones above all,
+is applied exactly as declared.
+
+When the bucket store fails (cluster down or full), rules in
+``capacity_rules`` let the caller through: a student's answer matters more
+than a limit. Every other rule (sign-in, codes, passwords, e-mails) answers
+503 instead, because without its count it would allow unlimited attempts.
+
 The bucket store is a Strategy: :class:`MongoBucketStore` keeps buckets
 consistent across serverless instances with compare-and-set;
 :class:`MemoryBucketStore` is for tests and single-process development.
@@ -22,18 +32,33 @@ consistent across serverless instances with compare-and-set;
 
 from __future__ import annotations
 
+import math
 import threading
+from collections.abc import Collection as Names
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Protocol
 
 from pymongo.collection import Collection
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from codeleaf.common.clock import Clock, SystemClock, iso, utc_from_timestamp
-from codeleaf.common.errors import RateLimited, ValidationFailed
+from codeleaf.common.errors import RateLimited, ServiceUnavailable, ValidationFailed
 from codeleaf.common.live_settings import LiveSettings
-from codeleaf.common.persistence.mongo import ensure_ttl_index
+from codeleaf.common.load import (
+    ADAPTIVE_FIELDS,
+    AdaptiveSettings,
+    LoadMonitor,
+    LoadReading,
+    LoadSource,
+    adaptive_limits,
+)
+from codeleaf.common.logging import get_logger
+from codeleaf.common.persistence.mongo import LazyIndexes, Outage
+
+log = get_logger(__name__)
+
+MAX_BURST = 100
 
 
 @dataclass(frozen=True)
@@ -45,8 +70,8 @@ class RateRule:
     description: str = ""
 
     def validated(self) -> RateRule:
-        if not 1 <= self.burst <= 100:
-            raise ValidationFailed("burst must be between 1 and 100")
+        if not 1 <= self.burst <= MAX_BURST:
+            raise ValidationFailed(f"burst must be between 1 and {MAX_BURST}")
         if not 0.5 <= self.every <= 600:
             raise ValidationFailed("every must be between 0.5 and 600 seconds")
         return self
@@ -67,12 +92,25 @@ class RateRule:
     def as_override(self) -> dict[str, Any]:
         return {"burst": self.burst, "every": self.every}
 
+    def scaled(self, multiplier: float, *, max_every: float) -> RateRule:
+        """This rule with ``multiplier`` times the room: a larger burst and a faster refill, or the reverse.
+
+        The refill is never slowed beyond ``max_every`` seconds (or the rule's own
+        pace if that is slower), so load alone cannot keep a caller waiting longer.
+        """
+        if multiplier == 1.0:
+            return self
+        burst = min(MAX_BURST, max(1, math.floor(self.burst * multiplier + 0.5)))
+        every = min(self.every / multiplier, max(self.every, max_every))
+        return replace(self, burst=burst, every=round(every, 2))
+
 
 @dataclass(frozen=True)
 class Bucket:
     tokens: float
     updated: float
     version: int = 0
+    stretch: float = 1.0  # how much slower than declared it refills: the load when the last token was taken
 
 
 class BucketStore(Protocol):
@@ -101,26 +139,39 @@ class MemoryBucketStore:
 
 
 class MongoBucketStore:
-    def __init__(self, collection: Collection, clock: Clock | None = None) -> None:
+    def __init__(self, collection: Collection, clock: Clock | None = None, *, outage: Outage | None = None) -> None:
         self._collection = collection
         self._clock = clock or SystemClock()
-        ensure_ttl_index(collection)
+        self._outage = outage or Outage(self._clock)
+        self._indexes = LazyIndexes(collection, ttl=True)
 
     def load(self, key: str) -> Bucket | None:
-        doc = self._collection.find_one({"_id": key})
-        return Bucket(doc["tokens"], doc["updated"], doc.get("version", 0)) if doc else None
+        with self._outage.watch():
+            doc = self._collection.find_one({"_id": key})
+        return Bucket(doc["tokens"], doc["updated"], doc.get("version", 0), doc.get("stretch", 1.0)) if doc else None
 
     def save(self, key: str, bucket: Bucket, *, expected_version: int | None, ttl: float) -> bool:
         fields = {"tokens": bucket.tokens, "updated": bucket.updated, "version": bucket.version,
-                  "expireAt": utc_from_timestamp(self._clock.timestamp() + ttl)}
-        if expected_version is None:
-            try:
-                self._collection.insert_one({"_id": key, **fields})
-                return True
-            except DuplicateKeyError:
-                return False
-        result = self._collection.update_one({"_id": key, "version": expected_version}, {"$set": fields})
-        return result.modified_count == 1
+                  "stretch": bucket.stretch, "expireAt": utc_from_timestamp(self._clock.timestamp() + ttl)}
+        with self._outage.watch():
+            self._indexes.ensure()
+            if expected_version is None:
+                try:
+                    self._collection.insert_one({"_id": key, **fields})
+                    return True
+                except DuplicateKeyError:
+                    return False
+            result = self._collection.update_one({"_id": key, "version": expected_version}, {"$set": fields})
+            return result.modified_count == 1
+
+
+@dataclass(frozen=True)
+class LimitSettings:
+    """Everything an operator can set, from one read of the live settings."""
+
+    enabled: bool
+    rules: dict[str, RateRule]
+    adaptive: AdaptiveSettings
 
 
 class RateRuleCatalog:
@@ -143,8 +194,11 @@ class RateRuleCatalog:
 
     def current(self) -> tuple[bool, dict[str, RateRule]]:
         """(enabled, effective rules) from a single read of the live overrides."""
-        overrides = self._overrides()
-        return self._enabled_from(overrides), self._rules_from(overrides)
+        settings = self.settings()
+        return settings.enabled, settings.rules
+
+    def settings(self) -> LimitSettings:
+        return self._settings_from(self._overrides())
 
     def rules(self) -> dict[str, RateRule]:
         return self._rules_from(self._overrides())
@@ -152,8 +206,12 @@ class RateRuleCatalog:
     def enabled(self) -> bool:
         return self._enabled_from(self._overrides())
 
-    def update(self, *, enabled: bool | None = None, rules: dict[str, dict] | None = None, actor: str = "") -> None:
-        """Validate every change first, then persist; nothing changes if any entry is invalid."""
+    def update(self, *, enabled: bool | None = None, rules: dict[str, dict] | None = None,
+               adaptive: Mapping[str, Any] | None = None, actor: str = "") -> None:
+        """Validate every change first, then persist; nothing changes if any entry is invalid.
+
+        ``adaptive`` holds only the settings to change; a value of ``None`` resets that one.
+        """
         if self._settings is None:
             raise ValidationFailed("Live rate-limit settings are not configured")
         replacements: dict[str, RateRule | None] = {}
@@ -161,7 +219,8 @@ class RateRuleCatalog:
             if name not in self._defaults:
                 raise ValidationFailed(f"Unknown rate limit {name!r}")
             replacements[name] = None if value is None else RateRule.from_override(value)
-        current = dict(self._settings.overrides().get("rules") or {})
+        stored = self._settings.overrides()
+        current = dict(stored.get("rules") or {})
         for name, rule in replacements.items():
             if rule is None:
                 current.pop(name, None)
@@ -170,18 +229,38 @@ class RateRuleCatalog:
         changes: dict[str, Any] = {"rules": current}
         if enabled is not None:  # None means "leave the switch as it is", not "reset it"
             changes["enabled"] = enabled
+        if adaptive:
+            changes["adaptive"] = self._adaptive_changes(stored.get("adaptive"), adaptive)
         self._settings.update(changes, actor=actor)
 
     def snapshot(self) -> dict[str, Any]:
         overrides = self._overrides()
-        return {"enabled": self._enabled_from(overrides), "envEnabled": self._enabled_by_env,
-                "rules": {name: asdict(rule) for name, rule in self._rules_from(overrides).items()},
+        settings = self._settings_from(overrides)
+        return {"enabled": settings.enabled, "envEnabled": self._enabled_by_env,
+                "rules": {name: asdict(rule) for name, rule in settings.rules.items()},
                 "defaults": {name: asdict(rule) for name, rule in self._defaults.items()},
+                "adaptive": {**settings.adaptive.to_wire(), "defaults": AdaptiveSettings().to_wire(),
+                             "limits": adaptive_limits()},
                 "updatedAt": iso(overrides.get("updatedAt")),
                 "updatedBy": overrides.get("updatedBy")}
 
+    @staticmethod
+    def _adaptive_changes(stored: Any, changes: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The adaptive overrides to store after ``changes``; None when all are back to the defaults."""
+        unknown = [name for name in changes if name not in ADAPTIVE_FIELDS]
+        if unknown:
+            raise ValidationFailed(f"Unknown adaptive setting {unknown[0]!r}")
+        kept = {k: v for k, v in (stored if isinstance(stored, Mapping) else {}).items() if k in ADAPTIVE_FIELDS}
+        merged = {k: v for k, v in {**kept, **changes}.items() if v is not None}
+        wire = AdaptiveSettings().changed(merged).to_wire()  # raises if the combination is invalid
+        return {name: wire[name] for name in merged} or None
+
     def _overrides(self) -> dict[str, Any]:
         return self._settings.overrides() if self._settings else {}
+
+    def _settings_from(self, overrides: Mapping[str, Any]) -> LimitSettings:
+        return LimitSettings(self._enabled_from(overrides), self._rules_from(overrides),
+                             AdaptiveSettings().overlaid(overrides.get("adaptive")))
 
     def _enabled_from(self, overrides: Mapping[str, Any]) -> bool:
         if not self._enabled_by_env:
@@ -204,29 +283,46 @@ class RateRuleCatalog:
 class TokenBucket:
     """The token-bucket algorithm over a :class:`BucketStore` (optimistic compare-and-set)."""
 
-    def __init__(self, store: BucketStore, clock: Clock | None = None, *, max_attempts: int = 5) -> None:
+    def __init__(self, store: BucketStore, clock: Clock | None = None, *, max_attempts: int = 5,
+                 strict_attempts: int = 20) -> None:
         self._store = store
         self._clock = clock or SystemClock()
         self._max_attempts = max_attempts
+        self._strict_attempts = strict_attempts
 
-    def take(self, rule_name: str, rule: RateRule, subject: str) -> None:
-        """Take one token for ``subject`` or raise :class:`RateLimited`."""
+    def take(self, rule_name: str, rule: RateRule, subject: str, *, declared: RateRule | None = None,
+             strict: bool = False) -> None:
+        """Take one token for ``subject`` or raise :class:`RateLimited`.
+
+        ``rule`` is what applies now, ``declared`` the rule before the load changed
+        it. Until the next token is taken the bucket refills at the pace of the last
+        one, whatever each instance makes of the load meanwhile, so ``retry_after``
+        is what the caller will really wait. A changed declaration counts at once.
+
+        Many callers racing for one bucket: a ``strict`` rule (passwords, codes) refuses the
+        ones that could not be counted, any other lets them through.
+        """
+        declared = declared or rule
+        stretch = rule.every / declared.every
         key = f"{rule_name}:{subject}"
         ttl = rule.burst * rule.every + 60
-        for _ in range(self._max_attempts):
+        for _ in range(self._strict_attempts if strict else self._max_attempts):
             now = self._clock.timestamp()
             current = self._store.load(key)
+            every = declared.every * (current.stretch if current else stretch)
             tokens = float(rule.burst) if current is None else min(
-                float(rule.burst), current.tokens + max(0.0, now - current.updated) / rule.every)
+                float(rule.burst), current.tokens + max(0.0, now - current.updated) / every)
             if tokens < 1.0:
-                retry_after = (1.0 - tokens) * rule.every
                 raise RateLimited("You're going a little fast. Please wait a moment and try again.",
-                                  retry_after=retry_after, details={"rule": rule_name})
+                                  retry_after=(1.0 - tokens) * every,
+                                  details={"rule": rule_name, "limit": {"burst": rule.burst, "every": round(every, 2)}})
             next_version = (current.version + 1) if current else 0
-            if self._store.save(key, Bucket(tokens - 1.0, now, next_version),
+            if self._store.save(key, Bucket(tokens - 1.0, now, next_version, stretch),
                                 expected_version=current.version if current else None, ttl=ttl):
                 return
-        # Heavy contention on one bucket: fail open rather than block a user on a race.
+        if strict:
+            raise RateLimited("You're going a little fast. Please wait a moment and try again.", retry_after=1.0,
+                              details={"rule": rule_name, "limit": {"burst": rule.burst, "every": rule.every}})
 
 
 class RateLimitGate(Protocol):
@@ -236,12 +332,24 @@ class RateLimitGate(Protocol):
 
 
 class RateLimiter:
-    """Facade over :class:`RateRuleCatalog` and :class:`TokenBucket`."""
+    """Facade over :class:`RateRuleCatalog`, :class:`LoadMonitor` and :class:`TokenBucket`.
+
+    ``adaptive_rules`` names the rules that follow the load; a rule not named
+    there keeps its declared values whatever the load is. ``capacity_rules``
+    names the rules that let callers through while the store fails; the
+    adaptive ones always do. ``outage`` is the one the store reports to.
+    """
 
     def __init__(self, store: BucketStore, settings: LiveSettings | None = None, *, enabled: bool = True,
-                 clock: Clock | None = None) -> None:
+                 clock: Clock | None = None, load: LoadMonitor | None = None,
+                 adaptive_rules: Names[str] = (), capacity_rules: Names[str] = (),
+                 outage: Outage | None = None) -> None:
         self._catalog = RateRuleCatalog(settings, enabled_by_env=enabled)
         self._bucket = TokenBucket(store, clock)
+        self._load = load or LoadMonitor(clock)
+        self._adaptive_rules = frozenset(adaptive_rules)
+        self._capacity_rules = self._adaptive_rules | frozenset(capacity_rules)
+        self._outage = outage or Outage(clock)
 
     @property
     def catalog(self) -> RateRuleCatalog:
@@ -257,19 +365,68 @@ class RateLimiter:
     def enabled(self) -> bool:
         return self._catalog.enabled()
 
-    def update(self, *, enabled: bool | None = None, rules: dict[str, dict] | None = None, actor: str = "") -> None:
-        self._catalog.update(enabled=enabled, rules=rules, actor=actor)
+    def update(self, *, enabled: bool | None = None, rules: dict[str, dict] | None = None,
+               adaptive: Mapping[str, Any] | None = None, actor: str = "") -> None:
+        self._catalog.update(enabled=enabled, rules=rules, adaptive=adaptive, actor=actor)
 
     def snapshot(self) -> dict[str, Any]:
-        return self._catalog.snapshot()
+        """The settings, the current load and what each rule comes to under it."""
+        settings = self._catalog.settings()
+        reading = self._load.reading(settings.adaptive)
+        snapshot = self._catalog.snapshot()
+        snapshot["adaptive"]["rules"] = sorted(self._adaptive_rules & set(settings.rules))
+        snapshot["load"] = reading.to_wire()
+        snapshot["effective"] = {
+            name: {**self._effective(name, rule, reading, settings.adaptive).as_override(),
+                   "adaptive": name in self._adaptive_rules}
+            for name, rule in settings.rules.items()}
+        return snapshot
+
+    # Load ----------------------------------------------------------------
+    def observe(self, source: LoadSource) -> None:
+        """Let ``source`` inform the adaptive rules. Called while the platform is being composed."""
+        self._load.observe(source)
+
+    def _effective(self, name: str, rule: RateRule, reading: LoadReading, adaptive: AdaptiveSettings) -> RateRule:
+        if name not in self._adaptive_rules:
+            return rule
+        return rule.scaled(reading.multiplier, max_every=adaptive.max_wait_seconds)
 
     # Enforcement --------------------------------------------------------
     def check(self, rule_name: str, subject: str) -> None:
-        """Take one token for ``subject`` under ``rule_name`` or raise :class:`RateLimited`."""
-        enabled, rules = self._catalog.current()
-        if not enabled:
+        """Take one token for ``subject`` under ``rule_name`` or raise :class:`RateLimited`.
+
+        With the bucket store failing, a capacity rule passes and any other
+        rule raises :class:`ServiceUnavailable`.
+        """
+        settings = self._catalog.settings()
+        if not settings.enabled:
             return
-        rule = rules.get(rule_name)
-        if rule is None:
+        declared = settings.rules.get(rule_name)
+        if declared is None:
             raise KeyError(f"Rate limit {rule_name!r} is not defined")
-        self._bucket.take(rule_name, rule, subject)
+        optional = rule_name in self._capacity_rules
+        if optional and self._outage.skip():
+            return
+        try:
+            self._take(rule_name, declared, subject, settings.adaptive)
+        except PyMongoError as exc:
+            log.warning("rate_limit_store_failed", rule=rule_name, allowed=optional, error=str(exc)[:200])
+            if not optional:
+                raise ServiceUnavailable("This is not available right now. Please try again in a moment.") from exc
+
+    def _take(self, rule_name: str, declared: RateRule, subject: str, adaptive: AdaptiveSettings) -> None:
+        """Take the token. A refusal under an adaptive rule says how busy the platform is (``level``) and whether
+        that is what tightened the limit (``tightened``), so the caller can be told why."""
+        if rule_name not in self._adaptive_rules:
+            # Never pays for a load reading.
+            self._bucket.take(rule_name, declared, subject, strict=rule_name not in self._capacity_rules)
+            return
+        reading = self._load.reading(adaptive)
+        rule = self._effective(rule_name, declared, reading, adaptive)
+        try:
+            self._bucket.take(rule_name, rule, subject, declared=declared)
+        except RateLimited as limited:
+            limited.details.update(level=reading.level.value,
+                                   tightened=limited.details["limit"]["every"] > declared.every)
+            raise

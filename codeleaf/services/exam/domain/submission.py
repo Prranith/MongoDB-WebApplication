@@ -78,6 +78,12 @@ class SubmissionRecord:
     submitted_at: datetime | None = None
     draft_saved_at: datetime | None = None
 
+    @property
+    def has_ungraded_draft(self) -> bool:
+        """The answer was saved after the last grading (or was never graded)."""
+        return self.draft_saved_at is not None and (self.graded is None or self.submitted_at is None
+                                                    or self.draft_saved_at > self.submitted_at)
+
 
 class ScorePolicy:
     @staticmethod

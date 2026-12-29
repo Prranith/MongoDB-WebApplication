@@ -72,6 +72,13 @@ class MeetingLifecycle:
         log.info("meeting_deleted_by_operator", room_id=room_id, actor=actor)
         self._mutator.announce_closed(room_id, reason="admin")
 
+    def expel(self, room_id: str, *, peer: str, bar_account: bool, actor: str) -> None:
+        """Operator removes one participant; an emptied room gets the usual grace period."""
+        room_id = canonical_room_id(room_id)
+        self._mutator.apply(room_id, lambda m: self._roster.expel(m, peer, self._clock.now(),
+                                                                  bar_account=bar_account), empty_grace=True)
+        log.info("meeting_participant_removed_by_operator", room_id=room_id, actor=actor)
+
     def _redeemed(self, room_id: str | None, token: str | None) -> str | None:
         if not room_id:
             return None

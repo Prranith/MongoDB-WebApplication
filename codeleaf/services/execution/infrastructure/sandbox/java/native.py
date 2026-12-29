@@ -148,8 +148,8 @@ class NativeJavaEngine:
         total = len(stdins)
 
         def step(pending: list[int]) -> BatchStep:
-            progress.report(0.08, "Using a warm Java runtime" if self._pool.has_idle() else "Starting the Java runtime",
-                            "OpenJDK (javac + JVM) on the CodeLeaf server", "prepare")
+            progress.report(0.08, "Preparing the Java runtime",
+                            "OpenJDK ready" if self._pool.has_idle() else "starting OpenJDK (javac and JVM)", "prepare")
             server = self._pool.acquire(limits.compile_timeout)
             outcome = None
             try:

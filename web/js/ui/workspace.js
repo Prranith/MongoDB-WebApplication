@@ -147,7 +147,12 @@ function updateWorkspaceStatus(text, connected = false) {
 
 function persistBrowserWorkspace() {
   if (!localWorkspaceHandle) {
-    localStorage.setItem(accountStorageKey('mongosandbox_files'), JSON.stringify(S.files));
+    const save = () => localStorage.setItem(accountStorageKey('mongosandbox_files'), JSON.stringify(S.files));
+    try { save(); } catch (error) {
+      // Storage is full: the user's files matter more than saved assistant chats.
+      if (typeof AssistantChats === 'undefined' || !AssistantChats.makeRoom()) throw error;
+      save();
+    }
   }
 }
 
@@ -749,8 +754,7 @@ function fileIcon(name) {
 function toggleFolder(path) {
   const folder = S.files.find(f => f.type === 'folder' && f.path === path);
   if (!folder) return;
-  S.activeFolder = path;
-  S.activeFile = null;
+  S.activeFolder = path;   // the open file stays active: what is typed in it must still be saved
   folder.expanded = folder.expanded === false;
   persistBrowserWorkspace();
   renderFileTree();
@@ -761,8 +765,7 @@ function selectWorkspaceRoot(event) {
   // workspace root, while clicks on an item continue to use that item's
   // normal handler.
   if (event && event.target && event.target.closest('.file-item, button, input')) return;
-  S.activeFolder = null;
-  S.activeFile = null;
+  S.activeFolder = '';     // the root itself (null: follow the open file)
   renderFileTree();
 }
 
@@ -795,7 +798,7 @@ function renderFileTree() {
     if (!isFileVisible(f.path)) return '';
     const indentClass = `style="padding-left:${28 + depth * 18}px"`;
     const isFolder = f.type === 'folder';
-    const isActive = f.path === (S.activeFile || S.activeFolder);
+    const isActive = f.path === (S.activeFolder ?? S.activeFile);
     const folderArrow = isFolder
       ? `<span class="folder-chevron ${f.expanded === false ? '' : 'expanded'}" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M6 3.5 10.5 8 6 12.5"/></svg></span>`
       : '';
@@ -1047,7 +1050,7 @@ function renderInlineCreateInput(type) {
   // Check if an input is already showing
   if (document.getElementById('inline-create-input')) return;
   
-  const selectedParent = S.activeFolder || (S.activeFile && S.activeFile.includes('/') ? S.activeFile.split('/').slice(0, -1).join('/') : '');
+  const selectedParent = S.activeFolder ?? (S.activeFile && S.activeFile.includes('/') ? S.activeFile.split('/').slice(0, -1).join('/') : '');
   const selectedFolder = selectedParent ? S.files.find(f => f.type === 'folder' && f.path === selectedParent) : null;
   if (selectedFolder && selectedFolder.expanded === false) selectedFolder.expanded = true;
   const createDepth = selectedParent ? selectedParent.split('/').length : 0;
@@ -1301,9 +1304,12 @@ function inlineRenameFile(path) {
         item.path = `${newPath}${suffix}`;
         if (item.path === newPath) item.name = newName;
       });
+      window.WorkspaceAIAssistant?.fileRenamed?.(oldPath, newPath);
       S.tabs = S.tabs.map(tabPath => tabPath === oldPath ? newPath : (tabPath.startsWith(`${oldPath}/`) ? `${newPath}${tabPath.slice(oldPath.length)}` : tabPath));
-      if (S.activeFile === oldPath) {
-        S.activeFile = newPath;
+      const moved = value => value === oldPath || String(value || '').startsWith(`${oldPath}/`);
+      if (moved(S.activeFolder)) S.activeFolder = `${newPath}${S.activeFolder.slice(oldPath.length)}`;
+      if (moved(S.activeFile)) {
+        S.activeFile = `${newPath}${S.activeFile.slice(oldPath.length)}`;
         window.WorkspaceAIAssistant?.syncContext?.();
       }
       persistBrowserWorkspace();
@@ -1349,6 +1355,7 @@ function deleteActiveQueryFile(path) {
       await removeWorkspaceEntry(path, item.type);
       S.tabs.filter(tabPath => tabPath === path || tabPath.startsWith(`${path}/`)).forEach(tabPath => closeTab(tabPath));
       S.files = S.files.filter(f => f.path !== path && !f.path.startsWith(`${path}/`));
+      if (S.activeFolder && !S.files.some(f => f.path === S.activeFolder)) S.activeFolder = null;
       persistBrowserWorkspace();
       renderFileTree();
     } catch (error) {

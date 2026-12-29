@@ -31,6 +31,22 @@
       "continue": true
     },
     {
+      "src": "^/css/.*$",
+      "headers": {
+        "Cache-Control": "public, max-age=300",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/admin/.*\\.js$",
+      "headers": {
+        "Cache-Control": "public, max-age=300",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
       "src": "^/site-pages/.*\\.css$",
       "headers": {
         "Cache-Control": "public, max-age=300",

@@ -1,0 +1,127 @@
+/* exam-create.css: the exam portal's start screens (choose a role, new exam room, join an exam).
+   One settings page look, prefixed xc-. Uses the tokens and primitives in ide.css. */
+
+.xc-panel { background: var(--ide-editor); color: var(--ide-fg); font: 13px/1.45 var(--ide-ui); }
+
+/* Title bar */
+.xc-bar {
+  flex: 0 0 36px; display: flex; align-items: stretch;
+  background: var(--ide-side); border-bottom: 1px solid var(--ide-line);
+}
+.xc-back {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 12px;
+  border: 0; border-right: 1px solid var(--ide-line); background: transparent;
+  color: var(--ide-fg-2); font: 400 12.5px/1 var(--ide-ui); cursor: pointer;
+}
+.xc-back:hover { background: var(--ide-hover); color: var(--ide-fg-strong); }
+.xc-heading { margin: 0; padding: 0 14px; align-self: center; color: var(--ide-fg-strong); font: 600 13px/1 var(--ide-ui); }
+.xc-back:focus-visible, .xc-role:focus-visible { outline: 1px solid var(--ide-accent-2); outline-offset: -2px; }
+
+/* Rows: name on the left, controls on the right */
+.xc-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 32px; }
+.xc-form { width: min(800px, 100%); margin: 0 auto; }
+.xc-row {
+  display: grid; grid-template-columns: 132px minmax(0, 1fr);
+  padding: 13px 0; border-bottom: 1px solid var(--ide-line);
+}
+.xc-name { color: var(--ide-fg-strong); font: 600 13px/30px var(--ide-ui); }
+.xc-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 30px; min-width: 0; }
+.xc-title { width: 380px; }
+.xc-text { width: 280px; }
+.xc-section { width: 80px; text-transform: uppercase; }
+.xc-section::placeholder { text-transform: none; }
+.xc-date { width: 200px; }
+.xc-num { width: 58px; text-align: right; }
+.xc-mono { text-transform: uppercase; }
+.xc-input {
+  max-width: 100%; min-height: 30px; padding: 4px 9px; color-scheme: dark;
+  border: 1px solid var(--ide-line-2); border-radius: var(--ide-r);
+  background-color: var(--ide-canvas); color: var(--ide-fg-strong); font: 400 13px/1.4 var(--ide-ui);
+}
+.xc-input::placeholder { color: var(--ide-fg-3); }
+.xc-input:hover { border-color: var(--ide-fg-3); }
+.xc-input:focus { outline: 1px solid var(--ide-accent-2); outline-offset: -1px; border-color: var(--ide-accent-2); }
+.xc-input[aria-invalid="true"] { border-color: var(--ide-danger); }
+.xc-input[aria-invalid="true"]:focus { outline-color: var(--ide-danger); }
+.xc-input[readonly] { background-color: transparent; border-color: var(--ide-line); }
+.xc-input.xc-mono { font-family: var(--ide-mono); }
+.xc-note { color: var(--ide-fg-2); }
+.xc-err { color: var(--ide-danger); overflow-wrap: anywhere; }
+.xc-err[hidden], .xc-paper[hidden], .xc-note[hidden], .xc-panel .ide-btn[hidden] { display: none; }
+
+/* Checkboxes and radio buttons */
+.xc-check { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; color: var(--ide-fg); cursor: pointer; }
+.xc-check + .xc-check { margin-left: 8px; }
+.xc-check:hover { color: var(--ide-fg-strong); }
+.xc-check input {
+  flex: none; appearance: none; width: 16px; height: 16px; margin: 0; cursor: pointer;
+  border: 1px solid var(--ide-fg-3); border-radius: 3px; background: var(--ide-canvas) center / 12px no-repeat;
+}
+.xc-check input[type="radio"] { border-radius: 50%; }
+.xc-check input:checked { border-color: var(--ide-accent-2); background-color: var(--ide-accent); }
+.xc-check input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); }
+.xc-check input[type="radio"]:checked { background-color: var(--ide-canvas); box-shadow: inset 0 0 0 3px var(--ide-canvas), inset 0 0 0 8px var(--ide-accent-2); }
+.xc-check input:focus-visible { outline: 1px solid var(--ide-accent-2); outline-offset: 2px; }
+
+/* A field that belongs to a switch keeps its place while the switch is off */
+.xc-dep { display: inline-flex; align-items: center; gap: 8px; color: var(--ide-fg-2); white-space: nowrap; }
+.xc-dep.is-off { visibility: hidden; }
+.xc-rules { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 4px 0; }
+
+/* Room ID: the row shows the parts that fit its status */
+.xc-room > * { display: none; }
+.xc-room > .xc-room-id { display: inline; color: var(--ide-fg-2); }
+.xc-room[data-status="ready"] > .xc-room-id { color: var(--ide-fg-strong); font: 500 15px/1 var(--ide-mono); user-select: all; }
+.xc-room[data-status="reserving"] > .xc-spin { display: block; }
+.xc-room[data-status="ready"] > .xc-when-ready,
+.xc-room[data-status="waiting"] > .xc-when-waiting,
+.xc-room[data-status="signed-out"] > .xc-when-signed-out { display: inline-flex; }
+.xc-room[data-status="signed-out"] > .xc-room-id { display: none; }
+.xc-room[data-status="waiting"] > .xc-room-id { color: var(--ide-warn); }
+.xc-room[data-renewed="1"] > .xc-when-renewed { display: inline; color: var(--ide-warn); }
+.xc-room > .ide-btn-quiet { padding: 0 8px; }
+.xc-room > .ide-btn-quiet + .ide-btn-quiet { margin-left: -8px; }
+.xc-room .is-copied { color: var(--ide-accent-fg); }
+.xc-spin {
+  width: 13px; height: 13px; border: 2px solid var(--ide-line-2); border-top-color: var(--ide-fg-2);
+  border-radius: 50%; animation: xcSpin .8s linear infinite;
+}
+@keyframes xcSpin { to { transform: rotate(1turn); } }
+
+/* Loaded paper */
+.xc-paper { display: inline-flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
+.xc-paper-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ide-fg-strong); font: 12.5px/1.4 var(--ide-mono); }
+.xc-paper .xc-note { white-space: nowrap; }
+
+/* The one action */
+.xc-actions { grid-template-columns: minmax(0, 1fr); padding: 18px 0 0 132px; border-bottom: 0; }
+.xc-submit { min-width: 112px; min-height: 30px; }
+.xc-submit[aria-busy="true"]:disabled { opacity: 1; }
+.xc-keys { color: var(--ide-fg-3); white-space: nowrap; }
+
+/* Choose a role */
+.xc-roles { width: min(800px, 100%); margin: 0 auto; border-top: 1px solid var(--ide-line); }
+.xc-role {
+  display: grid; grid-template-columns: 30px 132px minmax(0, 1fr); align-items: center; width: 100%; min-height: 52px; padding: 10px 12px;
+  border: 0; border-bottom: 1px solid var(--ide-line); background: transparent;
+  color: var(--ide-fg-2); font: 13px/1.45 var(--ide-ui); text-align: left; cursor: pointer;
+}
+.xc-role:hover { background: var(--ide-hover); color: var(--ide-fg); }
+.xc-role-name { color: var(--ide-fg-strong); font-weight: 600; }
+
+@media (max-width: 640px) {
+  .xc-body { padding: 8px 16px 24px; }
+  .xc-row { grid-template-columns: minmax(0, 1fr); padding: 8px 0 12px; }
+  .xc-actions { padding: 16px 0 0; }
+  .xc-title, .xc-text { width: 100%; }
+  .xc-rules { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .xc-rules > .xc-line { min-height: 0; padding-left: 24px; }
+  .xc-dep.is-off { display: none; }
+  .xc-submit { width: 100%; min-height: 38px; }
+  .xc-keys { display: none; }
+  .xc-input { min-height: 36px; font-size: 16px; }
+  .xc-check { min-height: 36px; }
+  .xc-role { grid-template-columns: 32px minmax(0, 1fr); padding: 12px 4px; }
+  .xc-role > svg { grid-row: span 2; }
+}
+@media (prefers-reduced-motion: reduce) { .xc-spin { animation-duration: 3s; } }

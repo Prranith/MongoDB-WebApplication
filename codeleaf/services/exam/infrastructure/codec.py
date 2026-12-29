@@ -166,7 +166,7 @@ def exam_from_doc(doc: dict[str, Any]) -> Exam:
         member_count=int(doc.get("memberCount") or 0),
         timer=TimerBooking(int(timer.get("deadline") or 0), int(timer.get("hopAt") or 0), timer.get("messageId", ""))
         if timer else None,
-        created_at=aware(doc.get("createdAt")),
+        settle_at=aware(doc.get("settleAt")), created_at=aware(doc.get("createdAt")),
     )
 
 

@@ -38,8 +38,17 @@ class SetDirectory:
 
 
 class BrokenDirectory:
+    """Fails ``failures`` times (default: always), then knows no rooms."""
+
+    def __init__(self, failures: int = 10_000) -> None:
+        self.failures = failures
+        self.calls = 0
+
     def room_exists(self, room_id: str) -> bool:
-        raise RuntimeError("database down")
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise RuntimeError("database down")
+        return False
 
 
 def make_service(*numbers: str, attempts: int = 500) -> tuple[RoomRegistryService, FrozenClock, SequenceNumbers]:
@@ -84,6 +93,21 @@ def test_a_failing_directory_never_lets_a_number_be_handed_out() -> None:
     with pytest.raises(ServiceUnavailable):
         service.allocate(RoomKind.EXAM)
     assert service.kind_of("11111111111") is None
+
+
+def test_an_outage_answers_at_once_instead_of_trying_every_number() -> None:
+    service, _, _ = make_service("11111111111", attempts=500)
+    broken = BrokenDirectory()
+    service.register_directory(RoomKind.EXAM, broken)
+    with pytest.raises(ServiceUnavailable):
+        service.reserve(RoomKind.EXAM)
+    assert broken.calls == 2
+
+
+def test_one_failed_lookup_is_asked_again() -> None:
+    service, _, _ = make_service("11111111111")
+    service.register_directory(RoomKind.EXAM, BrokenDirectory(failures=1))
+    assert service.reserve(RoomKind.EXAM).room_id == "11111111111"
 
 
 def test_redeem_consumes_the_reservation_once() -> None:

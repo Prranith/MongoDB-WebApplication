@@ -30,6 +30,7 @@ class UserRegistered(DomainEvent):
 @dataclass(frozen=True, kw_only=True)
 class UserDeleted(DomainEvent):
     user_id: str
+    email: str = ""  # so that records keyed by it can be erased; never keep it
 
 
 # Exam ---------------------------------------------------------------------

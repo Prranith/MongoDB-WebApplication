@@ -64,7 +64,8 @@ def test_admin_revoke_and_delete() -> None:
 
     admin.delete_user(bob_id)
     assert bob.get("/api/v1/users/me").status_code == 401
-    assert h.events.of_type(UserDeleted)[-1].user_id == bob_id
+    deleted = h.events.of_type(UserDeleted)[-1]
+    assert deleted.user_id == bob_id and deleted.email.startswith("bob")
     assert any(e["kind"] == "account_deleted" for e in admin.recent_auth_events())
 
 

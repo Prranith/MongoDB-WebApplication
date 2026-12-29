@@ -2,12 +2,15 @@
 
 A graded result updates the one submission record per question and the
 student's standing is recomputed from those records (one rule:
-:class:`ScorePolicy`). A revealed hidden case is returned once and never stored;
-the reveal budget is refunded when nothing was revealed.
+:class:`ScorePolicy`). An old submission that is graded late (an operator ran
+its failed job again) never replaces an answer handed in after it, and the
+work saved since the submission is kept. A revealed hidden case is returned
+once and never stored; the reveal budget is refunded when nothing was revealed.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from codeleaf.common.clock import Clock
@@ -56,9 +59,9 @@ class GradingJob:
         exam, question = self._target(room_id, student_id, payload.question_id)
         answer = answer_from_payload(payload.answer).checked_for(question)
         result = self._run_grader(exam, question, student_id, answer, dry_run=dry_run)
-        attempt = _attempt(question, result)
+        attempt = graded_attempt(question, result)
         if not dry_run:
-            self._record(exam, student_id, question, answer, attempt)
+            self._record(exam, student_id, question, answer, attempt, submitted_at=payload.submitted_at)
         return _result_body(question, attempt, result, dry_run=dry_run,
                             reveals_left=self._reveals_left(exam, question, student_id))
 
@@ -96,12 +99,18 @@ class GradingJob:
         return result
 
     def _record(self, exam: Exam, student_id: str, question: Question, answer: SubmittedAnswer,
-                attempt: GradedAttempt) -> None:
+                attempt: GradedAttempt, *, submitted_at: datetime | None) -> None:
         room_id = exam.room_id
         self._submissions.record_grade(room_id, student_id, question.id, question.type.value, answer, attempt,
-                                       at=self._clock.now(), expire_at=self._retention.expire_at(exam))
-        standing = ScorePolicy.standing(self._submissions.for_student(room_id, student_id))
-        self._standings.set_standing(room_id, student_id, standing)
+                                       at=self._clock.now(), expire_at=self._retention.expire_at(exam),
+                                       handed_in_at=submitted_at)
+        written = None
+        for _ in range(3):   # read again after writing: the student may have handed the exam in meanwhile
+            standing = ScorePolicy.standing(self._submissions.for_student(room_id, student_id))
+            if standing == written:
+                return
+            self._standings.set_standings(room_id, {student_id: standing})
+            written = standing
 
     def _reveals_left(self, exam: Exam, question: Question, student_id: str) -> int | None:
         if not _reveals_apply(exam, question):
@@ -113,7 +122,7 @@ def _reveals_apply(exam: Exam, question: Question) -> bool:
     return exam.settings.reveal_hidden_failures and question.type is QuestionType.CODING
 
 
-def _attempt(question: Question, result: GradeResult) -> GradedAttempt:
+def graded_attempt(question: Question, result: GradeResult) -> GradedAttempt:
     score = max(0.0, min(float(result.score), float(question.marks)))
     return GradedAttempt(score=score, max_score=float(question.marks), verdict=result.verdict.value,
                          correct=result.correct, passed=result.passed, total=result.total, error=result.error,

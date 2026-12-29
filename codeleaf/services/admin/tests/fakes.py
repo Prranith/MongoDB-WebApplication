@@ -8,10 +8,18 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from codeleaf.common.errors import NotFound, ValidationFailed
 from codeleaf.app.testing import Harness
-from codeleaf.contracts.exam import ExamAdmin
-from codeleaf.contracts.identity import AccountActivity, IdentityAdmin, UserDetail, UserListPage, UserSummary
+from codeleaf.common.errors import Conflict, NotFound, ValidationFailed
+from codeleaf.contracts.exam import ExamAdmin, ExamOperations
+from codeleaf.contracts.identity import (
+    AccountActivity,
+    AccountAdmin,
+    AccountChange,
+    IdentityAdmin,
+    UserDetail,
+    UserListPage,
+    UserSummary,
+)
 from codeleaf.contracts.jobs import JobsAdmin
 from codeleaf.contracts.media import MediaContent, MediaLibrary, MediaRef
 from codeleaf.contracts.meeting import MeetingAdmin
@@ -39,10 +47,14 @@ class FakeIdentityAdmin:
                                            created_at=T0 + timedelta(days=i)) for i in range(1, 4)}
         self.sessions = {uid: 2 for uid in self.users}
         self.calls: list[tuple[Any, ...]] = []
+        self.questions: list[tuple[Any, str]] = []
+        self.auth_events: list[dict[str, Any]] = [
+            {"type": "sign_in", "email": "u1@example.com", "createdAt": T0, "token": "leak"}]
 
     def list_users(self, *, query: str = "", status: str = "", cursor: str | None = None,
-                   limit: int = 50) -> UserListPage:
+                   limit: int = 50, filters: Any = None, sort: str = "newest") -> UserListPage:
         self.calls.append(("list_users", query, status, cursor, limit))
+        self.questions.append((filters, sort))
         items = [u for u in self.users.values() if query in u.email and (not status or u.status == status)]
         return UserListPage(items=items[:limit], next_cursor="next" if len(items) > limit else None,
                             total=len(items))
@@ -71,8 +83,13 @@ class FakeIdentityAdmin:
         self._require(user_id)
         del self.users[user_id]
 
-    def recent_auth_events(self, limit: int = 300) -> list[dict[str, Any]]:
-        return [{"type": "sign_in", "email": "u1@example.com", "createdAt": T0, "token": "leak"}][:limit]
+    def recent_auth_events(self, limit: int = 300, *, until: datetime | None = None, since: datetime | None = None,
+                           user_id: str = "", kind: str = "", success: bool | None = None) -> list[dict[str, Any]]:
+        rows = [e for e in self.auth_events
+                if (until is None or e["createdAt"] <= until) and (since is None or e["createdAt"] >= since)
+                and (not user_id or e.get("userId") == user_id) and (not kind or e.get("kind") == kind)
+                and (success is None or e.get("success") == success)]
+        return sorted(rows, key=lambda e: e["createdAt"], reverse=True)[:limit]
 
     def stats(self) -> dict[str, int]:
         return {"users": len(self.users), "activeSessions": sum(self.sessions.values())}
@@ -85,6 +102,25 @@ class FakeIdentityAdmin:
                                      active_sessions=self.sessions.get(uid, 0),
                                      last_seen_at=T0 if uid == "u2" else None)
                 for uid in user_ids if uid in self.users}
+
+    # AccountAdmin
+    def update_account(self, user_id: str, changes: dict[str, Any]) -> AccountChange:
+        user = self._require(user_id)
+        self.users[user_id] = replace(user, **changes)
+        return AccountChange(self.users[user_id], {k: getattr(user, k) for k in changes}, dict(changes))
+
+    def create_account(self, *, name: str, email: str, college: str, invite: bool = True) -> tuple[UserSummary, bool]:
+        if any(u.email == email for u in self.users.values()):
+            raise Conflict("An account with this e-mail already exists")
+        user = UserSummary(id="new", name=name, email=email, college=college, email_verified=False)
+        self.users["new"] = user
+        return user, invite
+
+    def send_password_reset(self, user_id: str) -> str:
+        return self._require(user_id).email
+
+    def revoke_session(self, user_id: str, session_ref: str) -> bool:
+        return session_ref == "abcdefabcdef" and bool(self._require(user_id))
 
     def _require(self, user_id: str) -> UserSummary:
         if user_id not in self.users:
@@ -158,8 +194,14 @@ class FakeMeetingAdmin:
         found = next((m for m in self.meetings if m["roomId"] == room_id), None)
         if found is None:
             return None
-        return {**found, "events": [{"id": "e1", "kind": "chat", "peerId": "p1", "createdAt": T0,
+        return {**found, "participants": [{"peerId": "p1", "name": "Pat", "accountId": "u1", "joinedAt": T0}],
+                "eventCounts": {"chat": 1}, "events": [{"id": "e1", "kind": "chat", "peerId": "p1", "createdAt": T0,
                                      "payload": {"text": "hi"}}]}
+
+    def remove_participant(self, room_id: str, peer_id: str, *, bar_account: bool = False, actor: str) -> None:
+        if peer_id != "p1":
+            raise NotFound("Participant not found")
+        self.calls.append(("remove_participant", room_id, peer_id, bar_account, actor))
 
     def close(self, room_id: str, *, actor: str) -> None:
         self.closed.append((room_id, actor))
@@ -182,6 +224,7 @@ class FakeJobsAdmin:
         self.updates: list[tuple[dict[str, Any], str]] = []
         self.recent_calls: list[dict[str, Any]] = []
         self.drains: list[tuple[float, str]] = []
+        self.bulk_calls: list[tuple[Any, ...]] = []
 
     def stats(self, window_seconds: int = 3600) -> dict[str, Any]:
         return {"windowSeconds": window_seconds, "done": 3, "failed": 1}
@@ -205,6 +248,27 @@ class FakeJobsAdmin:
             raise NotFound("Job not found")
         self.jobs[job_id] = {**self.jobs[job_id], "state": "queued", "retriedBy": actor}
         return self.jobs[job_id]
+
+    def cancel(self, job_id: str, *, actor: str) -> dict[str, Any]:
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise NotFound("Job not found")
+        if job["state"] != "queued":
+            raise Conflict("Only a waiting job can be cancelled", code="JOB_NOT_CANCELLABLE")
+        self.jobs[job_id] = {**job, "state": "failed"}
+        return self.jobs[job_id]
+
+    def cancel_waiting(self, *, kind: str = "", limit: int, actor: str) -> int:
+        self.bulk_calls.append(("cancel", kind, limit, actor))
+        return 4
+
+    def retry_failed(self, *, kind: str = "", limit: int, actor: str) -> int:
+        self.bulk_calls.append(("retry", kind, limit, actor))
+        return 3
+
+    def purge_finished(self, *, older_than: timedelta, states: tuple[str, ...], limit: int, actor: str) -> int:
+        self.bulk_calls.append(("purge", older_than, states, limit, actor))
+        return 7
 
     def settings(self) -> dict[str, Any]:
         return dict(self.queue_settings)
@@ -237,14 +301,92 @@ class FakeMediaLibrary:
         return MediaContent(ref=found[0], content=iter([found[1]]), etag="abc") if found else None
 
 
+class FakeExamDesk:
+    """One running exam with one student, enough to see what the console asked for."""
+
+    ROOM = "12345678900"
+
+    def __init__(self) -> None:
+        self.state: dict[str, Any] = {"roomId": self.ROOM, "title": "Exam 0", "status": "live", "lockedByMentor": False,
+                                      "schedule": None, "startedAt": T0, "settings": {"durationMinutes": 60}}
+        self.person: dict[str, Any] = {"studentId": "s1", "name": "Asha", "removed": None, "finished": False,
+                                       "score": 4, "accountId": "u1"}
+        self.calls: list[tuple[Any, ...]] = []
+
+    def exam(self, room_id: str) -> dict[str, Any]:
+        if room_id != self.ROOM:
+            raise NotFound("Exam not found")
+        return dict(self.state)
+
+    def rename(self, room_id: str, title: str) -> dict[str, Any]:
+        self.state["title"] = title
+        return self.exam(room_id)
+
+    def update_settings(self, room_id: str, changes: Mapping[str, Any]) -> dict[str, Any]:
+        self.calls.append(("update_settings", dict(changes)))
+        if "max_fullscreen_exits" in changes:
+            self.state["settings"] = {**self.state["settings"], "maxFullscreenExits": changes["max_fullscreen_exits"]}
+        return self.exam(room_id)
+
+    def set_schedule(self, room_id: str, **request: Any) -> dict[str, Any]:
+        self.calls.append(("set_schedule", request))
+        self.state["schedule"] = {"startAt": request["start_at"]} if request["start_at"] else None
+        return self.exam(room_id)
+
+    def start(self, room_id: str) -> dict[str, Any]:
+        return {**self.exam(room_id), "alreadyLive": True}
+
+    def extend(self, room_id: str, minutes: int) -> dict[str, Any]:
+        self.state["settings"] = {"durationMinutes": self.state["settings"]["durationMinutes"] + minutes}
+        return self.exam(room_id)
+
+    def set_locked(self, room_id: str, locked: bool) -> dict[str, Any]:
+        self.state["lockedByMentor"] = locked
+        return self.exam(room_id)
+
+    def participants(self, room_id: str, **question: Any) -> dict[str, Any]:
+        self.calls.append(("participants", question))
+        return {"items": [dict(self.person)], "total": 1, "page": 1, "limit": question["limit"], "totals": {}}
+
+    def submissions(self, room_id: str, student_id: str) -> dict[str, Any]:
+        self.exam(room_id)
+        if student_id != "s1":
+            raise NotFound("Participant not found")
+        return {"participant": dict(self.person), "items": []}
+
+    def results(self, room_id: str) -> dict[str, Any]:
+        rows = [{"rank": 1, "name": "=HYPERLINK(1)", "rollNo": "-7", "score": -2, "finished": True, "removed": False,
+                 "joinedAt": T0, "violations": {"fullscreenExits": 2, "copyPasteAttempts": 0}}]
+        return {"exam": self.exam(room_id), "maxScore": 10, "questionCount": 1, "items": rows}
+
+    def remove_participant(self, room_id: str, student_id: str, *, reason: str, keep_score: bool) -> dict[str, Any]:
+        self.person["removed"] = {"reason": reason, "keepScore": keep_score}
+        return dict(self.person)
+
+    def reinstate_participant(self, room_id: str, student_id: str) -> dict[str, Any]:
+        self.person.update(removed=None, finished=False)
+        return dict(self.person)
+
+    def submit_for(self, room_id: str, student_id: str) -> dict[str, Any]:
+        self.person["finished"] = True
+        return dict(self.person)
+
+
+def control_fakes() -> dict[type, Any]:
+    """Every collaborator, including the ones that change accounts and exams."""
+    fakes = all_fakes()
+    return {**fakes, AccountAdmin: fakes[IdentityAdmin], ExamOperations: FakeExamDesk()}
+
+
 def all_fakes() -> dict[type, Any]:
     return {IdentityAdmin: FakeIdentityAdmin(), ExamAdmin: FakeExamAdmin(), MeetingAdmin: FakeMeetingAdmin(),
             JobsAdmin: FakeJobsAdmin(), MediaLibrary: FakeMediaLibrary()}
 
 
 def console(*, role: str = "super_admin", fakes: Mapping[type, Any] | None = None,
-            settings: dict[str, Any] | None = None, env: Mapping[str, str] | None = None) -> Harness:
-    return Harness(services=["admin"], env={**admin_env(role), **(env or {})}, fakes=fakes, settings=settings)
+            settings: dict[str, Any] | None = None, env: Mapping[str, str] | None = None,
+            services: tuple[str, ...] = ("admin",)) -> Harness:
+    return Harness(services=list(services), env={**admin_env(role), **(env or {})}, fakes=fakes, settings=settings)
 
 
 class Console:

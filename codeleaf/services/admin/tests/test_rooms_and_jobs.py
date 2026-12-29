@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 
 from codeleaf.contracts.exam import ExamAdmin
+from codeleaf.contracts.identity import IdentityAdmin
 from codeleaf.contracts.jobs import JobsAdmin
 from codeleaf.contracts.meeting import MeetingAdmin
+from codeleaf.services.admin.application.people import RETRY_SECONDS
 from codeleaf.services.admin.tests.fakes import Console, all_fakes, console
 
 EXAMS = "/api/v1/admin/exams"
@@ -71,6 +73,43 @@ def test_meetings_list_detail_and_close() -> None:
     assert fakes[MeetingAdmin].closed == [("22222222222", "ops@example.com")]
     assert admin.write("DELETE", "/api/v1/admin/meetings/22222222222").status_code == 204
     assert fakes[MeetingAdmin].deleted == [("22222222222", "ops@example.com")]
+
+
+def test_rooms_name_their_people_with_one_lookup_for_all() -> None:
+    fakes, _, admin = _setup()
+    for i, exam in enumerate(fakes[ExamAdmin].exams):
+        exam["mentorId"] = f"u{i % 4}"   # u0 has no account
+    identity = fakes[IdentityAdmin]
+    listed = admin.get(EXAMS).json()["items"]
+    assert [(e["mentor"] or {}).get("email") for e in listed] == [
+        None, "u1@example.com", "u2@example.com", "u3@example.com", None]
+    assert [set(c[1]) for c in identity.calls if c[0] == "account_activity"] == [{"u0", "u1", "u2", "u3"}]
+
+    fakes[MeetingAdmin].meetings[0]["ownerAccountId"] = "u2"
+    room = admin.get("/api/v1/admin/meetings/22222222222").json()
+    assert room["owner"]["name"] == "User 2" and room["participants"][0]["account"]["name"] == "User 1"
+    assert admin.get("/api/v1/admin/meetings").json()["items"][0]["owner"]["name"] == "User 2"
+    assert admin.get(f"{EXAMS}/12345678900/jobs").json()["items"][0]["user"]["email"] == "u1@example.com"
+
+
+def test_names_that_could_not_be_read_are_asked_for_again_soon(monkeypatch) -> None:
+    fakes, harness, admin = _setup()
+    fakes[ExamAdmin].exams[0]["mentorId"] = "u1"
+    identity, asked, healthy = fakes[IdentityAdmin], [], fakes[IdentityAdmin].account_activity
+
+    def down(user_ids: list[str]) -> dict:
+        asked.append(user_ids)
+        raise ConnectionError("cluster hiccup")
+
+    def mentor() -> dict | None:
+        return next(e["mentor"] for e in admin.get(EXAMS).json()["items"] if e["mentorId"] == "u1")
+
+    monkeypatch.setattr(identity, "account_activity", down)
+    assert mentor() is None and mentor() is None
+    assert len(asked) == 1   # the second list did not wait for the dead database again
+    monkeypatch.setattr(identity, "account_activity", healthy)
+    harness.clock.advance(RETRY_SECONDS)
+    assert mentor()["email"] == "u1@example.com"
 
 
 def test_jobs_listing_stats_detail_and_retry() -> None:

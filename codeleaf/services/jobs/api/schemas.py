@@ -11,6 +11,7 @@ class QueuedJobOut(ApiModel):
     id: str
     state: str
     position: int | None = None
+    estimated_wait_seconds: int | None = None
 
 
 class JobAcceptedOut(ApiModel):

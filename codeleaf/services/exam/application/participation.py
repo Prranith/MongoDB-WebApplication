@@ -15,6 +15,7 @@ from codeleaf.common.security import Principal
 from codeleaf.services.exam.application.access import ExamAccess
 from codeleaf.services.exam.application.ports import ParticipantLookup, ParticipantStore, SeatLedger
 from codeleaf.services.exam.application.retention import RetentionKeeper
+from codeleaf.services.exam.application.settlement import ChoiceSettlement
 from codeleaf.services.exam.domain.errors import ExamFull, ParticipantNotFound, ParticipantRemoved
 from codeleaf.services.exam.domain.exam import Exam
 from codeleaf.services.exam.domain.participant import AdmissionKind, AdmissionPolicy, JoinForm, Participant, Removal
@@ -33,13 +34,14 @@ class Participation:
     """Admission (with atomic seat accounting) and the student's own exits."""
 
     def __init__(self, lookup: ParticipantLookup, store: ParticipantStore, seats: SeatLedger, access: ExamAccess,
-                 clock: Clock, retention: RetentionKeeper, *, capacity: int) -> None:
+                 clock: Clock, retention: RetentionKeeper, settlement: ChoiceSettlement, *, capacity: int) -> None:
         self._lookup = lookup
         self._store = store
         self._seats = seats
         self._access = access
         self._clock = clock
         self._retention = retention
+        self._settlement = settlement
         self._capacity = capacity
 
     def join(self, room_id: str, principal: Principal, form: JoinForm) -> JoinResult:
@@ -70,8 +72,9 @@ class Participation:
         """Submit the whole exam (idempotent)."""
         exam, participant = self._own(room_id, principal, student_id)
         if participant.removed is not None:
-            raise ParticipantRemoved(participant.removed.reason)
+            raise ParticipantRemoved(participant.removed.reason, participant.removed.by)
         self._store.mark_finished(exam.room_id, student_id, self._clock.now())
+        self._settlement.settle_student(exam, student_id)
         return self._lookup.get(exam.room_id, student_id)
 
     def withdraw(self, room_id: str, principal: Principal, student_id: str, reason: str) -> Participant:

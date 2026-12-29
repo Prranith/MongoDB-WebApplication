@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -85,8 +86,8 @@ class _Standings:
     def __init__(self) -> None:
         self.saved: list[tuple[str, str, Standing]] = []
 
-    def set_standing(self, room_id: str, student_id: str, standing: Standing) -> None:
-        self.saved.append((room_id, student_id, standing))
+    def set_standings(self, room_id: str, standings: Mapping[str, Standing]) -> None:
+        self.saved += [(room_id, student_id, standing) for student_id, standing in standings.items()]
 
 
 class _Lookup:
@@ -99,7 +100,7 @@ class _Submissions:
         self.records: list[Any] = []
 
     def record_grade(self, room_id: str, student_id: str, question_id: str, question_type: str, answer: Any,
-                     graded: Any, *, at: datetime, expire_at: datetime) -> None:
+                     graded: Any, *, at: datetime, expire_at: datetime, handed_in_at: datetime | None = None) -> None:
         self.records.append(graded)
 
     def for_student(self, room_id: str, student_id: str) -> list[Any]:

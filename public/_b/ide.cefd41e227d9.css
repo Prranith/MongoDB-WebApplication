@@ -1,0 +1,97 @@
+/* ide.css: the shared look of CodeLeaf's IDE-style screens (sign-in, exam setup, assistant, admin, meetings).
+   Tokens and a few primitives, all prefixed so they never touch the classic rules in style.css.
+   Screen-specific rules live in their own file (auth.css, exam-create.css, ...). */
+
+:root {
+  /* Surfaces, darkest (behind everything) to lightest (hovered or raised) */
+  --ide-canvas:   #0c0c0c;
+  --ide-side:     #141414;
+  --ide-editor:   #1a1a1a;
+  --ide-raised:   #212121;
+  --ide-hover:    #2a2a2a;
+  --ide-active:   #303030;
+  --ide-line:     #2b2b2b;
+  --ide-line-2:   #3c3c3c;
+  /* Text */
+  --ide-fg:       #d6d6d6;
+  --ide-fg-2:     #a3a3a3;
+  --ide-fg-3:     #868686;
+  --ide-fg-strong:#f2f2f2;
+  /* One accent: the CodeLeaf green. Everything else that is coloured carries a state. */
+  --ide-accent:   #2a7d37;
+  --ide-accent-2: #37a047;
+  --ide-accent-hover:#2e8540;
+  --ide-accent-fg:#6fcf7f;
+  --ide-accent-bg:rgba(55, 160, 71, .14);
+  --ide-info:     #6cb6ff;
+  --ide-warn:     #d9a94e;
+  --ide-warn-bg:  rgba(217, 169, 78, .13);
+  --ide-danger:   #f0806e;
+  --ide-danger-bg:rgba(240, 128, 110, .13);
+  --ide-add-bg:   rgba(55, 160, 71, .17);
+  --ide-del-bg:   rgba(240, 128, 110, .15);
+  /* Shape and type */
+  --ide-r:        4px;
+  --ide-r-lg:     6px;
+  --ide-ui:       'Segoe UI', system-ui, -apple-system, sans-serif;
+  --ide-mono:     'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  --ide-fast:     120ms;
+  --ide-shadow:   0 8px 28px rgba(0, 0, 0, .5);
+}
+
+/* Buttons: one primary per screen, the rest neutral */
+.ide-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 28px; padding: 0 12px;
+  border: 1px solid var(--ide-line-2); border-radius: var(--ide-r);
+  background: transparent; color: var(--ide-fg);
+  font: 500 12.5px/1 var(--ide-ui); white-space: nowrap; cursor: pointer;
+  transition: background var(--ide-fast), border-color var(--ide-fast), color var(--ide-fast);
+}
+.ide-btn:hover:not(:disabled) { background: var(--ide-hover); color: var(--ide-fg-strong); }
+.ide-btn:disabled { opacity: .5; cursor: default; }
+.ide-btn-primary { border-color: var(--ide-accent); background: var(--ide-accent); color: #fff; }
+.ide-btn-primary:hover:not(:disabled) { border-color: var(--ide-accent-hover); background: var(--ide-accent-hover); color: #fff; }
+.ide-btn-danger { border-color: transparent; background: var(--ide-danger-bg); color: var(--ide-danger); }
+.ide-btn-danger:hover:not(:disabled) { background: rgba(240, 128, 110, .22); color: #ffa394; }
+.ide-btn-quiet { border-color: transparent; color: var(--ide-fg-2); }
+.ide-btn-icon { width: 28px; padding: 0; border-color: transparent; color: var(--ide-fg-2); }
+
+/* Fields */
+.ide-input {
+  width: 100%; min-height: 30px; padding: 4px 9px;
+  border: 1px solid var(--ide-line-2); border-radius: var(--ide-r);
+  background: var(--ide-canvas); color: var(--ide-fg-strong);
+  font: 400 13px/1.4 var(--ide-ui);
+}
+.ide-input::placeholder { color: var(--ide-fg-3); }
+.ide-input[aria-invalid="true"] { border-color: var(--ide-danger); }
+.ide-label { display: block; margin-bottom: 5px; color: var(--ide-fg-2); font: 500 12px/1.3 var(--ide-ui); }
+
+/* Keyboard hint, tab strip, status bar */
+.ide-kbd {
+  display: inline-block; padding: 1px 5px; border: 1px solid var(--ide-line-2); border-radius: 3px;
+  color: var(--ide-fg-2); font: 11px/1.4 var(--ide-mono);
+}
+.ide-tabs { display: flex; height: 35px; background: var(--ide-side); border-bottom: 1px solid var(--ide-line); }
+.ide-tab {
+  display: inline-flex; align-items: center; gap: 7px; padding: 0 14px;
+  border: 0; border-right: 1px solid var(--ide-line); background: transparent;
+  color: var(--ide-fg-2); font: 400 12.5px/1 var(--ide-ui); cursor: pointer;
+}
+.ide-tab:hover { color: var(--ide-fg); }
+.ide-tab[aria-selected="true"], .ide-tab.is-active {
+  background: var(--ide-editor); color: var(--ide-fg-strong); box-shadow: inset 0 1px 0 var(--ide-accent-2);
+}
+.ide-status {
+  display: flex; align-items: center; gap: 14px; height: 22px; padding: 0 10px;
+  background: var(--ide-side); border-top: 1px solid var(--ide-line);
+  color: var(--ide-fg-2); font: 11.5px/1 var(--ide-ui);
+}
+
+:where(.ide-btn, .ide-tab, .ide-input):focus-visible { outline: 1px solid var(--ide-accent-2); outline-offset: 1px; }
+.ide-input:focus-visible { outline-offset: -1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ide-btn { transition: none; }
+}

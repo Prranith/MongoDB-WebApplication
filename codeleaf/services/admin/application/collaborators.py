@@ -8,15 +8,16 @@ its own instead of breaking the whole console.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar
 
 from codeleaf.common.logging import get_logger
-from codeleaf.contracts.exam import ExamAdmin
-from codeleaf.contracts.identity import IdentityAdmin
+from codeleaf.contracts.exam import ExamAdmin, ExamOperations
+from codeleaf.contracts.identity import AccountAdmin, IdentityAdmin
 from codeleaf.contracts.jobs import JobsAdmin
 from codeleaf.contracts.media import MediaLibrary
 from codeleaf.contracts.meeting import MeetingAdmin
+from codeleaf.contracts.platform import PlatformControls
 from codeleaf.services.admin.domain.errors import FeatureNotEnabled
 
 log = get_logger(__name__)
@@ -56,6 +57,10 @@ class Collaborator(Generic[T]):
             return default
 
 
+def _absent(service: str) -> Collaborator[Any]:
+    return Collaborator(service, lambda: None)
+
+
 @dataclass(frozen=True)
 class Collaborators:
     identity: Collaborator[IdentityAdmin]
@@ -63,6 +68,9 @@ class Collaborators:
     meetings: Collaborator[MeetingAdmin]
     jobs: Collaborator[JobsAdmin]
     media: Collaborator[MediaLibrary]
+    accounts: Collaborator[AccountAdmin] = field(default_factory=lambda: _absent("identity"))
+    exam_desk: Collaborator[ExamOperations] = field(default_factory=lambda: _absent("exam"))
+    platform: Collaborator[PlatformControls] = field(default_factory=lambda: _absent("platform_controls"))
 
     def capabilities(self) -> dict[str, bool]:
         return {c.service: c.enabled for c in (self.identity, self.exams, self.meetings, self.jobs, self.media)}
@@ -74,4 +82,7 @@ class Collaborators:
                    exams=Collaborator("exam", resolve(ExamAdmin)),
                    meetings=Collaborator("meeting", resolve(MeetingAdmin)),
                    jobs=Collaborator("jobs", resolve(JobsAdmin)),
-                   media=Collaborator("media", resolve(MediaLibrary)))
+                   media=Collaborator("media", resolve(MediaLibrary)),
+                   accounts=Collaborator("identity", resolve(AccountAdmin)),
+                   exam_desk=Collaborator("exam", resolve(ExamOperations)),
+                   platform=Collaborator("platform_controls", resolve(PlatformControls)))

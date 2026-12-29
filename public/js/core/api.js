@@ -53,73 +53,273 @@
   };
 })();
 
-// Rate limits: the server answers 429 {code:'RATE_LIMITED', retryAfter}. A
-// small banner at the top of the page says why, counts down, and the Run /
-// Submit buttons stay dimmed until a token is back (like LeetCode's
-// "You have attempted to run code too soon").
+// Small notifications above the console (bottom right where there is none), so
+// they never cover Run, the tabs or the output. Shared by the two kinds of
+// waiting below. `card` returns one card's element and how to close it.
+const WaitDock = (() => {
+  const GAP = 8, STATUS_BAR = 30;
+  let dock = null;
+  const consoles = ['student-console-panel', 'console'];
+  const actions = ['student-submit-mcq-btn', 'btn-student-submit-exam'];   // buttons in the corner of the exam page
+  function place() {
+    if (!dock || !dock.childElementCount) return;
+    const open = consoles.map((id) => document.getElementById(id)).find((el) => el && el.offsetParent && el.offsetHeight > 40);
+    const box = open && open.getBoundingClientRect();
+    // A console that fills the screen leaves no room above it: use its lower corner then.
+    const above = box && box.top > dock.offsetHeight + 110;
+    const button = actions.map((id) => document.getElementById(id)).find((el) => el && el.offsetParent);
+    const floor = button ? window.innerHeight - button.getBoundingClientRect().top + GAP : STATUS_BAR;
+    dock.style.bottom = `${above ? window.innerHeight - box.top + GAP : Math.max(STATUS_BAR, floor)}px`;
+    dock.style.right = `${box ? Math.max(GAP, window.innerWidth - box.right + GAP) : GAP + 4}px`;
+  }
+  function card() {
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.className = 'rl-dock';
+      document.body.appendChild(dock);
+      window.addEventListener('resize', place);
+    }
+    const el = document.createElement('section');
+    el.className = 'rl-card';
+    dock.appendChild(el);
+    return { el, close() { el.remove(); } };
+  }
+  return { card, place };
+})();
+
+// Rate limits: the server answers {code:'RATE_LIMITED', retryAfter, level,
+// tightened, limit:{rule, burst, every}}. The limits follow how busy the
+// platform is, so the card says which limit was reached, why, and counts down.
+// It can press the same button again when the time is up. The buttons the limit
+// applies to show the remaining seconds; other actions stay available.
 const RateLimitNotice = (() => {
-  let timer = null, until = 0, node = null;
-  function ensure() {
-    if (node) return node;
-    node = document.createElement('div');
-    node.className = 'rl-notice';
-    node.setAttribute('role', 'alert');
-    node.innerHTML = '<span class="rl-icon" aria-hidden="true">!</span><div class="rl-text"><b class="rl-title">Slow down</b><span class="rl-msg"></span></div><span class="rl-count"></span><button class="rl-close" aria-label="Dismiss">\u00d7</button><i class="rl-bar"></i>';
-    node.querySelector('.rl-close').addEventListener('click', () => hide(true));
-    document.body.appendChild(node);
-    return node;
+  const RUN_BUTTON = '.tbtn-run:not(#student-run-btn):not(#student-submit-query-btn)';
+  const isQueryFile = () => typeof getWorkspaceLanguage === 'function' && /^(sql|mongodb)$/.test(getWorkspaceLanguage());
+  // `again` names the action in "Run again in 8 s"; `once` marks what must not be repeated on its own.
+  const ACTIONS = {
+    'execution.run': { again: 'Run', noun: 'runs', buttons: RUN_BUTTON, applies: () => !isQueryFile() },
+    'playground.query': { again: 'Run', noun: 'queries', buttons: `${RUN_BUTTON}, .sql-notebook-icon[aria-label="Run cell"]`, applies: isQueryFile },
+    'exam.run': { again: 'Run', noun: 'runs', buttons: '#student-run-btn' },
+    'exam.query': { again: 'Run', noun: 'queries', buttons: '#student-run-btn' },
+    'exam.submit': { again: 'Submit', noun: 'submissions', buttons: '#student-submit-query-btn, #student-submit-mcq-btn', once: true },
+  };
+  const OTHER = { again: 'Try', noun: 'requests', buttons: '', once: true };
+  const LEVELS = { busy: 'busy', very_busy: 'very busy' };
+  const SPARE_MS = 250;      // the server's clock decides; arrive just after it
+
+  const waits = new Map();   // rule -> { action, data, until, card, dismissed, armed, place, repeat }
+  let timer = null;
+  let pressed = null;        // how to press the last run button again
+
+  // The file or question on screen: an automatic run must not start for another one.
+  const place = () => {
+    const question = document.getElementById('student-q-text');
+    return `${typeof S !== 'undefined' && S ? S.activeFile || '' : ''}\n${question && question.offsetParent ? question.textContent : ''}`;
+  };
+  const visible = (el) => Boolean(el && el.isConnected && el.offsetParent);
+  const cellButton = (cell) => {
+    const index = cell.dataset.cellIndex;
+    return () => document.querySelector(`.sql-notebook-cell[data-cell-index="${index}"] [aria-label="Run cell"]`);
+  };
+
+  function repeatFor(action) {
+    if (action.once) return null;
+    const cell = document.activeElement && document.activeElement.closest('.sql-notebook-cell');   // Ctrl+Enter in a cell
+    const find = (pressed && Date.now() - pressed.at < 60000 && pressed.find)
+      || (cell && cellButton(cell))
+      || (() => [...document.querySelectorAll(action.buttons)].find(visible));
+    return find !== pressed?.none && visible(find()) ? find : null;
   }
-  function hide(keepCooldown) {
-    if (node) node.classList.remove('show');
-    if (!keepCooldown) { document.body.classList.remove('rl-cooldown'); clearInterval(timer); timer = null; }
+
+  function reason(data, action) {
+    const every = Number(data.limit && data.limit.every), burst = Number(data.limit && data.limit.burst);
+    const pace = every >= 1 ? `one every ${Math.round(every)} seconds` : '';
+    if (!pace) return `Too many ${action.noun} in a short time.`;
+    if (data.tightened) return `CodeLeaf is ${LEVELS[data.level] || 'busy'} right now, so ${action.noun} are limited to ${pace}.`;
+    return `You can make ${burst} ${action.noun} in a row, then ${pace}.`;
   }
+
+  const secondsLeft = (wait) => Math.max(0, Math.ceil((wait.until - Date.now()) / 1000));
+
   function show(data) {
-    const seconds = Math.max(1, Number(data && data.retryAfter) || 1);
-    const what = /submit/i.test((data && data.error) || '') ? 'submitting' : /quer/i.test((data && data.error) || '') ? 'running queries' : 'running code';
-    until = Date.now() + seconds * 1000;
-    const n = ensure();
-    n.querySelector('.rl-msg').textContent = `You're ${what} too fast — try again in`;
-    const bar = n.querySelector('.rl-bar');
-    bar.style.transition = 'none'; bar.style.transform = 'scaleX(1)';
-    requestAnimationFrame(() => { bar.style.transition = `transform ${seconds}s linear`; bar.style.transform = 'scaleX(0)'; });
-    n.classList.add('show');
-    document.body.classList.add('rl-cooldown');
-    clearInterval(timer);
-    const tick = () => {
-      const left = Math.ceil((until - Date.now()) / 1000);
-      if (left <= 0) { hide(false); return; }
-      n.querySelector('.rl-count').textContent = `${left}s`;
-    };
+    const rule = (data && data.limit && data.limit.rule) || '';
+    const action = ACTIONS[rule] || OTHER;
+    const before = waits.get(rule);
+    if (before && before.card) before.card.close();
+    const wait = { action, data, until: Date.now() + Math.max(1, Number(data && data.retryAfter) || 1) * 1000, armed: false,
+      card: null, dismissed: false, place: place(), repeat: repeatFor(action) };
+    waits.set(rule, wait);
+    if (!timer) timer = setInterval(tick, 250);
     tick();
-    timer = setInterval(tick, 250);
   }
+
+  // Dismissed cards stay away, and a limit says nothing where it does not apply (another kind of file).
+  const wanted = ({ dismissed, action }) => !dismissed && (!action.applies || action.applies());
+
+  function open(wait) {
+    const card = wait.card = WaitDock.card();
+    card.el.setAttribute('role', 'status');
+    card.el.innerHTML = `
+      <div class="rl-head">
+        <svg class="rl-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.6"/></svg>
+        <b class="rl-title"><span class="rl-again"></span> <span class="rl-left" aria-hidden="true"></span><span class="rl-spoken"></span></b>
+        <button type="button" class="ide-btn ide-btn-icon rl-close" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>
+      </div>
+      <p class="rl-why"></p>
+      <div class="rl-actions" hidden><button type="button" class="ide-btn rl-auto"></button></div>`;
+    card.el.querySelector('.rl-why').textContent = reason(wait.data, wait.action);
+    card.el.querySelector('.rl-spoken').textContent = `${secondsLeft(wait)} second${secondsLeft(wait) === 1 ? '' : 's'}`;
+    card.el.querySelector('.rl-close').addEventListener('click', () => { wait.armed = false; wait.dismissed = true; close(wait); });
+    card.el.querySelector('.rl-auto').addEventListener('click', () => { wait.armed = !wait.armed; paint(wait); });
+  }
+
+  function close(wait) {
+    if (wait.card) wait.card.close();
+    wait.card = null;
+  }
+
+  function paint(wait) {
+    if (!wanted(wait)) { close(wait); return; }
+    if (!wait.card) open(wait);
+    const el = wait.card.el;
+    const set = (selector, text) => { const node = el.querySelector(selector); if (node.textContent !== text) node.textContent = text; };
+    const { again } = wait.action;
+    set('.rl-again', wait.armed ? `${again}s by itself in` : `${again} again in`);
+    set('.rl-left', `${secondsLeft(wait)} s`);
+    set('.rl-auto', wait.armed ? 'Cancel' : 'Run when ready');
+    el.querySelector('.rl-actions').hidden = !wait.repeat || wait.place !== place();
+    WaitDock.place();
+  }
+
+  function mark() {
+    const marked = new Set();
+    waits.forEach((wait) => {
+      const { buttons, applies } = wait.action;
+      if (!buttons || (applies && !applies())) return;
+      document.querySelectorAll(buttons).forEach((button) => {
+        if (button.classList.contains('running')) return;    // it is a Stop button now
+        marked.add(button);
+        button.classList.add('rl-waiting');
+        button.setAttribute('aria-disabled', 'true');
+        button.dataset.rlLeft = `${secondsLeft(wait)} s`;
+      });
+    });
+    document.querySelectorAll('.rl-waiting').forEach((button) => {
+      if (marked.has(button)) return;
+      button.classList.remove('rl-waiting');
+      button.removeAttribute('aria-disabled');
+      delete button.dataset.rlLeft;
+    });
+  }
+
+  function tick() {
+    const due = [];
+    waits.forEach((wait, rule) => {
+      if (wait.armed && wait.place !== place()) wait.armed = false;
+      if (Date.now() >= wait.until + (wait.armed ? SPARE_MS : 0)) { waits.delete(rule); close(wait); due.push(wait); } else paint(wait);
+    });
+    mark();
+    if (!waits.size) { clearInterval(timer); timer = null; }
+    due.filter((wait) => wait.armed).forEach((wait) => {
+      const button = wait.repeat();
+      if (visible(button) && !button.disabled && !button.classList.contains('running')) button.click();
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && waits.size) tick(); });   // timers sleep in hidden tabs
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest && event.target.closest('button');
+    if (!button) return;
+    if (button.classList.contains('rl-waiting')) {       // too early: say why instead of asking the server again
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      waits.forEach((wait) => { if (wait.action.buttons && button.matches(wait.action.buttons)) wait.dismissed = false; });
+      tick();
+      return;
+    }
+    const cell = button.matches('[aria-label="Run cell"]') && button.closest('.sql-notebook-cell');
+    const none = () => null;
+    if (cell) pressed = { at: Date.now(), find: cellButton(cell) };
+    else if (button.matches('.sql-notebook-action')) pressed = { at: Date.now(), find: none, none };   // "Run all" stops midway
+    else if (button.matches(`${RUN_BUTTON}, #student-run-btn`)) pressed = { at: Date.now(), find: () => button };
+  }, true);
+
+  const hide = () => { waits.forEach(close); waits.clear(); mark(); clearInterval(timer); timer = null; };
   const check = (data) => { if (data && data.code === 'RATE_LIMITED') show(data); return data; };
   return { show, hide, check };
 })();
 window.RateLimitNotice = RateLimitNotice;
 
 // Every program run, query and graded submission is a job in the server's
-// execution queue. When all slots are busy the server answers
-// {status:'queued', jobId, position}; this follows the job (each check also
-// lets the server run waiting jobs) until it has a result.
+// execution queue. When all slots are busy the server answers {status:'queued',
+// jobId, position, estimatedWaitSeconds}; this follows the job (each check also
+// lets the server run waiting jobs) until it has a result. The place in the queue
+// goes to `onProgress`; callers without a progress line get a card.
 const JOB_DELAYS = [700, 1000, 1500, 2200, 3200, 4500, 6000, 8000];
+
+function queuePlace(res) {
+  if (res.job === 'running') return { running: true, text: 'Running on the server' };
+  const ahead = Number(res.position) || 0, wait = Number(res.estimatedWaitSeconds) || 0;
+  return { ahead, wait, text: `Queued: ${ahead ? `${ahead} job${ahead === 1 ? '' : 's'} ahead of yours` : 'first in line'}`, detail: wait ? `about ${wait} s` : '' };
+}
+
+// The card for a queued job: its place, and the estimate counting down between checks.
+function queueCard() {
+  let card = null, timer = null, startsAt = 0, place = {};
+  function paint() {
+    const left = Math.ceil((startsAt - Date.now()) / 1000);
+    const next = place.ahead ? `${place.ahead} job${place.ahead === 1 ? '' : 's'} ahead of yours.` : 'First in line.';
+    const when = !place.wait ? '' : left > 0 ? ` Starts in about ${left} s.` : ' Starting shortly.';
+    card.el.querySelector('.rl-title').textContent = place.running ? 'Running on the server' : 'Waiting in the queue';
+    card.el.querySelector('.rl-why').textContent = place.running ? 'The result appears here as soon as it is ready.' : next + when;
+    WaitDock.place();
+  }
+  return {
+    update(res) {
+      place = queuePlace(res);
+      startsAt = Date.now() + (place.wait || 0) * 1000;
+      if (!card) {
+        card = WaitDock.card();
+        card.el.setAttribute('role', 'status');
+        card.el.innerHTML = '<div class="rl-head"><span class="rl-spin" aria-hidden="true"></span><b class="rl-title"></b></div><p class="rl-why"></p>';
+        timer = setInterval(paint, 1000);
+      }
+      paint();
+    },
+    close() { clearInterval(timer); if (card) card.close(); card = null; },
+  };
+}
+
 async function followJob(data, options = {}) {
-  let res = data;
+  const card = options.onProgress ? null : queueCard();
+  try {
+    return await waitForJob(data, options, card);
+  } finally {
+    if (card) card.close();
+  }
+}
+
+async function waitForJob(data, options, card) {
+  let res = data, shown = '';
   const started = Date.now();
   const limit = options.timeoutMs || 15 * 60 * 1000;
+  const pause = (ms) => new Promise((resolve, reject) => {
+    const stop = () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); };
+    const t = setTimeout(() => { if (options.signal) options.signal.removeEventListener('abort', stop); resolve(); }, ms);
+    if (options.signal) options.signal.addEventListener('abort', stop, { once: true });
+  });
   for (let attempt = 0; res && res.status === 'queued' && res.jobId && Date.now() - started < limit; attempt++) {
-    if (options.onProgress) {
-      const ahead = Number(res.position) || 0;
-      const running = res.job === 'running';
-      options.onProgress({
-        type: 'progress', stage: 'queue', percent: running ? 50 : 8,
-        label: running ? 'Running on the server' : (ahead > 0 ? `Queued: ${ahead} job${ahead === 1 ? '' : 's'} ahead of yours` : 'Queued: yours is next'),
-      });
+    const place = queuePlace(res);
+    if (card) card.update(res);
+    else if (place.text + place.detail !== shown) {
+      shown = place.text + place.detail;
+      options.onProgress({ type: 'progress', stage: place.running ? 'run' : 'queue', percent: place.running ? 50 : 8, label: place.text,
+        detail: place.detail, waitSeconds: place.wait });
     }
-    await new Promise((resolve, reject) => {
-      const t = setTimeout(resolve, JOB_DELAYS[Math.min(attempt, JOB_DELAYS.length - 1)]);
-      if (options.signal) options.signal.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
-    });
+    // A free slot goes to whoever asks first, so the first in line asks often.
+    const slowest = place.running || place.ahead ? JOB_DELAYS.length - 1 : 1;
+    const step = JOB_DELAYS[Math.min(attempt, slowest)];
+    await pause(place.wait ? Math.min(step, Math.max(JOB_DELAYS[0], place.wait * 1000)) : step);   // be there when it starts
     let next = null, httpStatus = 200;
     try {
       const r = await fetch(`/api/jobs/${encodeURIComponent(res.jobId)}`, { signal: options.signal, headers: { Accept: 'application/json' } });
@@ -130,6 +330,10 @@ async function followJob(data, options = {}) {
       continue;                                   // network blip: keep waiting
     }
     if (httpStatus === 503) continue;
+    if (httpStatus === 429 && next && next.code === 'RATE_LIMITED') {   // the check was too early, not the job
+      await pause(Math.max(1, Number(next.retryAfter) || 1) * 1000);
+      continue;
+    }
     if (next && next.status) { res = next; res.__httpStatus = httpStatus; }
   }
   if (res && res.status === 'queued') {

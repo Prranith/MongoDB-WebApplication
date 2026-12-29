@@ -7,7 +7,7 @@
 | GET    /kicked                                       | GET  /exams/{id}/participants?state=removed (every page)     |
 | POST   /submit             (JSON or NDJSON progress) | POST /exams/{id}/submissions                                 |
 | POST   /run                (JSON or NDJSON progress) | POST /exams/{id}/runs                                        |
-| POST   /query                                        | POST /exams/{id}/queries                                     |
+| POST   /query              (JSON or NDJSON progress) | POST /exams/{id}/queries                                     |
 | GET    /leaderboard                                  | GET  /exams/{id}/leaderboard + GET /exams/{id}/status        |
 | DELETE /student/{sid}?keepInLeaderboard=             | DELETE /exams/{id}/participants/{sid}?keepScore=             |
 | POST   /student/{sid}/finish                         | POST /exams/{id}/participants/{sid}/finish                   |
@@ -26,18 +26,26 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 
-from codeleaf.services.classic_api.gateway import ClassicJSONResponse, V1Gateway, V1Reply, classic_error, classic_json
-from codeleaf.services.classic_api.routes.exam_shapes import extended_ids, row_dicts, tag_job
+from codeleaf.services.classic_api.gateway import (
+    ClassicJSONResponse,
+    ClosingStreamingResponse,
+    V1Gateway,
+    V1Reply,
+    classic_error,
+    classic_json,
+    classic_stream,
+    wants_ndjson,
+)
+from codeleaf.services.classic_api.routes.exam_shapes import extended_ids, limit_facts, queue_place, row_dicts, tag_job
 
-NDJSON = "application/x-ndjson"
 REMOVED_BY_MENTOR = "Removed by Mentor"          # the old UI compares this text exactly
 V1_REMOVED_BY_MENTOR = "removed by mentor"
 VIOLATION_TYPES = {"fullscreen_exit": "fullscreen_exit", "copy_paste_attempt": "copy_paste"}
@@ -107,10 +115,8 @@ def plain_error(text: str, status: int, **extra: Any) -> JSONResponse:
 
 def queued(body: dict[str, Any], tag: str = "") -> dict[str, Any]:
     job = body.get("job") or {}
-    out = {"status": "queued", "jobId": tag_job(job.get("id"), tag), "job": job.get("state") or "queued"}
-    if job.get("position") is not None:
-        out["position"] = job["position"]
-    return out
+    return {"status": "queued", "jobId": tag_job(job.get("id"), tag), "job": job.get("state") or "queued",
+            **queue_place(job)}
 
 
 # Shapers (pure) -------------------------------------------------------------------------------
@@ -136,11 +142,14 @@ def status_shape(body: dict[str, Any], student_id: str) -> dict[str, Any]:
         "status": "ok", "roomStatus": body.get("status") or "waiting",
         "startedAt": epoch(body.get("startedAt")), "endedAt": epoch(body.get("endedAt")),
         "paperVersion": str(body.get("paperVersion") or ""),
+        "duration": body.get("durationMinutes"),   # None without a time limit; it can grow while the exam runs
         "participantCount": int(body.get("participantCount") or 0),
         "finished": bool(mine and me.get("finished")),
         "scheduledStartAt": epoch(schedule.get("startAt")), "scheduleReady": bool(schedule.get("confirmed")),
         "serverTime": epoch(body.get("serverTime")),
         "kicked": {me["studentId"]: kick_reason(removed.get("reason"))} if removed else {},
+        "kickedBy": removed.get("by") if removed else None,
+        "joined": mine,   # False: this account never joined, whoever used the browser before
     }
 
 
@@ -353,12 +362,23 @@ def error_outcome(status: int, body: Any) -> tuple[int, dict[str, Any]]:
     details = inner.get("details") if isinstance(inner.get("details"), dict) else {}
     message = inner.get("message") or "Request failed"
     if code == "PARTICIPANT_REMOVED":
-        return 403, {"status": "error", "error": "kicked", "message": kick_reason(details.get("reason")), "code": code}
+        return 403, {"status": "error", "error": "kicked", "message": kick_reason(details.get("reason")),
+                     "kickedBy": details.get("by"), "code": code}
     if code == "EXAM_NOT_LIVE":
         return 403, {"status": "error", "error": "Exam is not live", "code": code}
+    if code == "RATE_LIMITED":
+        details = limit_facts(inner)
     if status == 422:
         status = 400
     return status, {**details, "status": "error", "error": old_text(status, code, message), "code": code}
+
+
+def query_outcome(status: int, body: Any) -> tuple[int, Any]:
+    """:func:`classic_outcome` for a dataset query: a mistake in the query is 200 ``{"status": "error"}``."""
+    code, classic = classic_outcome(status, body, query_shape, "query")
+    if code == 400 and classic.get("code") in ("QUERY_FAILED", "INVALID_QUERY"):
+        code = 200   # as the old query job answered
+    return code, classic
 
 
 def work_reply(reply: V1Reply, shape, tag: str = "") -> JSONResponse:
@@ -370,53 +390,19 @@ def work_reply(reply: V1Reply, shape, tag: str = "") -> JSONResponse:
     return response
 
 
-async def classic_stream(chunks: AsyncIterator[bytes], shape, tag: str = "") -> AsyncIterator[bytes]:
-    """v1 NDJSON (``{"type":"result","status","body"}``) -> classic (``{"type":"result","httpStatus","data"}``)."""
-    buffer = b""
+async def work(request: Request, path: str, payload: dict[str, Any], shape, tag: Callable[[], str],
+               prepare: Callable[[], Awaitable[None]] | None = None) -> Response:
+    """A run or submission: plain JSON, or the progress stream when the browser asks for it.
 
-    def convert(line: bytes) -> bytes:
-        try:
-            message = json.loads(line)
-        except ValueError:
-            return line + b"\n"
-        if not isinstance(message, dict) or message.get("type") != "result":
-            return line + b"\n"
-        status, body = classic_outcome(int(message.get("status") or 200), message.get("body"), shape, tag)
-        return (json.dumps({"type": "result", "httpStatus": status, "data": body}, separators=(",", ":"),
-                           sort_keys=True) + "\n").encode()
-
-    async for chunk in chunks:
-        buffer += chunk
-        while b"\n" in buffer:
-            line, buffer = buffer.split(b"\n", 1)
-            if line.strip():
-                yield convert(line)
-    if buffer.strip():
-        yield convert(buffer)
-
-
-async def stream_ndjson(gateway: V1Gateway, path: str,
-                        payload: dict[str, Any]) -> tuple[int, Any, AsyncIterator[bytes]]:
-    """``V1Gateway.stream`` asking v1 for its NDJSON progress stream."""
-    return await gateway.stream("POST", path, json_body=payload, headers={"accept": NDJSON})
-
-
-async def work(request: Request, path: str, payload: dict[str, Any], shape, tag: str = "") -> Response:
-    """A run or submission: plain JSON, or the progress stream when the browser asks for it."""
+    ``prepare`` is a lookup ``shape`` and ``tag`` need, made before the v1 call.
+    """
     gateway = V1Gateway(request)
-    if NDJSON not in request.headers.get("accept", ""):
-        return work_reply(await gateway.call("POST", path, json_body=payload), shape, tag)
-    status, headers, chunks = await stream_ndjson(gateway, path, payload)
-    if NDJSON not in headers.get("content-type", ""):
-        raw = b"".join([chunk async for chunk in chunks])
-        try:
-            body = json.loads(raw) if raw else None
-        except ValueError:
-            body = None
-        code, classic = classic_outcome(status, body, shape, tag)
-        return ClassicJSONResponse(classic, status_code=code)
-    return StreamingResponse(classic_stream(chunks, shape, tag), media_type=NDJSON,
-                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
+    if wants_ndjson(request):
+        return classic_stream(gateway, path, payload, lambda status, body: classic_outcome(status, body, shape, tag()),
+                              prepare=prepare)
+    if prepare is not None:
+        await prepare()
+    return work_reply(await gateway.call("POST", path, json_body=payload), shape, tag())
 
 
 async def json_body(request: Request) -> dict[str, Any]:
@@ -585,12 +571,17 @@ def build_router() -> APIRouter:
         if not body.get("studentId") or not body.get("questionId"):
             return plain_error("studentId and questionId are required", 400)
         payload = submit_body(body)
-        kind = str(body.get("type") or "query")
-        if kind != "coding" and not payload["autosave"]:
-            # The stored question decides how the answer is graded (and shaped).
-            kind = await question_type(V1Gateway(request), room_id, payload["questionId"], kind)
+        sent = str(body.get("type") or "query")
+        kind = sent
+
+        async def stored_kind() -> None:
+            """The stored question decides how the answer is graded (and shaped)."""
+            nonlocal kind
+            kind = await question_type(V1Gateway(request), room_id, payload["questionId"], sent)
+
+        known = sent == "coding" or payload["autosave"]
         return await work(request, room_path(room_id, "/submissions"), payload, lambda b: submit_shape(b, kind),
-                          "submit-coding" if kind == "coding" else "submit")
+                          lambda: "submit-coding" if kind == "coding" else "submit", None if known else stored_kind)
 
     @router.post("/run")
     async def run(room_id: str, request: Request) -> Response:
@@ -608,10 +599,10 @@ def build_router() -> APIRouter:
             payload["stdins"] = [str(s) for s in stdins] if isinstance(stdins, list) else [str(body.get("stdin") or "")]
         return await work(request, room_path(room_id, "/runs"), payload,
                           lambda b: run_shape(b, isinstance(stdins, list)),
-                          "run-list" if isinstance(stdins, list) else "run-one")
+                          lambda: "run-list" if isinstance(stdins, list) else "run-one")
 
     @router.post("/query")
-    async def query(room_id: str, request: Request) -> JSONResponse:
+    async def query(room_id: str, request: Request) -> Response:
         body = await json_body(request)
         dataset_ids = body.get("datasetIds") or ([body["datasetId"]] if body.get("datasetId") else [])
         text = str(body.get("query") or "").strip()
@@ -622,15 +613,16 @@ def build_router() -> APIRouter:
         except (TypeError, ValueError):
             limit = 100
         is_sql = body.get("queryType") == "sql" or body.get("type") == "sql"
-        reply = await V1Gateway(request).call("POST", room_path(room_id, "/queries"), json_body={
-            "query": text, "kind": "sql_query" if is_sql else "mongo_query",
-            "datasetIds": [str(d) for d in dataset_ids], "limit": limit})
-        if not reply.ok and reply.status not in (202,):
-            status_code, classic = error_outcome(reply.status, reply.body)
-            if status_code == 400 and reply.error.get("code") in ("QUERY_FAILED", "INVALID_QUERY"):
-                status_code = 200   # the old query job answered query errors with 200 {"status": "error"}
-            return ClassicJSONResponse(classic, status_code=status_code)
-        return work_reply(reply, query_shape, "query")
+        payload = {"query": text, "kind": "sql_query" if is_sql else "mongo_query",
+                   "datasetIds": [str(d) for d in dataset_ids], "limit": limit}
+        gateway, path = V1Gateway(request), room_path(room_id, "/queries")
+        if wants_ndjson(request):
+            return classic_stream(gateway, path, payload, query_outcome)
+        reply = await gateway.call("POST", path, json_body=payload)
+        if reply.ok:
+            return work_reply(reply, query_shape, "query")
+        status, classic = query_outcome(reply.status, reply.body)
+        return ClassicJSONResponse(classic, status_code=status)
 
     @router.get("/media/{media_id}")
     async def media(room_id: str, media_id: str, request: Request) -> Response:
@@ -647,7 +639,7 @@ def build_router() -> APIRouter:
             return ClassicJSONResponse({"status": "error", "error": classic["error"]}, status_code=code)
         passed = {name: headers[name] for name in ("content-length", "content-disposition", "cache-control", "etag",
                                                     "x-content-type-options") if name in headers}
-        return StreamingResponse(chunks, media_type=headers.get("content-type", "application/octet-stream"),
+        return ClosingStreamingResponse(chunks, media_type=headers.get("content-type", "application/octet-stream"),
                                  headers=passed)
 
     return router

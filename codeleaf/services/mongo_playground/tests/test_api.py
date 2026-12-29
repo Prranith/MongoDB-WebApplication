@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from codeleaf.app.testing import Harness
+from codeleaf.common.ratelimit import RateLimiter
 from codeleaf.contracts.events import CollectionSchemaViewed, MongoQueryExecuted
 
 QUERIES = "/api/v1/mongo/queries"
@@ -130,6 +131,7 @@ def test_every_bundled_whole_query_snippet_runs(harness: Harness) -> None:
 
 def test_queries_are_rate_limited() -> None:
     harness = Harness(services=["datasets", "mongo_playground"], settings={"rate_limits_enabled": True})
+    harness.container.resolve(RateLimiter).update(adaptive={"enabled": False})  # the declared limits, whatever the load
     statuses = [harness.client.post(QUERIES, json={"query": "db.orders.findOne()"}).status_code for _ in range(9)]
     assert statuses.count(200) == 8 and statuses[-1] == 429
 

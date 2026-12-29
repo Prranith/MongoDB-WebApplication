@@ -13,11 +13,11 @@ One focused adapter per port role, all over the same collection and codec:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
-from pymongo import ASCENDING, DESCENDING
+from pymongo import ASCENDING, DESCENDING, UpdateMany
 from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
@@ -116,8 +116,10 @@ class MongoParticipantStore(ParticipantCollection):
 class MongoStandingWriter(ParticipantCollection):
     """``StandingWriter``: the score fields grading recomputes."""
 
-    def set_standing(self, room_id: str, student_id: str, standing: Standing) -> None:
-        self._members.update_one(self._key(room_id, student_id), {"$set": codec.standing_fields(standing)})
+    def set_standings(self, room_id: str, standings: Mapping[str, Standing]) -> None:
+        # ``UpdateMany``: the in-memory database of development cannot run pymongo's ``UpdateOne`` in bulk.
+        self._members.bulk_write([UpdateMany(self._key(room_id, student_id), {"$set": codec.standing_fields(standing)})
+                                  for student_id, standing in standings.items()], ordered=False)
 
 
 class MongoRoomRoster(ParticipantCollection):

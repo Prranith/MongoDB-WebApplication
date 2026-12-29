@@ -25,6 +25,7 @@ ROOM = "12345678901"
 ROLES = {
     "exams": ports.ExamReader, "transitions": ports.ExamTransitions, "editor": ports.ExamEditor,
     "dataset_links": ports.DatasetLinks, "timers": ports.TimerBookings, "seats": ports.SeatLedger,
+    "settlements": ports.SettlementBookings,
     "catalog": ports.ExamCatalog, "participants": ports.ParticipantLookup,
     "participant_writes": ports.ParticipantStore, "standings": ports.StandingWriter, "roster": ports.RoomRoster,
     "accounts": ports.ParticipantAccounts,
@@ -82,7 +83,7 @@ def test_participant_roles_share_one_collection(stores: ExamStores) -> None:
     assert not stores.participant_writes.insert(_student("s3", "acct-1", "21A3"), expire_at=LATER)   # same account
 
     stores.participant_writes.remove(ROOM, "s2", Removal("left", NOW), finish=True)
-    stores.standings.set_standing(ROOM, "s1", Standing(score=5.0, answered=1, correct=1))
+    stores.standings.set_standings(ROOM, {"s1": Standing(score=5.0, answered=1, correct=1)})
 
     assert stores.participants.by_account(ROOM, "acct-1").standing.score == 5.0
     assert [p.student_id for p in stores.roster.page(ROOM, limit=10, state="removed")] == ["s2"]

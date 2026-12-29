@@ -183,7 +183,7 @@ class BatchSession:
         return self._finish_early(reply.outcome)
 
     def _on_compiled(self, reply: _Reply, rest: str) -> None:
-        progress.report(0.4, "Compiled", f"main class {rest}", "load")
+        progress.report(0.4, "Loading the compiled program", f"main class {rest}", "load")
 
     def _on_case(self, reply: _Reply, rest: str) -> BatchOutcome | None:
         index, exit_code, flags, out, err = fields(rest, 5)
@@ -239,9 +239,9 @@ class BatchSession:
 
     def _report_stage(self, rest: str) -> None:
         if rest == "compile":
-            progress.report(0.22, "Compiling", "javac (in memory)", "compile")
+            progress.report(0.22, f"Compiling {next(iter(self._files), 'the program')}", "javac, in memory", "compile")
         elif rest.startswith("run"):
             self._case_started = time.monotonic()
             index = int(fields(rest, 2)[1] or 0) + self._offset
             progress.report(0.45 + 0.5 * index / max(1, self._total), f"Running {case_text(index, self._total)}",
-                            "java (warm JVM)", "run")
+                            "java", "run")

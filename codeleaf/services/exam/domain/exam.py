@@ -55,6 +55,7 @@ class Exam:
     datasets: tuple[DatasetMeta, ...] = ()
     member_count: int = 0
     timer: TimerBooking | None = None
+    settle_at: datetime | None = None   # ended: when its scores are settled again; None = final
     created_at: datetime | None = None
 
     # Identity and access ------------------------------------------------

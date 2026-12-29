@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 
 from codeleaf.common.clock import Clock
@@ -19,10 +20,13 @@ from codeleaf.services.identity.application.ports import (
 )
 from codeleaf.services.identity.application.tokens import TokenDigests
 from codeleaf.services.identity.domain.errors import IncorrectCurrentPassword, InvalidResetToken
-from codeleaf.services.identity.domain.model import AuthEventKind, ClientInfo, PasswordReset
+from codeleaf.services.identity.domain.model import AuthEventKind, ClientInfo, PasswordReset, User
 from codeleaf.services.identity.domain.policies import PasswordPolicy, normalize_email
 
 log = get_logger(__name__)
+
+#: How long an invited person has to choose a password.
+INVITATION_TTL = timedelta(days=3)
 
 _INVALID_LINK = "This password reset link is invalid or expired."
 
@@ -49,17 +53,31 @@ class PasswordService:
         user = self._users.find_by_email(email)
         if user is None or not user.is_active:
             return
-        token = self._secrets.reset_token()
-        now = self._clock.now()
-        self._resets.replace_for(PasswordReset(email=email, token_hash=self._digests.reset_token(token),
-                                               created_at=now, expires_at=now + self._reset_ttl, used=False))
         try:
-            self._emails.send_password_reset(email, user.display_name, self._emails.reset_link(token),
-                                             ttl_minutes=int(self._reset_ttl.total_seconds() // 60))
+            self.send_reset_link(user)
         except DeliveryFailed as exc:
             # Not surfaced: an error here would tell the caller the account exists.
             log.error("password_reset_email_failed", error=str(exc)[:200])
-            self._resets.delete_for(email)
+
+    def send_reset_link(self, user: User) -> None:
+        """E-mail ``user`` a single-use reset link. Raises ``DeliveryFailed`` (and voids the link) if it cannot go."""
+        self._email_link(user, self._reset_ttl, lambda link: self._emails.send_password_reset(
+            user.email, user.display_name, link, ttl_minutes=int(self._reset_ttl.total_seconds() // 60)))
+
+    def send_invitation(self, user: User) -> None:
+        """E-mail a new account's owner a link to choose the first password. Raises ``DeliveryFailed``."""
+        self._email_link(user, INVITATION_TTL, lambda link: self._emails.send_invitation(
+            user.email, user.display_name, link, ttl_days=INVITATION_TTL.days))
+
+    def _email_link(self, user: User, ttl: timedelta, send: Callable[[str], None]) -> None:
+        token, now = self._secrets.reset_token(), self._clock.now()
+        self._resets.replace_for(PasswordReset(email=user.email, token_hash=self._digests.reset_token(token),
+                                               created_at=now, expires_at=now + ttl, used=False))
+        try:
+            send(self._emails.reset_link(token))
+        except DeliveryFailed:
+            self._resets.delete_for(user.email)
+            raise
 
     def reset(self, token: str, new_password: str, client: ClientInfo) -> None:
         password = self._policy.check(new_password, field="newPassword")  # before burning the token
