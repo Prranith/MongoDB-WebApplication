@@ -390,15 +390,18 @@ async function recordLaunch() {
   initParticles();
 }
 
-let heartbeatTimer = null;
+// Often enough to count who is here (the server forgets a visitor after 10 minutes), rare enough to cost nothing.
+const HEARTBEAT_MS = 4 * 60 * 1000;
+let heartbeatTimer = null, lastHeartbeat = 0;
 function startHeartbeatPolling() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
-  heartbeatTimer = setInterval(sendHeartbeat, 30000);
+  lastHeartbeat = Date.now();   // the launch counted this visitor
+  heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_MS);
 
   if (!window.hasHeartbeatListener) {
     window.hasHeartbeatListener = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastHeartbeat >= HEARTBEAT_MS) {
         sendHeartbeat();
       }
     });
@@ -409,6 +412,7 @@ async function sendHeartbeat() {
   if (document.visibilityState !== 'visible') {
     return;
   }
+  lastHeartbeat = Date.now();
   const intro = document.getElementById('intro-panel');
   const cid = getClientId();
   if (intro && intro.classList.contains('active')) {
@@ -542,6 +546,15 @@ function initParticles() {
   }
 
   animate();
+}
+
+// The dataset list and the snippets belong to the workspace, so the home page does not ask for them.
+let explorerRequested = false;
+async function loadExplorerData() {
+  if (explorerRequested) return;
+  explorerRequested = true;
+  await Promise.all([loadCollections(), loadSnippets()]);
+  if (!S.collections.length || !Object.keys(S.snippets || {}).length) explorerRequested = false;   // ask again next time
 }
 
 async function loadCollections() {

@@ -201,6 +201,28 @@ def test_warmup_prewarms_the_paper_languages(world: ExamWorld) -> None:
     assert world.client("guest").post(world.url("/warmup")).status_code == 403
 
 
+def test_a_live_exam_prepares_its_languages_once_on_each_server(world: ExamWorld) -> None:
+    world.create()
+    world.paper(CODING)
+    student, _ = world.join()
+    student.get(world.url("/status"))
+    assert world.executor.prewarmed == []   # waiting: a scheduled start warms up shortly before
+    world.start()
+    world.client("guest").get(world.url("/status"))
+    assert world.executor.prewarmed == []
+    for _ in range(3):
+        student.get(world.url("/status"))
+        student.get(world.url())
+    assert [[lang.value for lang in asked] for asked in world.executor.prewarmed] == [["python"]]
+
+
+def test_a_live_exam_without_programs_prepares_nothing(world: ExamWorld) -> None:
+    world.live_exam(MCQ)
+    student, _ = world.join()
+    student.get(world.url("/status"))
+    assert world.executor.prewarmed == []
+
+
 def test_students_see_only_the_first_five_expected_rows(world: ExamWorld) -> None:
     world.create()
     did = _dataset(world, documents=[{"name": f"u{i}", "age": i} for i in range(8)])

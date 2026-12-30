@@ -983,6 +983,21 @@ function rateLimitedLabel(result) {
   return result && result.code === 'RATE_LIMITED' ? 'Not run: too many runs in a short time' : '';
 }
 
+// Languages whose compiler or interpreter the server prepares once, on first use. Asking for it at the
+// first edit means the first run does not wait; the others start at once and are never asked for.
+const PREPARED_LANGUAGES = new Set(['python', 'c', 'cpp', 'java']);
+const PREPARE_AGAIN_MS = 10 * 60 * 1000;   // a server left alone this long may have been replaced
+const preparedAt = {};
+function prepareRuntime(language) {
+  if (!PREPARED_LANGUAGES.has(language)) return;
+  const runtime = language === 'c' ? 'cpp' : language;   // C and C++ share one compiler
+  if (Date.now() - (preparedAt[runtime] || 0) < PREPARE_AGAIN_MS) return;
+  preparedAt[runtime] = Date.now();
+  fetch('/api/sandbox/warmup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language }),
+  }).catch(() => {});   // a run prepares the language itself
+}
+
 async function runPlaygroundCode(language, code, stdin) {
   const allowed = ['c', 'cpp', 'java', 'python', 'javascript', 'mongodb'];
   if (!allowed.includes(language)) {
@@ -1003,6 +1018,7 @@ async function runPlaygroundCode(language, code, stdin) {
   // nothing is sent to an external code-execution service.
   const progress = beginRunProgress(execution, 'program');
   const start = performance.now();
+  preparedAt[language === 'c' ? 'cpp' : language] = Date.now();   // the run itself prepares it
   try {
     const { data } = await progress.stream('/api/sandbox/run', {
       language, code, stdin, filename: S.activeFile || ''

@@ -38,6 +38,7 @@ function showView(name) {
     ide.style.display = 'flex';
     if (titlebar) titlebar.style.display = 'flex';
     if (statusbar) statusbar.style.display = 'flex';
+    loadExplorerData();
     
     // Set current side panel button to active
     const actWelcome2 = document.getElementById('act-welcome');

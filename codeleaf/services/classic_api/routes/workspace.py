@@ -3,6 +3,7 @@
 | classic route                 | v1 route(s)                                              |
 |-------------------------------|----------------------------------------------------------|
 | POST /api/sandbox/run         | POST /executions (JSON, or NDJSON progress on request)   |
+| POST /api/sandbox/warmup      | POST /executions/warmup                                  |
 | GET  /api/sandbox/health      | GET  /executions/health                                  |
 | GET  /api/jobs/{job_id}       | GET  /jobs/{job_id}                                      |
 | POST /api/query               | POST /mongo/queries?format=extended (JSON or NDJSON)     |
@@ -271,6 +272,13 @@ def build_router() -> APIRouter:
         reply = await gateway.call("POST", "/executions", json_body=payload)
         status, answer, extra = run_answer(reply.status, reply.body, language)
         return _answer(status, answer, extra)
+
+    @router.post("/sandbox/warmup")
+    async def sandbox_warmup(request: Request) -> JSONResponse:
+        """The browser asks when someone starts writing a program, and never shows the answer."""
+        language = str((await _json_body(request)).get("language") or "").strip().lower()
+        reply = await V1Gateway(request).call("POST", "/executions/warmup", json_body={"language": language})
+        return classic_json({"status": "ok", "ready": bool(reply.ok and reply.body.get("ready"))})
 
     @router.get("/sandbox/health")
     async def sandbox_health(request: Request) -> JSONResponse:

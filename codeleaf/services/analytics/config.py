@@ -9,7 +9,8 @@ from codeleaf.common.config import Env
 class AnalyticsConfig:
     upstash_url: str = ""
     upstash_token: str = field(default="", repr=False)
-    active_window_seconds: int = 90
+    #: Two missed heartbeats (web/js/core/api.js sends one every 4 minutes) and a visitor has left.
+    active_window_seconds: int = 600
     database: str = "codeleaf_analytics"
 
     @property
@@ -22,6 +23,6 @@ class AnalyticsConfig:
         return cls(
             upstash_url=env.str("UPSTASH_REDIS_REST_URL").rstrip("/"),
             upstash_token=env.str("UPSTASH_REDIS_REST_TOKEN"),
-            active_window_seconds=env.int("ANALYTICS_ACTIVE_WINDOW_SECONDS", default=90, minimum=15, maximum=3600),
+            active_window_seconds=env.int("ANALYTICS_ACTIVE_WINDOW_SECONDS", default=600, minimum=15, maximum=3600),
             database=env.str("ANALYTICS_DB_NAME", default="codeleaf_analytics"),
         )

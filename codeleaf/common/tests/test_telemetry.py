@@ -146,8 +146,9 @@ def test_telemetry_does_not_wait_for_a_cluster_that_is_out_of_reach() -> None:
 def test_routine_calls_name_real_routes() -> None:
     from codeleaf.app import create_app
     from codeleaf.app.factory import ROUTINE_CALLS
+    from codeleaf.app.testing import all_routes
 
-    routes = {f"{method} {route.path}" for route in create_app().routes for method in getattr(route, "methods", None) or ()}
+    routes = {f"{method} {route.path}" for route in all_routes(create_app()) for method in getattr(route, "methods", None) or ()}
     assert routes >= ROUTINE_CALLS
 
 

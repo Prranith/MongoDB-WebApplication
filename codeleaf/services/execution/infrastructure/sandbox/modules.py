@@ -4,7 +4,7 @@ Compiling clang with Cranelift can take most of a minute on a one-vCPU
 serverless instance, so modules compile on a background thread: a request
 waits at most a bounded time and otherwise gets
 ``RuntimeUnavailable(WARMING_UP)``. The build ships precompiled artifacts
-(``runtimes/precompiled/<key>.cwasm[.xz|.gz]``) which only need unpacking and
+(``runtimes/precompiled/<key>.cwasm[.zst|.gz|.xz]``) which only need unpacking and
 deserializing; freshly compiled modules are cached under the cache dir.
 """
 
@@ -23,11 +23,29 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from codeleaf.common.logging import get_logger
 from codeleaf.services.execution.domain.errors import RuntimeUnavailable, UnavailableReason
 from codeleaf.services.execution.infrastructure.sandbox.paths import RuntimePaths
 from codeleaf.services.execution.infrastructure.sandbox.wasi import WasiEngine, load_wasmtime, wasmtime_version
 
-_PACKED = ((".cwasm.xz", lzma.open), (".cwasm.gz", gzip.open))
+log = get_logger(__name__)
+
+
+def _open_zstd(path: Path, mode: str) -> Any:
+    try:
+        from compression import zstd  # noqa: PLC0415 - Python 3.14+
+    except ImportError:
+        from backports import zstd  # noqa: PLC0415 - only an instance that unpacks needs it
+    # The build packs with a long window (scripts/precompile_runtimes.py): allow it.
+    return zstd.open(path, mode, options={zstd.DecompressionParameter.window_log_max: ZSTD_WINDOW_LOG})
+
+
+#: Window of the zstd artifacts, as a power of two (32 MB).
+ZSTD_WINDOW_LOG = 25
+#: How an artifact may be packed, the cheapest to unpack first.
+_PACKED = ((".cwasm.zst", _open_zstd), (".cwasm.gz", gzip.open), (".cwasm.xz", lzma.open))
+#: Every name an artifact may ship under.
+ARTIFACT_SUFFIXES = (".cwasm", *(suffix for suffix, _ in _PACKED))
 
 
 def file_digest(path: Path) -> str:
@@ -75,7 +93,7 @@ class ModuleStore:
             stem = self._paths.precompiled_dir / artifact_key(name, source, self._paths.precompiled_dir)
         except OSError:
             return False
-        return any(stem.with_name(stem.name + suffix).is_file() for suffix in (".cwasm", ".cwasm.xz", ".cwasm.gz"))
+        return any(stem.with_name(stem.name + suffix).is_file() for suffix in ARTIFACT_SUFFIXES)
 
     def load(self, name: str, source: Path, read_bytes: Callable[[], bytes], *, wait: float | None) -> Any:
         """The compiled module, starting its preparation if needed; waits up to ``wait``."""
@@ -108,8 +126,8 @@ class ModuleStore:
             key = artifact_key(name, source, self._paths.precompiled_dir)
             try:
                 self._unpack(key)
-            except OSError:
-                pass  # no usable precompiled artifact: deserialize/compile below
+            except Exception:  # noqa: BLE001 - damaged, or no codec for it: deserialize/compile below
+                log.warning("precompiled_module_not_unpacked", module=name, exc_info=True)
             module = self._deserialize(wasmtime, engine, key)
             if module is None:
                 module = wasmtime.Module(engine, read_bytes())

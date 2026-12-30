@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.routing import APIRoute
 
-from codeleaf.app.testing import Harness
+from codeleaf.app.testing import Harness, all_routes
 from codeleaf.app.topology import (
     BACKENDS, COLLAB, CORE, ENGINE, EXAM, FALLBACK, ROUTES, WEB, backend_environment, deployment_files,
     project_for,
@@ -52,7 +52,7 @@ def _owner(route: APIRoute) -> object:
 @pytest.fixture(scope="module")
 def routes() -> list[APIRoute]:
     app = Harness(services=None).app  # every service, as each backend runs
-    return [route for route in app.routes if isinstance(route, APIRoute)]
+    return [route for route in all_routes(app) if isinstance(route, APIRoute)]
 
 
 def test_every_route_reaches_the_project_that_owns_its_service(routes: list[APIRoute]) -> None:
@@ -92,7 +92,8 @@ def test_only_the_projects_that_run_code_run_jobs() -> None:
     assert {project.key for project in BACKENDS if project.runs_code} == {"exam", "engine"}
     assert backend_environment(CORE) == {"CODELEAF_PROJECT": "core", "CODELEAF_RUN_JOBS": "0",
                                          "CODELEAF_PREWARM": "0"}
-    assert backend_environment(ENGINE) == {"CODELEAF_PROJECT": "engine"}
+    # No backend prepares a language runtime at start: most cold starts never run code.
+    assert backend_environment(ENGINE) == {"CODELEAF_PROJECT": "engine", "CODELEAF_PREWARM": "0"}
 
 
 def test_patterns_are_anchored_whole_path_patterns() -> None:

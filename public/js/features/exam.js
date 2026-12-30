@@ -1181,15 +1181,35 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   // Students poll the room for status changes. Large rooms poll less often
   // (5000 students every 3 s would be ~1700 requests/s): 3 s up to 300
   // students, rising to 15 s at 5000, with jitter so polls do not align.
-  function studentPollDelay() {
+  // How often a student's page asks how the exam stands. The waiting room must open on time; while writing, the
+  // page has its own clock, so a removal, an extension or a changed paper may show a few seconds later.
+  const WAITING_POLL_MS = 3000, WRITING_POLL_MS = 6000;
+  // A confirmed start that is still minutes away has its own timer (_updateWaitSchedule), so the page asks less.
+  const EARLY_POLL_MS = 10000, START_IS_NEAR_MS = 2 * 60 * 1000;
+  function startIsFar() {
+    if (!state.student.waitScheduleKey) return false;
+    const serverNow = Date.now() + (Number(state.student.clockOffset) || 0);
+    return Number(state.student.scheduleWatchAt) * 1000 - serverNow > START_IS_NEAR_MS;
+  }
+  function studentPollDelay(quickest = WAITING_POLL_MS) {
     const count = Number((state.student && state.student.participantCount) || 0);
-    const base = count <= 300 ? 3000 : Math.min(15000, 3000 + (count - 300) * 2.5);
+    const base = count <= 300 ? quickest : Math.min(15000, quickest + (count - 300) * 2.5);
     return Math.round(base * (0.85 + Math.random() * 0.3));
   }
   function rememberParticipantCount(res) {
     if (res && Number.isFinite(Number(res.participantCount)) && state.student) {
       state.student.participantCount = Number(res.participantCount);
     }
+  }
+  // A mentor's poll: every `every` ms while the tab is shown, once a minute in a hidden tab.
+  const HIDDEN_POLL_MS = 60000;
+  function pollWhileShown(ask, every) {
+    let asked = Date.now();
+    return setInterval(() => {
+      if (document.hidden && Date.now() - asked < HIDDEN_POLL_MS) return;
+      asked = Date.now();
+      ask();
+    }, every);
   }
   const LEADERBOARD_PAGE_SIZE = 100;
   const EXPORT_PAGE_SIZE = 1000;
@@ -3875,7 +3895,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (state.mentor.isPlayback) return;
       clearInterval(state.mentor.participantInterval);
       mentor._fetchParticipants();
-      state.mentor.participantInterval = setInterval(mentor._fetchParticipants, 5000);
+      state.mentor.participantInterval = pollWhileShown(mentor._fetchParticipants, 5000);
     },
 
     async _fetchParticipants() {
@@ -3905,7 +3925,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     _startLeaderboardPoll() {
       clearInterval(state.mentor.lbInterval);
       mentor.fetchLeaderboard();
-      state.mentor.lbInterval = setInterval(mentor.fetchLeaderboard, 4000);
+      state.mentor.lbInterval = pollWhileShown(mentor.fetchLeaderboard, 4000);
     },
 
     // The leaderboard is paged on the server: each poll fetches and renders
@@ -4816,7 +4836,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         }
       };
       state.student.waitTick = tick;
-      state.student.pollInterval = setInterval(tick, studentPollDelay());
+      let asked = Date.now();
+      state.student.pollInterval = setInterval(() => {
+        if (startIsFar() && Date.now() - asked < EARLY_POLL_MS) return;
+        asked = Date.now();
+        tick();
+      }, studentPollDelay());
       tick();
     },
 
@@ -5085,7 +5110,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             await studentNS._syncUpdatedPaper(statusRes.paperVersion);
           }
         }
-      }, studentPollDelay());
+      }, studentPollDelay(WRITING_POLL_MS));
 
       // Init student editor and select first question immediately
       studentNS._initStudentEditor();

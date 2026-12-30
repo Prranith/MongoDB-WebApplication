@@ -18,7 +18,8 @@ import errno
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -79,7 +80,8 @@ class WasiResult:
 
 
 class WasiEngine:
-    """One wasmtime engine + linker per instance, with an epoch ticker thread."""
+    """One wasmtime engine + linker per instance. An epoch ticker thread runs only while a program does,
+    so an idle server uses no CPU for it."""
 
     def __init__(self, paths: RuntimePaths) -> None:
         self._paths = paths
@@ -87,6 +89,8 @@ class WasiEngine:
         self._engine: Any = None
         self._linker: Any = None
         self._stop = threading.Event()
+        self._running = 0
+        self._active = threading.Condition(threading.Lock())
 
     @property
     def started(self) -> bool:
@@ -132,8 +136,9 @@ class WasiEngine:
         try:
             store.set_wasi(wasi)
             _limit_store(store, memory_limit, timeout)
-            instance = self._linker.instantiate(store, module)
-            instance.exports(store)["_start"](store)
+            with self._ticking():
+                instance = self._linker.instantiate(store, module)
+                instance.exports(store)["_start"](store)
         except wasmtime.ExitTrap as exc:
             exit_code = int(exc.code)
         except (wasmtime.Trap, wasmtime.WasmtimeError) as exc:
@@ -149,6 +154,8 @@ class WasiEngine:
     def close(self) -> None:
         """Release wasmtime objects before interpreter teardown frees ctypes."""
         self._stop.set()
+        with self._active:
+            self._active.notify_all()
         linker, self._linker = self._linker, None
         if linker is not None:
             try:
@@ -157,8 +164,25 @@ class WasiEngine:
                 pass
         self._engine = None
 
+    @contextmanager
+    def _ticking(self) -> Iterator[None]:
+        """Keep the epoch clock going for the length of one run."""
+        with self._active:
+            self._running += 1
+            self._active.notify_all()
+        try:
+            yield
+        finally:
+            with self._active:
+                self._running -= 1
+
     def _tick(self, engine: Any) -> None:
         while not self._stop.wait(TICK_SECONDS):
+            with self._active:
+                while not self._running and not self._stop.is_set():
+                    self._active.wait()
+            if self._stop.is_set():
+                return
             try:
                 engine.increment_epoch()
             except Exception:  # noqa: BLE001 - engine closed

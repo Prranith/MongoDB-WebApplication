@@ -112,6 +112,13 @@ def test_run_javascript(client) -> None:
     assert failed["status"] == "ok" and failed["code"] == 1
 
 
+def test_warmup_never_answers_with_an_error(client) -> None:
+    for language in ("javascript", "cobol"):
+        answer = client.post("/api/sandbox/warmup", json={"language": language})
+        assert answer.status_code == 200 and answer.json()["status"] == "ok"
+    assert answer.json()["ready"] is False
+
+
 def test_run_unavailable_runtime_and_unsupported_language(client) -> None:
     c = client.post("/api/sandbox/run", json={"language": "c", "code": "int main(){}"}).json()
     assert c["status"] == "ok" and c["code"] == 1 and c["engine"] == "unavailable" and c["stderr"]

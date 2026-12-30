@@ -22,6 +22,10 @@ class RunIn(ApiModel):
     model_config = ConfigDict(str_strip_whitespace=False)
 
 
+class WarmupIn(ApiModel):
+    language: str = Field(min_length=1, max_length=20, examples=["python"])
+
+
 class RunOut(ApiModel):
     language: str
     status: Literal["ok", "runtime_error", "timeout", "compile_error", "restricted", "unsupported", "unavailable",

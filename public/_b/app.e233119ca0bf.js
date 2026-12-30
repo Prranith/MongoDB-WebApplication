@@ -520,15 +520,18 @@ async function recordLaunch() {
   initParticles();
 }
 
-let heartbeatTimer = null;
+// Often enough to count who is here (the server forgets a visitor after 10 minutes), rare enough to cost nothing.
+const HEARTBEAT_MS = 4 * 60 * 1000;
+let heartbeatTimer = null, lastHeartbeat = 0;
 function startHeartbeatPolling() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
-  heartbeatTimer = setInterval(sendHeartbeat, 30000);
+  lastHeartbeat = Date.now();   // the launch counted this visitor
+  heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_MS);
 
   if (!window.hasHeartbeatListener) {
     window.hasHeartbeatListener = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastHeartbeat >= HEARTBEAT_MS) {
         sendHeartbeat();
       }
     });
@@ -539,6 +542,7 @@ async function sendHeartbeat() {
   if (document.visibilityState !== 'visible') {
     return;
   }
+  lastHeartbeat = Date.now();
   const intro = document.getElementById('intro-panel');
   const cid = getClientId();
   if (intro && intro.classList.contains('active')) {
@@ -672,6 +676,15 @@ function initParticles() {
   }
 
   animate();
+}
+
+// The dataset list and the snippets belong to the workspace, so the home page does not ask for them.
+let explorerRequested = false;
+async function loadExplorerData() {
+  if (explorerRequested) return;
+  explorerRequested = true;
+  await Promise.all([loadCollections(), loadSnippets()]);
+  if (!S.collections.length || !Object.keys(S.snippets || {}).length) explorerRequested = false;   // ask again next time
 }
 
 async function loadCollections() {
@@ -1204,14 +1217,20 @@ const Auth = (() => {
     input.parentNode.appendChild(note);
   }
 
+  // 1,400 names, needed by the sign-up form and the profile only: read when one of them opens, once.
+  let collegesRequested = false;
   async function loadCollegeDirectory() {
+    if (collegesRequested) return;
+    collegesRequested = true;
     try {
       const response = await fetch('/api/auth/colleges', { credentials: 'same-origin', cache: 'no-store' });
       const data = await response.json();
       collegeDirectory = Array.isArray(data.colleges) ? data.colleges : [];
       refreshCollegeFields();
       if (state.user) setCollegeValue('profile', state.user.college || '');
+      if (document.activeElement === $('auth-college')) openColleges();
     } catch (_) { /* The text input remains available if the directory is unavailable. */ }
+    if (!collegeDirectory.length) collegesRequested = false;
   }
 
   // Sign-in window ---------------------------------------------------------------------------
@@ -1444,6 +1463,7 @@ const Auth = (() => {
     renderCode();
     renderRules();
     renderWaits();
+    if (next === 'signup') loadCollegeDirectory();
   }
 
   /** Switch view for a click: the first empty field takes the focus. */
@@ -1810,6 +1830,7 @@ const Auth = (() => {
     if ($('profile-display-bio')) $('profile-display-bio').textContent = state.user.bio || 'Build your CodeLeaf identity.';
     $('profile-email').value = state.user.email || '';
     setCollegeValue('profile', state.user.college || '');
+    loadCollegeDirectory();
     $('profile-bio').value = state.user.bio || '';
     $('profile-phone').value = state.user.phone || '';
     window.__profilePreferences = { emailNotifications: state.user.preferences?.emailNotifications !== false, assessmentReminders: state.user.preferences?.assessmentReminders !== false, profileVisibility: state.user.preferences?.profileVisibility || 'members' };
@@ -2114,7 +2135,6 @@ const Auth = (() => {
       ensurePrivatePhoneNote();
       ensureDeleteAccountButton();
       refreshCollegeFields();
-      loadCollegeDirectory();
       const sidebarSearch = document.querySelector('.profile-discover .profile-search-input');
       if (sidebarSearch && !sidebarSearch.querySelector('.profile-search-clear')) {
         const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'profile-search-clear'; clear.textContent = 'Clear'; clear.onclick = clearProfileSearch; sidebarSearch.appendChild(clear);
@@ -3513,6 +3533,7 @@ function showView(name) {
     ide.style.display = 'flex';
     if (titlebar) titlebar.style.display = 'flex';
     if (statusbar) statusbar.style.display = 'flex';
+    loadExplorerData();
     
     // Set current side panel button to active
     const actWelcome2 = document.getElementById('act-welcome');
@@ -6225,6 +6246,21 @@ function rateLimitedLabel(result) {
   return result && result.code === 'RATE_LIMITED' ? 'Not run: too many runs in a short time' : '';
 }
 
+// Languages whose compiler or interpreter the server prepares once, on first use. Asking for it at the
+// first edit means the first run does not wait; the others start at once and are never asked for.
+const PREPARED_LANGUAGES = new Set(['python', 'c', 'cpp', 'java']);
+const PREPARE_AGAIN_MS = 10 * 60 * 1000;   // a server left alone this long may have been replaced
+const preparedAt = {};
+function prepareRuntime(language) {
+  if (!PREPARED_LANGUAGES.has(language)) return;
+  const runtime = language === 'c' ? 'cpp' : language;   // C and C++ share one compiler
+  if (Date.now() - (preparedAt[runtime] || 0) < PREPARE_AGAIN_MS) return;
+  preparedAt[runtime] = Date.now();
+  fetch('/api/sandbox/warmup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language }),
+  }).catch(() => {});   // a run prepares the language itself
+}
+
 async function runPlaygroundCode(language, code, stdin) {
   const allowed = ['c', 'cpp', 'java', 'python', 'javascript', 'mongodb'];
   if (!allowed.includes(language)) {
@@ -6245,6 +6281,7 @@ async function runPlaygroundCode(language, code, stdin) {
   // nothing is sent to an external code-execution service.
   const progress = beginRunProgress(execution, 'program');
   const start = performance.now();
+  preparedAt[language === 'c' ? 'cpp' : language] = Date.now();   // the run itself prepares it
   try {
     const { data } = await progress.stream('/api/sandbox/run', {
       language, code, stdin, filename: S.activeFile || ''
@@ -6757,6 +6794,11 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('sb-pos').textContent = `Ln ${c.line + 1}, Col ${c.ch + 1}`;
   });
 
+  // The first edit of a program gets its language ready while the person is still typing.
+  editor.on('change', (cm, change) => {
+    if (/^(\+|\*|paste)/.test(change.origin || '')) prepareRuntime(getWorkspaceLanguage());
+  });
+
   // Track workspace changes and persist to the selected local folder when one
   // is connected. The browser-storage fallback remains available elsewhere.
   editor.on('change', () => {
@@ -6785,8 +6827,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Load backend metrics & explorer data
   loadFiles();
-  loadCollections();
-  loadSnippets();
+  if (S.view === 'ide') loadExplorerData();   // otherwise when the workspace is first shown (views.js)
   recordLaunch();
 
   // Setup Global Keyboard Shortcuts

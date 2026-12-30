@@ -64,8 +64,8 @@ ADAPTIVE_RULES = frozenset({"execution.run", "playground.query", "exam.run", "ex
 
 #: Rules that only protect capacity: when the platform cluster fails, callers go on without them. The others guard
 #: accounts and mailboxes (sign-in, sign-up, codes, passwords, e-mails) and refuse until attempts can be counted.
-CAPACITY_RULES = ADAPTIVE_RULES | {"analytics.write", "jobs.poll", "media.upload", "meeting.create", "meeting.event",
-                                   "proctoring.report", "room_ids.lookup", "room_ids.reserve"}
+CAPACITY_RULES = ADAPTIVE_RULES | {"analytics.write", "execution.warmup", "jobs.poll", "media.upload", "meeting.create",
+                                   "meeting.event", "proctoring.report", "room_ids.lookup", "room_ids.reserve"}
 
 #: Every service, in no particular order (the loader sorts by dependency).
 DEFAULT_SERVICES: tuple[str, ...] = (

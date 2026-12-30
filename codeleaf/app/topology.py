@@ -122,14 +122,17 @@ def backend_routing() -> dict[str, Any]:
 
 def backend_environment(project: Project) -> dict[str, str]:
     """Defaults the project's entry file sets (the Vercel project's own variables still win)."""
-    env = {"CODELEAF_PROJECT": project.key}
+    # No runtime is prepared at start: most cold starts never run code, and preparing Python, Clang and a JVM
+    # costs several seconds of CPU. A language is prepared when it is about to be used (the first run, the first
+    # edit of a program in the workspace, the start of an exam that needs it).
+    env = {"CODELEAF_PROJECT": project.key, "CODELEAF_PREWARM": "0"}
     if not project.runs_code:
-        env.update(CODELEAF_RUN_JOBS="0", CODELEAF_PREWARM="0")
+        env["CODELEAF_RUN_JOBS"] = "0"
     return env
 
 
 #: Requirements only the code runner imports (lazily); projects that never run code leave them out.
-CODE_RUNTIME_PACKAGES = ("wasmtime", "quickjs")
+CODE_RUNTIME_PACKAGES = ("wasmtime", "quickjs", "backports.zstd")
 #: Compares with the commit of the project's last successful deployment (Vercel sets it), so a push of several
 #: commits or a retry after a failed build is judged on everything since then. A commit missing from the
 #: clone makes git fail, and any status but 0 builds. A redeploy of the commit already deployed (to pick up

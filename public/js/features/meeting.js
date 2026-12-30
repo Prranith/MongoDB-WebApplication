@@ -652,8 +652,18 @@ const MeetingRoom = (() => {
   }
 
   // ─── Roster, host role and heartbeat ───────────────────────────────────
+  // People come, go and end the meeting over the links between the browsers. The server's list settles what a
+  // link could not tell, so it is read often only while someone is still connecting.
+  const SETTLED_STATUS_MS = 10000;
+  let statusAskedAt = 0;
+  function pollWhenNeeded() {
+    const connecting = Object.values(people).some((person) => person.link !== "ok" && person.link !== "failed");
+    if (connecting || Date.now() - statusAskedAt >= SETTLED_STATUS_MS) pollStatus();
+  }
+
   async function pollStatus(first) {
     if (!state.inCall) return;
+    statusAskedAt = Date.now();
     const room = state.roomId;
     let data;
     try {
@@ -690,7 +700,9 @@ const MeetingRoom = (() => {
     render();
   }
 
-  // Joining again with the same peer ID keeps this participant on the roster.
+  // Joining again with the same peer ID keeps this participant on the roster. The server drops one it has not
+  // heard from for 60 s (MEETING_STALE_PEER_SECONDS), so one lost request is harmless.
+  const PRESENCE_MS = 25000;
   async function heartbeat() {
     if (!state.inCall) return;
     rememberActiveCall();
@@ -704,7 +716,7 @@ const MeetingRoom = (() => {
   function startTimers() {
     stopTimers();
     timers = [
-      setInterval(pollStatus, 4000), setInterval(heartbeat, 15000), setInterval(superviseLinks, 2000),
+      setInterval(pollWhenNeeded, 4000), setInterval(heartbeat, PRESENCE_MS), setInterval(superviseLinks, 2000),
       setInterval(watchVoices, 120), setInterval(measureLinks, 3000), setInterval(showTime, 1000),
     ];
     showTime();

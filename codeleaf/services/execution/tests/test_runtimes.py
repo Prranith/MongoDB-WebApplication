@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import os
 import shutil
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -87,3 +90,75 @@ def test_java_on_a_warm_jvm(executor) -> None:
     exited = run(executor, Language.JAVA,
                  'public class Main { public static void main(String[] a) { System.out.print("x"); System.exit(3); }}')
     assert exited[0].exit_code == 3 and exited[0].stdout == "x"
+
+
+@needs_wasm
+def test_the_epoch_clock_stands_still_between_runs(tmp_path) -> None:
+    """An idle server must not wake up 100 times a second for programs it is not running."""
+    from codeleaf.services.execution.infrastructure.sandbox import wasi
+    from codeleaf.services.execution.infrastructure.sandbox.paths import RuntimePaths
+
+    engine = wasi.WasiEngine(RuntimePaths(RUNTIMES, tmp_path))
+    spin = engine.compile(b"\x00asm\x01\x00\x00\x00\x01\x04\x01\x60\x00\x00\x03\x02\x01\x00\x05\x03\x01\x00\x01"
+                          b"\x07\x13\x02\x06memory\x02\x00\x06_start\x00\x00"
+                          b"\x0a\x09\x01\x07\x00\x03\x40\x0c\x00\x0b\x0b")
+    ticks = []
+
+    class Counting:
+        def increment_epoch(self) -> None:
+            ticks.append(1)
+            real.increment_epoch()
+
+    real = engine.engine()
+    engine._stop.set()                      # replace the ticker with one that counts
+    with engine._active:
+        engine._active.notify_all()
+    time.sleep(0.1)
+    engine._stop = threading.Event()
+    threading.Thread(target=engine._tick, args=(Counting(),), daemon=True).start()
+    try:
+        time.sleep(0.3)
+        assert not ticks
+        for _ in range(2):                  # it starts again for every run, and still stops a program on time
+            result = engine.run(spin, ["spin"], timeout=0.3)
+            assert result.timed_out and 0.2 < result.duration < 3
+        time.sleep(0.05)
+        after = len(ticks)
+        time.sleep(0.3)
+        assert after >= 40 and len(ticks) - after <= 1
+    finally:
+        engine.close()
+
+
+@needs_wasm
+@pytest.mark.parametrize("suffix", [".cwasm.zst", ".cwasm.gz"])
+def test_a_packed_module_is_unpacked_instead_of_compiled(tmp_path, suffix: str) -> None:
+    from codeleaf.services.execution.infrastructure.sandbox import modules, wasi
+    from codeleaf.services.execution.infrastructure.sandbox.paths import RuntimePaths
+
+    source = tmp_path / "tiny.wasm"
+    source.write_bytes(b"\x00asm\x01\x00\x00\x00")
+    paths = RuntimePaths(tmp_path / "runtimes", tmp_path / "cache")
+    paths.precompiled_dir.mkdir(parents=True)
+    engine = wasi.WasiEngine(paths)
+    blob = engine.compile(source.read_bytes()).serialize()
+    if suffix.endswith("zst"):
+        zstd = pytest.importorskip("backports.zstd")
+        parameter = zstd.CompressionParameter
+        blob = zstd.compress(blob, options={parameter.compression_level: 19,
+                                            parameter.window_log: modules.ZSTD_WINDOW_LOG,
+                                            parameter.enable_long_distance_matching: 1})
+    else:
+        blob = gzip.compress(blob)
+    key = modules.artifact_key("tiny", source, paths.precompiled_dir)
+    (paths.precompiled_dir / f"{key}{suffix}").write_bytes(blob)
+    store = modules.ModuleStore(engine, paths)
+
+    def compile_instead() -> bytes:
+        raise AssertionError("the shipped module was not used")
+
+    try:
+        assert store.has_precompiled("tiny", source)
+        assert store.load("tiny", source, compile_instead, wait=30) is not None
+    finally:
+        engine.close()

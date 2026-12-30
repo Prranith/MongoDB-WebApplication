@@ -27,6 +27,15 @@ from codeleaf.common.security import Principal, PrincipalResolver
 TEST_ORIGIN = "http://testserver"
 
 
+def all_routes(app: Any) -> list[Any]:
+    """Every route of ``app``. Newer FastAPI versions keep an included router as one entry of ``app.routes``."""
+    found = []
+    for route in app.routes:
+        nested = getattr(route, "original_router", None)
+        found += all_routes(nested) if nested is not None else [route]
+    return found
+
+
 class StaticPrincipalResolver:
     """Resolves session tokens from a dict. Lets tests act as any user
     without the identity service."""

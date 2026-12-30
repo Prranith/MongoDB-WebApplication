@@ -129,6 +129,7 @@ CLASSIC_ROUTES: dict[str, str] = {
     "POST /api/v1/assistant/turns": "/api/ai/chat",
     "POST /api/v1/assistant/reviews": "/api/ai/editor-assist",
     "POST /api/v1/executions": "/api/sandbox/run",
+    "POST /api/v1/executions/warmup": "/api/sandbox/warmup",
     "GET /api/v1/executions/health": "/api/sandbox/health",
     "GET /api/v1/jobs/{job_id}": "/api/jobs/<job_id>",
     "POST /api/v1/mongo/queries": "/api/query",

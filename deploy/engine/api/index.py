@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("CODELEAF_PROJECT", "engine")
+os.environ.setdefault("CODELEAF_PREWARM", "0")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from codeleaf.app import create_app  # noqa: E402

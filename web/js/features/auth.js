@@ -73,14 +73,20 @@ const Auth = (() => {
     input.parentNode.appendChild(note);
   }
 
+  // 1,400 names, needed by the sign-up form and the profile only: read when one of them opens, once.
+  let collegesRequested = false;
   async function loadCollegeDirectory() {
+    if (collegesRequested) return;
+    collegesRequested = true;
     try {
       const response = await fetch('/api/auth/colleges', { credentials: 'same-origin', cache: 'no-store' });
       const data = await response.json();
       collegeDirectory = Array.isArray(data.colleges) ? data.colleges : [];
       refreshCollegeFields();
       if (state.user) setCollegeValue('profile', state.user.college || '');
+      if (document.activeElement === $('auth-college')) openColleges();
     } catch (_) { /* The text input remains available if the directory is unavailable. */ }
+    if (!collegeDirectory.length) collegesRequested = false;
   }
 
   // Sign-in window ---------------------------------------------------------------------------
@@ -313,6 +319,7 @@ const Auth = (() => {
     renderCode();
     renderRules();
     renderWaits();
+    if (next === 'signup') loadCollegeDirectory();
   }
 
   /** Switch view for a click: the first empty field takes the focus. */
@@ -679,6 +686,7 @@ const Auth = (() => {
     if ($('profile-display-bio')) $('profile-display-bio').textContent = state.user.bio || 'Build your CodeLeaf identity.';
     $('profile-email').value = state.user.email || '';
     setCollegeValue('profile', state.user.college || '');
+    loadCollegeDirectory();
     $('profile-bio').value = state.user.bio || '';
     $('profile-phone').value = state.user.phone || '';
     window.__profilePreferences = { emailNotifications: state.user.preferences?.emailNotifications !== false, assessmentReminders: state.user.preferences?.assessmentReminders !== false, profileVisibility: state.user.preferences?.profileVisibility || 'members' };
@@ -983,7 +991,6 @@ const Auth = (() => {
       ensurePrivatePhoneNote();
       ensureDeleteAccountButton();
       refreshCollegeFields();
-      loadCollegeDirectory();
       const sidebarSearch = document.querySelector('.profile-discover .profile-search-input');
       if (sidebarSearch && !sidebarSearch.querySelector('.profile-search-clear')) {
         const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'profile-search-clear'; clear.textContent = 'Clear'; clear.onclick = clearProfileSearch; sidebarSearch.appendChild(clear);

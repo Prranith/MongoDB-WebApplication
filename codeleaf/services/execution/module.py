@@ -15,7 +15,7 @@ from codeleaf.common.kernel import ServiceContext, ServiceModule
 from codeleaf.common.ratelimit import RateRule
 from codeleaf.contracts.execution import CodeExecutor
 from codeleaf.contracts.jobs import JobHandlerRegistry, JobQueue
-from codeleaf.services.execution.api.router import RATE_RULE, build_router
+from codeleaf.services.execution.api.router import RATE_RULE, WARMUP_RULE, build_router
 from codeleaf.services.execution.application.executor import ExecutionPolicy, SandboxExecutor
 from codeleaf.services.execution.application.health import HealthService
 from codeleaf.services.execution.application.prechecks import DEFAULT_PRECHECKS
@@ -51,6 +51,7 @@ class Module(ServiceModule):
                                      cache=TTLCache(config.health_cache_seconds, max_entries=64, clock=ctx.clock),
                                      is_linux=sys.platform == "linux")
         ctx.rate_limiter.define(RATE_RULE, RateRule(burst=5, every=6, description="Playground code runs"))
+        ctx.rate_limiter.define(WARMUP_RULE, RateRule(burst=5, every=20, description="Playground runtime warm-ups"))
 
     def routers(self, ctx: ServiceContext):
         return [build_router(self._runs, self._executor, self._health, ctx.rate_limiter)]

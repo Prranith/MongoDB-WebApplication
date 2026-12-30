@@ -245,3 +245,25 @@ def test_config_reads_every_setting() -> None:
     defaults = ExecutionConfig.from_env(Env({}))
     assert defaults.enabled and defaults.clang_warmup_wait is None and defaults.limits.output_limit == 1 << 20
     assert defaults.runtime_dir.name == "runtimes" and defaults.cache_dir.name == "codeleaf-runtimes"
+
+
+# POST /executions/warmup ----------------------------------------------------------
+def test_warmup_prepares_only_the_language_asked_for(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[Language] = []
+    executor = harness.container.resolve(CodeExecutor)
+    monkeypatch.setattr(executor, "wait_ready", lambda languages, timeout: asked.extend(languages) or list(languages))
+    answer = harness.client.post(f"{URL}/warmup", json={"language": "Python3"})
+    assert answer.json() == {"id": "python", "label": "Python", "ready": True}
+    assert asked == [Language.PYTHON]
+
+
+def test_warmup_without_the_runtime_is_not_an_error(harness: Harness) -> None:
+    answer = harness.client.post(f"{URL}/warmup", json={"language": "python"})
+    assert answer.status_code == 200 and answer.json()["ready"] is False
+
+
+def test_warmup_checks_the_language_and_is_rate_limited(queue: InlineJobQueue, tmp_path: Path) -> None:
+    harness = make(queue, tmp_path, settings={"rate_limits_enabled": True})
+    assert harness.client.post(f"{URL}/warmup", json={"language": "cobol"}).status_code == 422
+    answers = [harness.client.post(f"{URL}/warmup", json={"language": "js"}).status_code for _ in range(5)]
+    assert answers[0] == 200 and answers[-1] == 429

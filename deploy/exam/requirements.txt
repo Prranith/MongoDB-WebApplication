@@ -17,6 +17,8 @@ quickjs>=1.19.4
 # wasmtime runs the CPython and Clang WebAssembly runtimes in runtimes/.
 # Pinned: compiled-module caches are keyed by this version.
 wasmtime==51.0.0
+# Unpacks the compiled runtimes the build ships (built into Python from 3.14).
+backports.zstd>=1.0; python_version < "3.14"
 # Java runs on a real JDK bundled by scripts/precompile_runtimes.py. The
 # optional TeaVM fallback additionally needs: pip install --no-deps pythonmonkey==1.5.1
 

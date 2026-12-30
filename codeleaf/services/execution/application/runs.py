@@ -23,6 +23,14 @@ MAX_STDIN_BYTES = 64 * 1024
 MAX_FILENAME_LENGTH = 255
 
 
+def parse_language(name: str) -> Language:
+    try:
+        return Language.parse(name)
+    except ValueError as exc:
+        raise ValidationFailed(f"Unsupported language: {name}",
+                               details={"fields": [{"field": "language", "message": "Unsupported language"}]}) from exc
+
+
 @dataclass(frozen=True)
 class RunCommand:
     language: Language
@@ -32,12 +40,7 @@ class RunCommand:
 
     @classmethod
     def create(cls, language: str, source: str, stdin: str = "", filename: str = "") -> RunCommand:
-        try:
-            parsed = Language.parse(language)
-        except ValueError as exc:
-            raise ValidationFailed(f"Unsupported language: {language}",
-                                   details={"fields": [{"field": "language", "message": "Unsupported language"}]}) \
-                from exc
+        parsed = parse_language(language)
         source, stdin = str(source or ""), str(stdin or "")
         if len(source.encode("utf-8")) > MAX_SOURCE_BYTES:
             raise PayloadTooLarge("Source code is larger than 256 KB")

@@ -76,6 +76,7 @@ from codeleaf.services.exam.application.stores import ExamStores
 from codeleaf.services.exam.application.submissions import GRADE_JOB, Submissions
 from codeleaf.services.exam.application.timer import ExamTimer, TimerWebhook
 from codeleaf.services.exam.application.violations import LedgerViolationCounter
+from codeleaf.services.exam.application.warmup import LiveExamWarmup
 from codeleaf.services.exam.config import ExamConfig
 from codeleaf.services.exam.domain.retention import RetentionPolicy
 from codeleaf.services.exam.infrastructure.mongo_stores import build_mongo_stores
@@ -192,7 +193,8 @@ def _build_services(ctx: ServiceContext, config: ExamConfig, stores: ExamStores,
                                 clock, core.events),
         paper=PaperEditor(stores.editor, stores.answer_keys, access, core.freezer, clock, core.media),
         removal=core.removal,
-        queries=ExamQueries(access, stores.answer_keys, core.media, clock),
+        queries=ExamQueries(access, stores.answer_keys, core.media, clock,
+                            LiveExamWarmup(container.lazy(CodeExecutor))),
         hosted=HostedExams(stores.catalog, core.lifecycle, clock),
         participation=Participation(stores.participants, stores.participant_writes, stores.seats, access, clock,
                                     retention, core.settlement, capacity=config.max_students),

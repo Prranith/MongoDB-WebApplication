@@ -86,6 +86,11 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('sb-pos').textContent = `Ln ${c.line + 1}, Col ${c.ch + 1}`;
   });
 
+  // The first edit of a program gets its language ready while the person is still typing.
+  editor.on('change', (cm, change) => {
+    if (/^(\+|\*|paste)/.test(change.origin || '')) prepareRuntime(getWorkspaceLanguage());
+  });
+
   // Track workspace changes and persist to the selected local folder when one
   // is connected. The browser-storage fallback remains available elsewhere.
   editor.on('change', () => {
@@ -114,8 +119,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Load backend metrics & explorer data
   loadFiles();
-  loadCollections();
-  loadSnippets();
+  if (S.view === 'ide') loadExplorerData();   // otherwise when the workspace is first shown (views.js)
   recordLaunch();
 
   // Setup Global Keyboard Shortcuts

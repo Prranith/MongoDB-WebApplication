@@ -15,6 +15,7 @@ structlog>=24.1.0
 # Built-in code execution (codeleaf/services/execution).
 # wasmtime runs the CPython and Clang WebAssembly runtimes in runtimes/.
 # Pinned: compiled-module caches are keyed by this version.
+# Unpacks the compiled runtimes the build ships (built into Python from 3.14).
 # Java runs on a real JDK bundled by scripts/precompile_runtimes.py. The
 # optional TeaVM fallback additionally needs: pip install --no-deps pythonmonkey==1.5.1
 

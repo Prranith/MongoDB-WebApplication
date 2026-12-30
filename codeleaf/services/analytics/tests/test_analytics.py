@@ -38,7 +38,9 @@ def test_repeat_visits_count_launches_but_one_visitor(harness: Harness) -> None:
 
 def test_visitor_stops_being_active_after_the_window(harness: Harness) -> None:
     harness.client.post("/api/v1/analytics/launches", json={"clientId": CLIENT})
-    harness.clock.advance(91)
+    harness.clock.advance(4 * 60 + 5)   # one heartbeat later: still here
+    assert harness.client.get("/api/v1/analytics/summary").json()["activeUsers"] == 1
+    harness.clock.advance(6 * 60)
 
     assert harness.client.get("/api/v1/analytics/summary").json()["activeUsers"] == 0
 

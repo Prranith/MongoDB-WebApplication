@@ -16,6 +16,7 @@ dependencies = [
     "structlog>=24.1.0",
     "quickjs>=1.19.4",
     "wasmtime==51.0.0",  # compiled-module caches are keyed by this version
+    'backports.zstd>=1.0; python_version < "3.14"',  # unpacks the compiled runtimes
 ]
 
 [tool.pytest.ini_options]

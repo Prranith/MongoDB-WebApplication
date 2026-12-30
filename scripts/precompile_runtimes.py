@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import importlib
 import json
-import lzma
 import os
 import platform
 import shutil
@@ -54,19 +54,39 @@ PORTABLE_DISABLE = [
 ]
 
 
-def ensure_wasmtime() -> None:
+ZSTD_PACKAGE = "backports.zstd>=1.0"  # keep equal to requirements.txt
+
+
+def ensure_packages() -> None:
+    """wasmtime and a zstd codec: a build container has only the standard library."""
+    missing = []
     try:
         import wasmtime  # noqa: F401
-        return
     except ImportError:
-        pass
+        missing.append(f"wasmtime=={WASMTIME_VERSION}")
+    if zstd_codec() is None:
+        missing.append(ZSTD_PACKAGE)
+    if not missing:
+        return
     target = Path(tempfile.gettempdir()) / "codeleaf-build-deps"
     subprocess.run(
         [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
-         "--target", str(target), f"wasmtime=={WASMTIME_VERSION}"],
+         "--target", str(target), *missing],
         check=True,
     )
     sys.path.insert(0, str(target))
+    importlib.invalidate_caches()
+
+
+def zstd_codec():
+    try:
+        from compression import zstd
+    except ImportError:
+        try:
+            from backports import zstd
+        except ImportError:
+            return None
+    return zstd
 
 
 # Written to runtimes/build-report.json for operators,
@@ -193,11 +213,11 @@ def main(selected: list[str]) -> int:
             report_sizes()
             return 0
     try:
-        ensure_wasmtime()
+        ensure_packages()
         sys.path.insert(0, str(ROOT))
         import wasmtime
         from codeleaf.services.execution.infrastructure.sandbox import wasi
-        from codeleaf.services.execution.infrastructure.sandbox.modules import artifact_key
+        from codeleaf.services.execution.infrastructure.sandbox.modules import ZSTD_WINDOW_LOG, artifact_key
         from codeleaf.services.execution.infrastructure.sandbox.paths import RuntimePaths
 
         paths = RuntimePaths.from_environ()
@@ -237,22 +257,25 @@ def main(selected: list[str]) -> int:
                 "clang": (clang_gz, lambda: gzip.decompress(clang_gz.read_bytes())),
                 "lld": (lld_gz, lambda: gzip.decompress(lld_gz.read_bytes())),
             }
-            # xz: clang's artifact is ~140 MB raw, ~36 MB packed (gzip: ~50 MB),
-            # which keeps the function under the size limit. The runtime unpacks
-            # it into /tmp once per instance (~2 s, in the background warm-up).
             from concurrent.futures import ThreadPoolExecutor
 
-            # Clang and wasm-ld use gzip: production showed xz unpacking them
-            # took ~40 s on a cold instance, gzip unpacks ~6x faster for 22 MB
-            # more. The small CPython module keeps xz.
-            fast = {"clang", "lld"}
+            # Each instance unpacks an artifact once, on its first run of the language, so the
+            # format matters twice. zstd -19 is a quarter smaller than gzip (clang + wasm-ld:
+            # 59 MB, not 77 MB) and unpacks in half the CPU; xz unpacks many times slower.
+            # The size decides how the function is packed: above 225 MB Vercel leaves the Python
+            # packages out of the bundle and every cold start downloads and installs them.
+            zstd = zstd_codec()
+            suffix = ".cwasm.zst" if zstd else ".cwasm.gz"
 
             def pack(name: str, blob: bytes, target: Path) -> str:
                 t = time.monotonic()
-                if name in fast:
-                    target.write_bytes(gzip.compress(blob, compresslevel=6))
+                if zstd:
+                    parameter = zstd.CompressionParameter
+                    target.write_bytes(zstd.compress(blob, options={
+                        parameter.compression_level: 19, parameter.window_log: ZSTD_WINDOW_LOG,
+                        parameter.enable_long_distance_matching: 1}))
                 else:
-                    target.write_bytes(lzma.compress(blob, preset=6))
+                    target.write_bytes(gzip.compress(blob, compresslevel=6))
                 return f"[precompile] {name}: {target.name} ({target.stat().st_size / (1 << 20):.1f} MB, {time.monotonic() - t:.0f}s)"
 
             with ThreadPoolExecutor(max_workers=3) as pool:
@@ -262,7 +285,7 @@ def main(selected: list[str]) -> int:
                     t = time.monotonic()
                     blob = wasmtime.Module(engine, read()).serialize()
                     print(f"[precompile] {name}: compiled {len(blob) >> 20} MB in {time.monotonic() - t:.1f}s")
-                    target = out_dir / f"{artifact_key(name, source, paths.precompiled_dir)}.cwasm.{'gz' if name in fast else 'xz'}"
+                    target = out_dir / f"{artifact_key(name, source, paths.precompiled_dir)}{suffix}"
                     futures.append(pool.submit(pack, name, blob, target))
                 for future in futures:
                     print(future.result())
@@ -290,7 +313,7 @@ def drop_wasm_sources() -> None:
     if os.getenv("VERCEL") != "1":
         return
     sys.path.insert(0, str(ROOT))
-    from codeleaf.services.execution.infrastructure.sandbox.modules import artifact_key
+    from codeleaf.services.execution.infrastructure.sandbox.modules import ARTIFACT_SUFFIXES, artifact_key
     from codeleaf.services.execution.infrastructure.sandbox.paths import RuntimePaths
 
     paths = RuntimePaths.from_environ()
@@ -301,7 +324,7 @@ def drop_wasm_sources() -> None:
         if not source.is_file():
             continue
         key = artifact_key(name, source, out_dir)
-        if any((out_dir / f"{key}{suffix}").is_file() for suffix in (".cwasm.gz", ".cwasm.xz", ".cwasm")):
+        if any((out_dir / f"{key}{suffix}").is_file() for suffix in ARTIFACT_SUFFIXES):
             manifest[name] = key
     if os.getenv("CODELEAF_KEEP_WASM_SOURCES") == "1" or set(manifest) != set(sources):
         return
