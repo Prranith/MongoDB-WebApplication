@@ -40,6 +40,7 @@ class SettingsIn(ApiModel):
     max_fullscreen_exits: int | float | str | None = None
     max_copy_paste_attempts: int | float | str | None = None
     reveal_hidden_failures: bool | None = None
+    strict_proctoring: bool | None = None
 
     def changes(self) -> dict[str, Any]:
         return self.model_dump(exclude_none=True)

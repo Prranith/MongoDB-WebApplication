@@ -31,7 +31,7 @@ def settings_view(settings: ExamSettings) -> dict[str, Any]:
             "fullscreenRequired": settings.fullscreen_required, "blockCopyPaste": settings.block_copy_paste,
             "maxFullscreenExits": settings.max_fullscreen_exits,
             "maxCopyPasteAttempts": settings.max_copy_paste_attempts,
-            "revealHiddenFailures": settings.reveal_hidden_failures}
+            "revealHiddenFailures": settings.reveal_hidden_failures, "strictProctoring": settings.strict_proctoring}
 
 
 def dataset_view(meta: DatasetMeta) -> dict[str, Any]:
@@ -146,7 +146,8 @@ def violation_view(counts: ViolationCounts) -> dict[str, Any]:
     return {"fullscreenExits": counts.fullscreen_exits, "copyPasteAttempts": counts.copy_paste_attempts,
             "lastFlaggedAt": iso(counts.last_flagged_at),
             "lastFullscreenExitAt": iso(counts.last_fullscreen_exit_at),
-            "lastCopyPasteAt": iso(counts.last_copy_paste_at)}
+            "lastCopyPasteAt": iso(counts.last_copy_paste_at),
+            **({"strict": dict(counts.strict)} if counts.strict else {})}
 
 
 def leaderboard_row(row: RankedParticipant, violations: ViolationCounts | None = None) -> dict[str, Any]:

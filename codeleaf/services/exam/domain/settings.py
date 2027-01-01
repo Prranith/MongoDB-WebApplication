@@ -16,7 +16,7 @@ _NUMBER_RANGES: dict[str, tuple[int, int, int]] = {
     "max_fullscreen_exits": (1, 20, 5),
     "max_copy_paste_attempts": (1, 50, 3),
 }
-_FLAGS = ("timed", "fullscreen_required", "block_copy_paste", "reveal_hidden_failures")
+_FLAGS = ("timed", "fullscreen_required", "block_copy_paste", "strict_proctoring", "reveal_hidden_failures")
 
 #: The server reads these fresh on every use, so they may change during the exam.
 LIVE_EDITABLE = frozenset({"max_fullscreen_exits", "max_copy_paste_attempts", "reveal_hidden_failures"})
@@ -31,6 +31,7 @@ class ExamSettings:
     max_fullscreen_exits: int = 5
     max_copy_paste_attempts: int = 3
     reveal_hidden_failures: bool = False
+    strict_proctoring: bool = False   # one tab switch, screenshot or window over the exam removes the student
 
     @classmethod
     def create(cls, values: Mapping[str, Any] | None = None) -> ExamSettings:
@@ -50,7 +51,10 @@ class ExamSettings:
                 updates[name] = bool(value)
             else:
                 updates[name] = _clamp_number(name, value)
-        return replace(self, **updates)
+        changed = replace(self, **updates)
+        if changed.strict_proctoring:  # strict rules only work in fullscreen and without the clipboard
+            changed = replace(changed, fullscreen_required=True, block_copy_paste=True)
+        return changed
 
     def apply(self, changes: Mapping[str, Any], status: ExamStatus) -> ExamSettings:
         """Apply a mentor's edit, enforcing what may change in ``status``."""
@@ -60,7 +64,7 @@ class ExamSettings:
         if status is ExamStatus.LIVE:
             frozen = sorted(requested - LIVE_EDITABLE)
             if frozen:
-                raise ValidationFailed("The time limit and the fullscreen and copy-paste switches cannot change once "
+                raise ValidationFailed("The time limit and the proctoring switches cannot change once "
                                        "the exam has started", details={"fields": frozen})
         return self.changed(changes)
 

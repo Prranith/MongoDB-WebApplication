@@ -182,7 +182,7 @@ def room_totals(everyone: list[Participant], counts: dict[str, Any]) -> dict[str
         "answered": sum(p.standing.answered for p in everyone),
         "finished": sum(1 for p in everyone if p.finished),
         "removed": sum(1 for p in everyone if p.removed is not None),
-        "flagged": sum(1 for p in everyone if exits(p) + pastes(p) > 0),
+        "flagged": sum(1 for p in everyone if p.student_id in counts and counts[p.student_id].total > 0),
         "fullscreenExits": sum(exits(p) for p in everyone),
         "copyPasteAttempts": sum(pastes(p) for p in everyone),
         "averageScore": round(sum(p.visible_score for p in everyone) / len(everyone), 2) if everyone else None,

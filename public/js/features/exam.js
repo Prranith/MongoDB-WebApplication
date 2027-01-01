@@ -604,6 +604,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       duration: parseInt(meta.duration, 10) || 60,
       fullscreenMode: flag(meta.fullscreenMode),
       blockCopyPaste: flag(meta.blockCopyPaste),
+      strictProctoring: flag(meta.strictProctoring),
       maxFullscreenExits: parseInt(meta.maxFullscreenExits, 10) || 5,
       maxCopyPasteAttempts: parseInt(meta.maxCopyPasteAttempts, 10) || 3,
       status: meta.status || 'waiting',
@@ -805,7 +806,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   // The form is kept for this tab, so signing in, going back or a reload loses nothing.
   const CREATE_DRAFT_KEY = 'codeleaf.exam.createDraft';
   const CREATE_FIELDS = ['mentor-title', 'mentor-schedule-at', 'mentor-duration', 'mentor-max-exits', 'mentor-max-copypaste'];
-  const CREATE_SWITCHES = ['mentor-schedule-toggle', 'mentor-timed-toggle', 'mentor-fullscreen-toggle', 'mentor-block-copypaste-toggle'];
+  const CREATE_SWITCHES = ['mentor-schedule-toggle', 'mentor-timed-toggle', 'mentor-fullscreen-toggle', 'mentor-block-copypaste-toggle', 'mentor-strict-toggle'];
   const signedInUserId = () => String((window.Auth && Auth.user && Auth.user.id) || '');
   let createDraftOwner = '';
   let createDraftRestored = false;
@@ -860,6 +861,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     mentor.toggleTimed(el('mentor-timed-toggle').checked);
     mentor.toggleFullscreenRule(el('mentor-fullscreen-toggle').checked);
     mentor.toggleCopyPasteRule(el('mentor-block-copypaste-toggle').checked);
+    mentor.toggleStrictRule(el('mentor-strict-toggle').checked);
     const paper = state.mentor.pendingPaper;
     const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     el('mentor-paper-loaded').hidden = !paper;
@@ -909,7 +911,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return (days ? `${days}d ` : '') + parts.map(value => String(value).padStart(2, '0')).join(':');
   }
 
-  function showExamToast(message) {
+  function showExamToast(message, shownMs = 3200) {
     let toast = el('exam-resume-toast');
     if (!toast) {
       toast = document.createElement('div');
@@ -921,7 +923,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     toast.textContent = message;
     toast.classList.add('is-visible');
     clearTimeout(toast._hideTimer);
-    toast._hideTimer = setTimeout(() => toast.classList.remove('is-visible'), 3200);
+    toast._hideTimer = setTimeout(() => toast.classList.remove('is-visible'), shownMs);
   }
 
   function hideAllExam() {
@@ -1255,6 +1257,15 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return rollCollator.compare(ra, rb);
   }
 
+  // What strict proctoring counts, in words. The keys are the server's violation kinds.
+  const STRICT_LABELS = { tab_switch: 'Switched tab or window', screenshot: 'Took a screenshot', focus_lost: 'Window or overlay over the exam',
+    screen_share_stopped: 'Stopped sharing the screen', extra_display: 'Connected another display' };
+  // How the server explains a strict block (services/proctoring/domain/model.py, STRICT_RULES).
+  const STRICT_REASONS = /^(Switched to another tab|Took a screenshot|Another window or overlay|Stopped sharing|Connected another display)/;
+  const strictTotal = counts => Object.values(counts || {}).reduce((sum, count) => sum + Number(count || 0), 0);
+  const strictText = counts => Object.keys(counts || {}).filter(kind => STRICT_LABELS[kind])
+    .map(kind => `${STRICT_LABELS[kind]}${counts[kind] > 1 ? ` (${Number(counts[kind])})` : ''}`).join(', ');
+
   function renderParticipants(participants, bodyId, countId, totalCount) {
     const body = el(bodyId);
     const countEl = el(countId);
@@ -1284,10 +1295,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         ${isMentor ? `
           <div style="display:flex; gap:6px; width:100%; justify-content:flex-end; margin-top:4px;">
             <button class="phbtn" style="width:auto;height:auto;color:${(p.fullscreenExits || p.copyPasteAttempts) ? '#f59e0b' : '#858585'};padding:3px 7px;border:1px solid ${(p.fullscreenExits || p.copyPasteAttempts) ? 'rgba(245,158,11,0.3)' : 'var(--border)'};border-radius:4px;background:rgba(245,158,11,0.05);font-size:11px;display:flex;align-items:center;gap:3px;cursor:pointer"
-              onclick="ExamPortal.mentor.showFlaggedDetails('${p.name.replace(/'/g, "\\'")}', ${p.fullscreenExits || 0}, ${p.copyPasteAttempts || 0}, ${p.lastFlaggedAt || 0})"
+              onclick="ExamPortal.mentor.showFlaggedDetails('${p.name.replace(/'/g, "\\'")}', ${p.fullscreenExits || 0}, ${p.copyPasteAttempts || 0}, ${p.lastFlaggedAt || 0}, '${p.studentId}', '${strictText(p.strictViolations)}')"
               title="View proctoring logs">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-              Flags: ${(p.fullscreenExits || 0) + (p.copyPasteAttempts || 0)}
+              Flags: ${(p.fullscreenExits || 0) + (p.copyPasteAttempts || 0) + strictTotal(p.strictViolations)}
             </button>
             
             <button class="phbtn" style="width:auto;height:auto;color:#ff4d4d;padding:3px 7px;border:1px solid rgba(255,77,77,0.3);border-radius:4px;background:rgba(255,77,77,0.1);font-size:11px;display:flex;align-items:center;gap:3px;cursor:pointer"
@@ -1357,6 +1368,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     state.student.fullscreenMode = false;
     state.student.fullscreenActive = false;
     state.student.blockCopyPaste = false;
+    state.student.strict = false;
+    state.student.strictStopped = false;
+    ExamGuard.release();
     state.student.maxFullscreenExits = null;
     state.student.fullscreenExitCount = 0;
     state.student.status = {};
@@ -1566,12 +1580,24 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       mentor._toggleLimit('mentor-max-copypaste', 'mentor-max-copypaste-field', checked);
     },
 
+    // Strict proctoring needs the other two rules, so they stay on with it.
+    toggleStrictRule(checked) {
+      el('mentor-strict-field').classList.toggle('is-off', !checked);
+      [['mentor-fullscreen-toggle', 'toggleFullscreenRule'], ['mentor-block-copypaste-toggle', 'toggleCopyPasteRule']].forEach(([id, show]) => {
+        el(id).disabled = checked;
+        if (checked && !el(id).checked) {
+          el(id).checked = true;
+          mentor[show](true);
+        }
+      });
+    },
+
     _toggleLimit(inputId, fieldId, checked) {
       el(fieldId).classList.toggle('is-off', !checked);
       if (!checked) setFieldError(inputId, '');
     },
 
-    showFlaggedDetails(studentName, fullscreenExits, copyPasteAttempts, lastFlaggedAt) {
+    showFlaggedDetails(studentName, fullscreenExits, copyPasteAttempts, lastFlaggedAt, studentId = '', strict = '') {
       const timeStr = lastFlaggedAt ? new Date(lastFlaggedAt * 1000).toLocaleString() : 'Never';
       const modal = el('exam-warning-modal');
       const title = el('warning-modal-title');
@@ -1585,8 +1611,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           <div class="exam-proctor-metric"><span>Fullscreen exits</span><strong>${Number(fullscreenExits) || 0}</strong></div>
           <div class="exam-proctor-metric"><span>Copy / paste attempts</span><strong>${Number(copyPasteAttempts) || 0}</strong></div>
         </div>
+        ${strict ? `<div class="exam-proctor-last-flag"><span>Blocked for</span><strong>${escapeExamHtml(strict)}</strong></div>` : ''}
         <div class="exam-proctor-last-flag"><span>Last flagged event</span><strong>${escapeExamHtml(timeStr)}</strong></div>
+        ${strict ? '<div class="exam-proctor-shots" id="exam-proctor-shots">Loading the screenshots…</div>' : ''}
       `;
+      if (strict) mentor._showEvidence(studentId);
       btn.onclick = () => modal.classList.remove('open');
       modal.classList.add('exam-proctor-log-modal');
       modal.classList.add('open');
@@ -1595,6 +1624,33 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         btn.style.cssText = '';
         btn.textContent = 'Close Log';
       }
+    },
+
+    // The pictures the student's browser sent. They arrive a few seconds after the block, so an empty list is asked again.
+    async _showEvidence(studentId, tries = 5) {
+      const box = el('exam-proctor-shots');
+      if (!box) return;
+      const room = String(state.mentor.roomId || '').replace(/\D/g, '');
+      const res = await apiCall(`/api/v1/proctoring/exams/${room}/participants/${encodeURIComponent(studentId)}/evidence`);
+      if (!box.isConnected) return;
+      const items = (res && res.items) || [];
+      if (items.length) {
+        box.innerHTML = items.map(item => `<a href="${esc(item.url)}" target="_blank" rel="noopener"><img src="${esc(item.url)}" alt="The student's screen"/><span>${esc(new Date(item.createdAt).toLocaleTimeString())}</span></a>`).join('');
+        return;
+      }
+      box.textContent = !res || !res.items ? 'The screenshots could not be loaded.' : 'No screenshot has arrived. The student may have closed the browser or stopped the share.';
+      if (tries > 1) setTimeout(() => mentor._showEvidence(studentId, tries - 1), 3000);
+    },
+
+    // Tells the mentor about each student strict proctoring blocks while the dashboard is open.
+    _announceBlocked(res) {
+      const kicked = res.kicked || {};
+      const known = state.mentor.knownKicked;
+      state.mentor.knownKicked = { roomId: state.mentor.roomId, ids: new Set(Object.keys(kicked)) };
+      if (!known || known.roomId !== state.mentor.roomId) return;
+      const fresh = (res.participants || []).filter(p => p.strictViolations && kicked[p.studentId] && !known.ids.has(p.studentId));
+      if (fresh.length === 1) showExamToast(`${fresh[0].name} was blocked. ${kicked[fresh[0].studentId]} See Removed.`, 9000);
+      else if (fresh.length) showExamToast(`${fresh.length} students were blocked by strict proctoring. See Removed.`, 9000);
     },
 
     async createRoom() {
@@ -1612,6 +1668,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const duration = parseInt(el('mentor-duration').value) || 60;
       const fullscreenMode = el('mentor-fullscreen-toggle').checked;
       const blockCopyPaste = el('mentor-block-copypaste-toggle').checked;
+      const strictProctoring = el('mentor-strict-toggle').checked;
       const maxFullscreenExits = parseInt(el('mentor-max-exits').value) || 5;
       const maxCopyPasteAttempts = Math.max(1, Math.min(parseInt(el('mentor-max-copypaste').value) || 3, 50));
       const mentorId = state.mentor.mentorId || genId();
@@ -1623,7 +1680,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
       const payload = {
         title, mentorId, timed, duration, roomId, roomIdToken: token, scheduledStartAt,
-        fullscreenMode, blockCopyPaste, maxFullscreenExits, maxCopyPasteAttempts
+        fullscreenMode, blockCopyPaste, strictProctoring, maxFullscreenExits, maxCopyPasteAttempts
       };
       let res = await apiCall('/api/exam/room/create', 'POST', payload);
       if (res.status !== 'ok' && roomId && /reservation|already in use/i.test(String(res.error || ''))) {
@@ -1644,6 +1701,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         state.mentor.duration = duration;
         state.mentor.fullscreenMode = fullscreenMode;
         state.mentor.blockCopyPaste = blockCopyPaste;
+        state.mentor.strictProctoring = strictProctoring;
         state.mentor.maxFullscreenExits = maxFullscreenExits;
         state.mentor.maxCopyPasteAttempts = maxCopyPasteAttempts;
         state.mentor.status = 'waiting';
@@ -1702,6 +1760,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         el('mentor-max-exits').value = parseInt(paper.maxFullscreenExits) || 5;
         el('mentor-block-copypaste-toggle').checked = on(paper.blockCopyPaste);
         el('mentor-max-copypaste').value = parseInt(paper.maxCopyPasteAttempts) || 3;
+        el('mentor-strict-toggle').checked = on(paper.strictProctoring);
         syncCreateForm();
         CREATE_FIELDS.forEach(checkCreateField);
         saveCreateDraft();
@@ -1957,6 +2016,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         duration: parseInt(meta.duration, 10) || 60,
         fullscreenMode: on(meta.fullscreenMode),
         blockCopyPaste: on(meta.blockCopyPaste),
+        strictProctoring: on(meta.strictProctoring),
         maxFullscreenExits: parseInt(meta.maxFullscreenExits, 10) || 5,
         maxCopyPasteAttempts: parseInt(meta.maxCopyPasteAttempts, 10) || 3,
         revealHiddenFailures: on(meta.revealHiddenFailures),
@@ -2117,14 +2177,15 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       el('set-fs-max').value = m.maxFullscreenExits || 5;
       el('set-cp').checked = !!m.blockCopyPaste;
       el('set-cp-max').value = m.maxCopyPasteAttempts || 3;
+      el('set-strict').checked = !!m.strictProctoring;
       el('set-reveal').checked = !!m.revealHiddenFailures;
       const at = Number(m.scheduledStartAt || 0);
       el(at ? 'set-start-scheduled' : 'set-start-manual').checked = true;
       el('set-start-at').min = toLocalInput(earliestStart());
       el('set-start-at').value = toLocalInput(at ? new Date(at * 1000) : earliestStart());
-      ['set-timed', 'set-duration', 'set-fs', 'set-cp'].forEach(id => { el(id).disabled = live; });
+      ['set-timed', 'set-duration', 'set-fs', 'set-cp', 'set-strict'].forEach(id => { el(id).disabled = live; });
       el('set-start-section').style.display = live ? 'none' : '';
-      el('exam-settings-lock').textContent = live ? 'Time limit, fullscreen and copy & paste are locked while the exam runs.' : '';
+      el('exam-settings-lock').textContent = live ? 'Time limit, fullscreen, copy & paste and strict proctoring are locked while the exam runs.' : '';
       el('exam-settings-err').style.display = 'none';
       pop.hidden = false;
       if (el('exam-settings-scrim')) el('exam-settings-scrim').hidden = false;
@@ -2153,6 +2214,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     _settingsRefresh() {
       const show = (id, on) => { const node = el(id); if (node) node.style.display = on ? '' : 'none'; };
       const scheduled = el('set-start-scheduled').checked;
+      const strict = el('set-strict').checked;   // it needs the other two rules
+      if (strict) el('set-fs').checked = el('set-cp').checked = true;
+      ['set-fs', 'set-cp'].forEach(id => { el(id).disabled = strict || state.mentor.status === 'live'; });
       show('set-duration-wrap', el('set-timed').checked);
       show('set-fs-wrap', el('set-fs').checked);
       show('set-cp-wrap', el('set-cp').checked);
@@ -2187,7 +2251,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (!live) {
         const minutes = whole('set-duration', 1, 300, 'The time limit');
         if (minutes === null) return;
-        Object.assign(patch, { timed: el('set-timed').checked, duration: minutes, fullscreenMode: el('set-fs').checked, blockCopyPaste: el('set-cp').checked });
+        Object.assign(patch, { timed: el('set-timed').checked, duration: minutes, fullscreenMode: el('set-fs').checked, blockCopyPaste: el('set-cp').checked, strictProctoring: el('set-strict').checked });
       }
       let when = null;
       const scheduled = !live && el('set-start-scheduled').checked;
@@ -3930,6 +3994,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const res = await apiCall(`/api/exam/room/${roomId}?participantsLimit=${PARTICIPANT_PANEL_LIMIT}`);
       if (res.status === 'ok') {
         renderParticipants(res.participants || [], 'mentor-participants-body', 'mentor-participants-count', res.participantCount);
+        mentor._announceBlocked(res);
         state.mentor.participantCount = Number(res.participantCount || 0);
         if (res.meta) {
           mentor._applyServerSettings(res.meta);
@@ -4097,9 +4162,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const lastSub = row.lastSubmission ? timeAgo(row.lastSubmission) : '—';
         const fullscreenExits = Number(row.fullscreenExits || 0);
         const copyPasteAttempts = Number(row.copyPasteAttempts || 0);
-        const flagCount = fullscreenExits + copyPasteAttempts;
+        const flagCount = fullscreenExits + copyPasteAttempts + strictTotal(row.strictViolations);
         const flagClass = flagCount > 0 ? 'is-flagged' : 'is-clear';
-        const flagsBadge = `<button class="exam-flag-badge ${flagClass}" onclick="ExamPortal.mentor.showFlaggedDetails('${String(row.name || 'Student').replace(/'/g, "\\'")}', ${fullscreenExits}, ${copyPasteAttempts}, ${Number(row.lastFlaggedAt || 0)})" title="View proctoring details"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16.999c-.77 1.333.192 3 1.732 3z"/></svg>${flagCount}</button>`;
+        const flagsBadge = `<button class="exam-flag-badge ${flagClass}" onclick="ExamPortal.mentor.showFlaggedDetails('${String(row.name || 'Student').replace(/'/g, "\\'")}', ${fullscreenExits}, ${copyPasteAttempts}, ${Number(row.lastFlaggedAt || 0)}, '${row.studentId}', '${strictText(row.strictViolations)}')" title="View proctoring details"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16.999c-.77 1.333.192 3 1.732 3z"/></svg>${flagCount}</button>`;
 
         const blockedBadge = row.isBlocked ? `<span class="exam-status-chip exam-chip-ended" style="font-size: 10px; margin-left: 6px; padding: 2px 6px; background: rgba(255, 77, 77, 0.08); color: #ff4d4d; border: 1px solid rgba(255, 77, 77, 0.3);" title="Reason: ${esc(row.blockReason || 'Kicked')}">BLOCKED</span>` : '';
         const nameContent = row.isBlocked ? `<span style="text-decoration: line-through; opacity: 0.6;">${esc(row.name)}</span> ${blockedBadge}` : esc(row.name);
@@ -4444,11 +4509,15 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
               <td class="exam-lb-name">${esc(student.name)}</td>
               <td style="font-family:'JetBrains Mono',monospace">${esc(student.rollNo)}</td>
               <td style="color:#ff6b6b;font-size:12px">${esc(student.kickReason || 'Removed by Mentor')}</td>
-              <td style="text-align:center">
+              <td><div style="display:flex;justify-content:center;gap:6px">
+                ${student.strictViolations ? `<button class="exam-btn exam-btn-secondary" style="padding:4px 8px;font-size:11px;height:auto"
+                  onclick="ExamPortal.mentor.showFlaggedDetails('${esc(student.name)}', ${Number(student.fullscreenExits) || 0}, ${Number(student.copyPasteAttempts) || 0}, ${Number(student.lastFlaggedAt) || 0}, '${student.studentId}', '${strictText(student.strictViolations)}')">
+                  Screenshots
+                </button>` : ''}
                 <button class="exam-btn exam-btn-green" style="padding:4px 8px;font-size:11px;height:auto"
                   onclick="ExamPortal.mentor.reallowStudent('${student.studentId}', '${esc(student.name)}')">
                   Re-allow
-                </button>
+                </button></div>
               </td>
             </tr>
           `).join('');
@@ -4897,6 +4966,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (on(meta.timed)) rules.push(`You have <b>${escapeExamHtml(String(parseInt(meta.duration, 10) || 60))} minutes</b>, counted from the start time.`);
       if (on(meta.fullscreenMode)) rules.push(`Fullscreen is required. Leaving it is recorded (max <b>${escapeExamHtml(String(parseInt(meta.maxFullscreenExits, 10) || 5))}</b> exits).`);
       if (on(meta.blockCopyPaste)) rules.push(`Copy &amp; paste are blocked. Each attempt is recorded (max <b>${escapeExamHtml(String(parseInt(meta.maxCopyPasteAttempts, 10) || 3))}</b>).`);
+      const strict = on(meta.strictProctoring);
+      if (strict) {
+        rules.push('<b>Strict proctoring is on.</b> You share your <b>entire screen</b> during the exam. Close every other program and turn notifications off first.');
+        rules.push('Switching tabs or windows, taking a screenshot, opening anything over the exam or stopping the share <b>ends your exam at once</b>, and a picture of your screen is sent to the mentor.');
+      }
       rules.push('Your answers are saved as you work; a reload continues where you left off.');
       rules.push('Use Run to check sample cases, and Submit to have your answer graded.');
       const list = el('wait-rules');
@@ -4914,6 +4988,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           ['Fullscreen', !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen), 'Available'],
           ['Screen', window.innerWidth >= 1024, window.innerWidth >= 1024 ? 'Large enough' : 'Use a larger screen'],
         ];
+        if (strict) {
+          const problem = ExamGuard.unsupported();
+          items.push(['Screen sharing', !problem, !problem ? 'Available' : window.screen.isExtended ? 'Disconnect the second display' : 'Use Chrome or Edge on a computer']);
+        }
         checks.innerHTML = items.map(([name, ok, text]) =>
           `<li class="${ok ? 'is-ok' : 'is-warn'}"><span>${name}</span><b>${escapeExamHtml(text)}</b></li>`).join('');
       }
@@ -5037,7 +5115,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       state.student.maxCopyPasteAttempts = (res.meta && parseInt(res.meta.maxCopyPasteAttempts)) || 3;
       state.student.copyPasteAttempts = 0;
       state.student.fullscreenExitCount = 0;
-      state.student.fullscreenActive = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement);
+      state.student.strict = !!(res.meta && (res.meta.strictProctoring === '1' || res.meta.strictProctoring === true));
+      state.student.fullscreenActive = !state.student.strict && !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement);
       state.student.fullscreenWarningOpen = false;
 
       // Initialize question status
@@ -5094,6 +5173,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       showPanel('exam-student-exam-panel');
       window.CodeLeafRouter?.navigate?.('/exampaper');
 
+      const unreported = state.student.strict && loadStrictStop(roomId, state.student.studentId);
+      if (unreported) studentNS.stopForViolation(unreported, Promise.resolve([]));   // the page was closed before it was reported
       if (state.student.fullscreenMode) {
         syncFullscreenEnforcement(true);
         clearInterval(state.student.fullscreenWatchInterval);
@@ -6356,6 +6437,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     // `by`: who removed the student (mentor, admin, proctoring, self); a violation reported here has only a reason.
     handleKicked(reason, by) {
+      const strict = STRICT_REASONS.test(reason || '');
       // The fullscreen gate sits above every panel; a blocked student must see
       // the blocked screen, never "Enter Fullscreen & Begin" again.
       hideFullscreenGate();
@@ -6387,7 +6469,10 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           el('kicked-title').style.color = '#ff4d4d';
         }
         if (el('kicked-message')) {
-          el('kicked-message').innerHTML = `
+          el('kicked-message').innerHTML = strict ? `
+            <strong style="color:#ffffff;font-size:15px;display:block;margin-bottom:8px">Your exam was ended by strict proctoring</strong>
+            Reason: ${esc(reason)}<br>Your saved answers are kept. Please contact your mentor.
+          ` : `
             <strong style="color:#ffffff;font-size:15px;display:block;margin-bottom:8px">Test Blocked by System</strong>
             Your test has been blocked by the proctoring system due to multiple violations (tab exits or copy-paste attempts). Please contact your mentor for further actions.
           `;
@@ -6430,6 +6515,51 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }, 1000);
     },
 
+    // Strict proctoring: cover the exam, save the answers, report (until the server has it), then send the pictures.
+    async stopForViolation(kind, shots) {
+      const { roomId, studentId } = state.student;
+      if (!roomId || !studentId || state.student.strictStopped || examPanelIsClosed()) return;
+      state.student.strictStopped = true;
+      saveStrictStop(roomId, studentId, kind);
+      clearInterval(state.student.pollInterval);
+      clearInterval(state.student.timerInterval);
+      showGate();
+      await Promise.race([studentNS.autoSaveAllResponses().catch(() => {}), new Promise(resolve => setTimeout(resolve, 2500))]);
+      const path = `/api/exam/room/${roomId}/student/${studentId}/violation`;
+      let res;
+      for (;;) {
+        res = await apiCall(path, 'POST', { violationType: kind }, { keepalive: true });
+        if (state.student.roomId !== roomId) return;   // left meanwhile; the note makes the next visit report it
+        const refused = res && res.httpStatus >= 400 && res.httpStatus < 500 && ![401, 408, 429].includes(res.httpStatus);
+        if ((res && res.status === 'ok') || refused) break;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      clearStrictStop();
+      const images = (await Promise.race([shots, new Promise(resolve => setTimeout(() => resolve([]), 4000))])).filter(Boolean);
+      if (res.status === 'ok') images.reduce((sent, image, at) => sent.then(() => sendEvidence(roomId, studentId, `${kind}-${at + 1}.jpg`, image)), Promise.resolve());
+      if (res.status !== 'ok') {   // removed, handed in or ended already: the server says which
+        state.student.strictStopped = false;
+        ExamGuard.release();
+        hideFullscreenGate();
+        if (!(await resumeStudentSession())) exitToHome();
+        return;
+      }
+      studentNS.handleKicked(res.blockedReason || 'Strict proctoring violation.');
+    },
+
+    // The gate's button: first the share (strict proctoring), then fullscreen. Each needs its own click.
+    async passGate() {
+      if (!state.student.strict || ExamGuard.sharing()) { studentNS.requestFullscreen(); return; }
+      const button = el('exam-gate-button'), error = el('exam-gate-error');
+      button.disabled = true;
+      const problem = await ExamGuard.share();
+      button.disabled = false;
+      error.hidden = !problem;
+      error.textContent = problem;
+      if (!state.student.roomId || examPanelIsClosed()) { ExamGuard.release(); hideFullscreenGate(); return; }
+      syncFullscreenEnforcement(false);
+    },
+
     async forceSubmitAndBlock(reason) {
       clearInterval(state.student.pollInterval);
       clearInterval(state.student.timerInterval);
@@ -6456,6 +6586,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const docEl = document.documentElement;
       const requestFs = docEl.requestFullscreen || docEl.mozRequestFullScreen || docEl.webkitRequestFullscreen || docEl.msRequestFullscreen;
       if (requestFs) {
+        if (state.student.strict) ExamGuard.lockKeys();
         requestFs.call(docEl).then(() => {
           syncFullscreenEnforcement(false);
         }).catch(err => {
@@ -7201,6 +7332,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     _lockExam() {
+      ExamGuard.release();
       state.student.ignoreFullscreenChange = true;
       // Lock editor
       if (state.student.examEditor) {
@@ -7422,6 +7554,71 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     if (overlay) overlay.style.display = 'none';
   }
 
+  // The gate over the exam: share the screen (strict proctoring), enter fullscreen, or "ended" after a violation.
+  function showGate() {
+    const overlay = el('student-fullscreen-overlay');
+    if (!overlay) return;
+    const { strict, strictStopped } = state.student;
+    const shared = strict && ExamGuard.sharing();
+    const stage = strictStopped ? 'ended' : strict && !shared ? 'share' : 'fullscreen';
+    const exits = Number(state.student.maxFullscreenExits) || 5;
+    const [title, text, button] = {
+      ended: ['Your exam has ended', 'Strict proctoring noticed a violation. Your answers are being saved and your mentor is being told. Keep this page open.', ''],
+      share: ['Share your screen', 'Choose “Entire screen” in the next window. Your mentor only receives a picture of it if a rule is broken.', 'Share entire screen'],
+      fullscreen: ['Enter fullscreen', strict ? 'If the browser shows a bar saying that it shares your screen, press Hide on it first. The rules apply from the next click.'
+        : `This exam runs in fullscreen. Each time you leave it is recorded, and after ${exits} exits you are blocked.`, 'Enter fullscreen and begin'],
+    }[stage];
+    setText(el('exam-gate-room'), (el('student-exam-room-title') || {}).textContent || 'Exam');
+    setText(el('exam-gate-state'), stage === 'ended' ? 'Ended' : 'Setup');
+    setText(el('exam-gate-title'), title);
+    setText(el('exam-gate-text'), text);
+    setText(el('exam-gate-button'), button);
+    setText(el('exam-gate-foot'), stage === 'ended' ? 'Reporting to your mentor' : strict ? 'Strict proctoring' : 'Fullscreen required');
+    el('exam-gate-button').hidden = !button;
+    el('exam-gate-steps').hidden = !strict || strictStopped;
+    if (stage !== 'share') el('exam-gate-error').hidden = true;
+    if (overlay.dataset.stage !== stage + !!strict) {
+      overlay.dataset.stage = stage + !!strict;
+      const step = (number, name, done, now) => `<li class="${done ? 'is-done' : now ? 'is-now' : ''}"${now ? ' aria-current="step"' : ''}><i>${number}</i><b>${name}</b><span>${done ? 'Done' : now ? 'Now' : 'Next'}</span></li>`;
+      el('exam-gate-steps').innerHTML = step(1, 'Share your entire screen', shared, !shared) + step(2, 'Enter fullscreen', false, shared);
+      const list = (name, items) => `<section><h2>${name}</h2><ul class="ewr-rules">${items.map(item => `<li>${item}</li>`).join('')}</ul></section>`;
+      el('exam-gate-side').innerHTML = strict
+        ? list('Close before you begin', ['Screenshot and screen recording tools', 'Remote access and screen sharing programs', 'AI assistants and overlays', 'Chat programs and notifications'])
+          + list('Ends your exam at once', ['Switching to another tab or window', 'Taking a screenshot', 'Opening anything over the exam', 'Stopping the screen share', 'Connecting another display'])
+        : list('During the exam', ['Your answers are saved as you work.', 'A reload continues where you left off.']);
+    }
+    if (overlay.style.display !== 'flex') overlay.style.display = 'flex';
+  }
+
+  // A violation that is not reported yet survives a closed or reloaded page.
+  const STRICT_STOP_KEY = 'codeleaf.exam.strictStop';
+  function saveStrictStop(roomId, studentId, kind) {
+    try { localStorage.setItem(STRICT_STOP_KEY, JSON.stringify({ roomId, studentId, kind })); } catch (e) { /* storage unavailable */ }
+  }
+  function loadStrictStop(roomId, studentId) {
+    try {
+      const stop = JSON.parse(localStorage.getItem(STRICT_STOP_KEY) || 'null');
+      return stop && stop.roomId === roomId && stop.studentId === studentId ? stop.kind : '';
+    } catch (e) { return ''; }
+  }
+  function clearStrictStop() {
+    try { localStorage.removeItem(STRICT_STOP_KEY); } catch (e) { /* storage unavailable */ }
+  }
+
+  async function sendEvidence(roomId, studentId, name, image) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const form = new FormData();
+      form.append('scopeKind', 'proctoring');
+      form.append('scopeId', `${String(roomId).replace(/\D/g, '')}:${studentId}`);
+      form.append('file', image, name);
+      try {
+        const res = await fetch('/api/v1/media', { method: 'POST', body: form });
+        if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) return;
+      } catch (e) { /* offline: try again */ }
+      await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1)));
+    }
+  }
+
   function examPanelIsClosed() {
     return ['exam-student-kicked-panel', 'exam-thankyou-panel'].some(id => {
       const panel = el(id);
@@ -7434,8 +7631,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       hideFullscreenGate();
       return;
     }
+    if (state.student.strictStopped || (state.student.strict && !ExamGuard.sharing() && !ExamGuard.armed)) {
+      showGate();
+      return;
+    }
     const isFs = isDocumentFullscreen();
     if (isFs) {
+      if (state.student.strict) ExamGuard.arm((kind, shots) => studentNS.stopForViolation(kind, shots));
       state.student.fullscreenActive = true;
       state.student.fullscreenWarningOpen = false;
       const overlay = el('student-fullscreen-overlay');
@@ -7447,8 +7649,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     // entered fullscreen yet. This closes the gap where a rejected/unsupported
     // request could leave the exam usable in a normal browser window.
     if (!state.student.fullscreenActive) {
-      const overlay = el('student-fullscreen-overlay');
-      if (overlay) overlay.style.display = 'flex';
+      showGate();
       return;
     }
 
@@ -7456,7 +7657,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   }
 
   async function handleFullscreenChange() {
-    if (!state.student.roomId || !state.student.fullscreenMode) return;
+    if (!state.student.roomId || !state.student.fullscreenMode || state.student.strictStopped) return;
+    if (state.student.strict && !ExamGuard.armed) {   // not begun yet
+      state.student.fullscreenActive = false;
+      syncFullscreenEnforcement(false);
+      return;
+    }
 
     const isFs = isDocumentFullscreen();
     if (isFs) {

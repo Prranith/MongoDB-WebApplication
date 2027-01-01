@@ -37,6 +37,7 @@ class ProctoringPolicy:
     block_copy_paste: bool
     max_fullscreen_exits: int
     max_copy_paste_attempts: int
+    strict: bool = False   # one strict violation (tab switch, screenshot, ...) removes the student
 
 
 @dataclass(frozen=True)

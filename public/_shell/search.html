@@ -108,14 +108,14 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
 <!-- Style Sheet -->
-<link rel="stylesheet" href="/_b/style.96c02df6b16e.css"/>
+<link rel="stylesheet" href="/_b/style.f73599a7fc57.css"/>
 <link rel="stylesheet" href="/_b/ide.cefd41e227d9.css"/>
 <link rel="stylesheet" href="/_b/platform.7bc7aa3433bc.css"/>
 <link rel="stylesheet" href="/_b/progress.5ecc3a603eba.css"/>
 <link rel="stylesheet" href="/_b/assistant.6705cd72a52e.css"/>
 <link rel="stylesheet" href="/_b/auth.47d243bb4321.css"/>
 <link rel="stylesheet" href="/_b/exam-create.2871640961d5.css"/>
-<link rel="stylesheet" href="/_b/exam-wait.12bff54319e1.css"/>
+<link rel="stylesheet" href="/_b/exam-wait.de5cea2f4be5.css"/>
 <link rel="stylesheet" href="/_b/meeting.f8d09c18efaa.css"/>
 <script>window.__CODELEAF_ROUTE = {"name":"search","initial":"search"};</script></head>
 <body>
@@ -1090,6 +1090,10 @@
             <span class="xc-dep is-off" id="mentor-max-copypaste-field">Block a student after <input class="xc-input xc-num" id="mentor-max-copypaste" type="number" inputmode="numeric" min="1" max="50" value="3" aria-label="Copy and paste attempts allowed" aria-describedby="mentor-max-copypaste-err"/> attempts</span>
             <span class="xc-err" id="mentor-max-copypaste-err" role="alert" hidden></span>
           </div>
+          <label class="xc-check"><input type="checkbox" id="mentor-strict-toggle" onchange="ExamPortal.mentor.toggleStrictRule(this.checked)"/>Strict proctoring</label>
+          <div class="xc-line">
+            <span class="xc-dep is-off" id="mentor-strict-field">One tab switch, screenshot or window over the exam blocks a student</span>
+          </div>
         </div>
       </div>
 
@@ -1206,6 +1210,11 @@
           <span class="exam-rule-name">Block copy &amp; paste</span>
           <span class="exam-create-inline" id="set-cp-wrap" style="display:none">max <input class="exam-input exam-num-input" id="set-cp-max" type="number" min="1" max="50" aria-label="Maximum copy and paste attempts"/> tries</span>
         </div>
+        <div class="exam-rule-row">
+          <label class="exam-toggle"><input type="checkbox" id="set-strict" onchange="ExamPortal.mentor._settingsRefresh()"/><div class="exam-toggle-track"></div><div class="exam-toggle-thumb"></div></label>
+          <span class="exam-rule-name">Strict proctoring</span>
+        </div>
+        <div class="exam-settings-note">Students share their entire screen (Chrome or Edge on a computer). The first tab switch, screenshot or window over the exam blocks the student and sends you a picture of the screen. Programs that hide themselves and phone cameras cannot be detected.</div>
       </div>
       <div class="exam-create-section">
         <div class="exam-create-section-title">Feedback to students</div>
@@ -1577,22 +1586,24 @@
   <footer class="ide-status"><span id="wait-connection">Connecting…</span></footer>
 </div>
 
-<!-- Student: Enforce Fullscreen Glassmorphic Overlay -->
-<div class="exam-overlay" id="student-fullscreen-overlay" style="display:none; z-index:99999; background:rgba(0, 0, 0, 0.65); backdrop-filter: blur(12px); font-family:'JetBrains Mono', monospace;">
-  <div class="exam-body" style="display:flex; justify-content:center; align-items:center; height:100vh;">
-    <div class="exam-form-card" style="text-align:center; display:flex; flex-direction:column; align-items:center; gap:20px; width:min(480px, calc(100vw - 40px)); padding:32px 28px; border:1px solid var(--border2); border-radius:8px; background:var(--bg2); box-shadow:0 12px 40px rgba(0, 0, 0, 0.6);">
-      <div style="width:64px; height:64px; background:rgba(0, 237, 100, 0.1); border:2px solid var(--green2); border-radius:50%; display:flex; align-items:center; justify-content:center; color:var(--green2)">
-        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-5h-4m4 0v4m0-4l-5 5M4 20v-4m0 4h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
-      </div>
-      <div class="exam-section-title" style="font-size:20px; margin:0; color:var(--text); font-weight:700; letter-spacing:.4px;">Fullscreen Mode Required</div>
-      <div class="exam-section-sub" style="font-size:13px; line-height:1.6; color:var(--text2);">
-        This assessment is configured with strict proctoring rules. You must enter fullscreen mode to proceed with the exam. Exiting fullscreen will flag your assessment.
-      </div>
-      <button class="exam-btn exam-btn-green exam-btn-full" onclick="ExamPortal.student.requestFullscreen()" style="padding:10px 24px; font-weight:600; font-size:13px;">
-        Enter Fullscreen &amp; Begin
-      </button>
-    </div>
+<!-- Student: the gate before the exam: screen share (strict proctoring), then fullscreen (css/exam-wait.css) -->
+<div class="exam-overlay egate" id="student-fullscreen-overlay" style="display:none">
+  <header class="ewr-bar">
+    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="18" height="18" alt="CodeLeaf"/>
+    <span class="ewr-bar-title" id="exam-gate-room">Exam</span>
+    <span class="ewr-bar-state" id="exam-gate-state">Setup</span>
+  </header>
+  <div class="ewr-panes">
+    <main class="ewr-main">
+      <h1 class="ewr-title" id="exam-gate-title">Enter fullscreen</h1>
+      <p class="ewr-status" id="exam-gate-text"></p>
+      <ol class="egate-steps" id="exam-gate-steps"></ol>
+      <p class="egate-error" id="exam-gate-error" role="alert" hidden></p>
+      <button class="egate-button" id="exam-gate-button" type="button" onclick="ExamPortal.student.passGate()">Enter fullscreen and begin</button>
+    </main>
+    <aside class="ewr-side" id="exam-gate-side"></aside>
   </div>
+  <footer class="ide-status"><span id="exam-gate-foot"></span></footer>
 </div>
 
 <!-- Student: Exam Interface -->
@@ -2015,7 +2026,7 @@ db.collection.find({})</textarea>
 
 
 <!-- Exam Portal Logic -->
-<script src="/_b/exam.435f436f8a52.js"></script>
+<script src="/_b/app.9d6839a966df.js"></script>
 
 <!-- PeerJS for WebRTC P2P media (meeting feature) -->
 <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>

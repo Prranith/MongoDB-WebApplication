@@ -44,3 +44,19 @@
   .ewr-side { border-top: 1px solid var(--ide-line); border-left: 0; }
   .ewr-facts > div { grid-template-columns: 110px minmax(0, 1fr); }
 }
+
+/* The gate before the exam: the waiting room's panes with the steps that are left. */
+.egate { z-index: 99999; background: var(--ide-editor); color: var(--ide-fg); font-family: var(--ide-ui); }
+.egate-steps { margin: 28px 0 0; padding: 0; border-top: 1px solid var(--ide-line); list-style: none; font-size: 13px; }
+.egate-steps li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 11px 0; border-bottom: 1px solid var(--ide-line); color: var(--ide-fg-2); }
+.egate-steps i { font: 400 12px/1 var(--ide-mono); }
+.egate-steps b { font-weight: 400; }
+.egate-steps .is-now b { color: var(--ide-fg-strong); font-weight: 600; }
+.egate-steps .is-now span { color: var(--ide-warn); }
+.egate-steps .is-done span { color: var(--ide-accent-fg); }
+.egate-error { margin: 18px 0 0; padding: 9px 12px; border-left: 2px solid #f14c4c; background: rgba(241, 76, 76, .08); color: #f48771; font-size: 13px; line-height: 1.5; }
+.egate-button { margin-top: 24px; height: 32px; padding: 0 16px; border: 0; border-radius: 3px; background: #2a7d3b; color: #fff; font: 500 13px var(--ide-ui); cursor: pointer; }
+.egate-button:hover { background: #318f45; }
+.egate-button:focus-visible { outline: 1px solid var(--ide-fg-strong); outline-offset: 2px; }
+.egate-button:disabled { opacity: .6; cursor: default; }
+.egate-button[hidden], .egate-steps[hidden], .egate-error[hidden] { display: none; }

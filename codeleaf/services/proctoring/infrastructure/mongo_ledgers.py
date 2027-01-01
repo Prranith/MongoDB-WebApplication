@@ -1,6 +1,7 @@
 """Ledgers in MongoDB.
 
 ``ledgers`` {_id "<room>:<sid>", room, sid, fullscreenExits, copyPasteAttempts,
+tabSwitches, screenshots, focusLosses, screenShareStops, extraDisplays,
 lastAt {<type>: datetime}, lastFlaggedAt, limitReported {<type>: bool}, expireAt (TTL)}
 """
 
@@ -19,6 +20,11 @@ from codeleaf.services.proctoring.domain.model import Ledger, ViolationType
 _COUNT_FIELDS: dict[ViolationType, str] = {
     ViolationType.FULLSCREEN_EXIT: "fullscreenExits",
     ViolationType.COPY_PASTE: "copyPasteAttempts",
+    ViolationType.TAB_SWITCH: "tabSwitches",
+    ViolationType.SCREENSHOT: "screenshots",
+    ViolationType.FOCUS_LOST: "focusLosses",
+    ViolationType.SCREEN_SHARE_STOPPED: "screenShareStops",
+    ViolationType.EXTRA_DISPLAY: "extraDisplays",
 }
 
 

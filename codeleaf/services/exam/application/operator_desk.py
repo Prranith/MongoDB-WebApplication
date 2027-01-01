@@ -98,7 +98,7 @@ class ExamOperatorDesk:
 
         def flagged(p: Participant) -> bool:
             found = counts.get(p.student_id)
-            return found is not None and found.fullscreen_exits + found.copy_paste_attempts > 0
+            return found is not None and found.total > 0
 
         fits = {"": lambda p: True, "active": lambda p: not p.finished and p.removed is None,
                 "finished": lambda p: p.finished and p.removed is None, "removed": lambda p: p.removed is not None,

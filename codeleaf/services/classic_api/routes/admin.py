@@ -779,6 +779,7 @@ def exam_detail(room_id: str, detail: dict[str, Any], paper: dict[str, Any], med
             "fullscreenMode": settings.get("fullscreenRequired"), "blockCopyPaste": settings.get("blockCopyPaste"),
             "maxFullscreenExits": settings.get("maxFullscreenExits"),
             "maxCopyPasteAttempts": settings.get("maxCopyPasteAttempts"),
+            "strictProctoring": settings.get("strictProctoring"),
             "revealHiddenFailures": settings.get("revealHiddenFailures"), "locked": exam.get("locked"),
             "endReason": exam.get("endReason"), "paperVersion": paper.get("paperVersion"),
             "paperAudit": paper.get("paperAudit") or []}

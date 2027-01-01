@@ -27,7 +27,8 @@ from codeleaf.services.exam.domain.submission import GradedAttempt, SubmissionRe
 
 _SETTINGS = {"timed": "timed", "duration_minutes": "durationMinutes", "fullscreen_required": "fullscreenRequired",
              "block_copy_paste": "blockCopyPaste", "max_fullscreen_exits": "maxFullscreenExits",
-             "max_copy_paste_attempts": "maxCopyPasteAttempts", "reveal_hidden_failures": "revealHiddenFailures"}
+             "max_copy_paste_attempts": "maxCopyPasteAttempts", "reveal_hidden_failures": "revealHiddenFailures",
+             "strict_proctoring": "strictProctoring"}
 
 
 aware = as_utc  # stored times: naive values are read as UTC

@@ -78,7 +78,7 @@ class MediaLibraryService:
         item = self._items.get(media_id) if is_well_formed_id(media_id) else None
         if item is None:
             return  # already gone (deleted twice or expired): idempotent
-        self._policies.ensure_can_upload(principal, item.scope)
+        self._policies.ensure_can_delete(principal, item.scope)
         self._blobs.delete(item.id)
         self._items.delete(item.id)
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from codeleaf.common.security import Principal
@@ -23,6 +24,7 @@ class MediaRef:
     size: int
     scope_kind: str
     scope_id: str
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,9 @@ class MediaContent:
 
 
 class MediaAccessPolicy(Protocol):
+    """Who may upload to and view a scope. Whoever may upload may also delete, unless the
+    policy defines ``can_delete(principal, scope_id)``."""
+
     def can_upload(self, principal: Principal, scope_id: str) -> bool: ...
 
     def can_view(self, principal: Principal, scope_id: str) -> bool: ...

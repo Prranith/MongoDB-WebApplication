@@ -39,7 +39,7 @@ class ExamDirectoryAdapter:
             return None
         s = exam.settings
         return ProctoringPolicy(s.fullscreen_required, s.block_copy_paste, s.max_fullscreen_exits,
-                                s.max_copy_paste_attempts)
+                                s.max_copy_paste_attempts, strict=s.strict_proctoring)
 
     def participant(self, room_id: str, student_id: str) -> ParticipantRef | None:
         p = self._participants.get(normalize(room_id), student_id)

@@ -90,5 +90,5 @@ def facts_of(summary: ExamSummary, policy: ProctoringPolicy | None) -> ExamFacts
         fullscreen=bool(policy and policy.fullscreen_required),
         max_fullscreen_exits=policy.max_fullscreen_exits if policy else 0,
         block_copy_paste=bool(policy and policy.block_copy_paste),
-        max_copy_paste=policy.max_copy_paste_attempts if policy else 0,
+        max_copy_paste=policy.max_copy_paste_attempts if policy else 0, strict=bool(policy and policy.strict),
         scheduled_start_at=summary.scheduled_start_at, started_at=summary.started_at, ended_at=summary.ended_at)

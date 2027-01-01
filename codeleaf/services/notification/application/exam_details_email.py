@@ -105,6 +105,11 @@ def guidelines(facts: ExamFacts) -> list[str]:
     if facts.block_copy_paste:
         rules.append(f"Copy and paste are blocked. Each attempt is recorded; after {facts.max_copy_paste} attempts "
                      "you are blocked.")
+    if facts.strict:
+        rules.append("Strict proctoring is on. You need a computer with Chrome or Edge and one display, and you share "
+                     "your entire screen during the exam. Close every other program first, and turn notifications off.")
+        rules.append("Switching tabs or windows, taking a screenshot, opening anything over the exam or stopping the "
+                     "screen share ends your exam at once, and a picture of your screen is sent to the mentor.")
     if facts.proctored:
         rules.append("Proctoring events are visible to the mentor in real time.")
     rules.append("Do not share the exam link or your screen with anyone else.")
@@ -144,6 +149,8 @@ def proctoring_summary(facts: ExamFacts) -> str:
         parts.append(f"Fullscreen required (max {facts.max_fullscreen_exits} exits)")
     if facts.block_copy_paste:
         parts.append(f"Copy/paste blocked (max {facts.max_copy_paste} attempts)")
+    if facts.strict:
+        parts.append("Strict proctoring (screen shared; one tab switch, screenshot or overlay ends the exam)")
     return " · ".join(parts) or "Not enabled"
 
 

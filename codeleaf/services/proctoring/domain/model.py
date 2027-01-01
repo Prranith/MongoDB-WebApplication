@@ -18,6 +18,12 @@ from codeleaf.contracts.exam import ProctoringPolicy
 class ViolationType(str, Enum):
     FULLSCREEN_EXIT = "fullscreen_exit"
     COPY_PASTE = "copy_paste"
+    # Strict proctoring: one is enough to end the exam.
+    TAB_SWITCH = "tab_switch"
+    SCREENSHOT = "screenshot"
+    FOCUS_LOST = "focus_lost"
+    SCREEN_SHARE_STOPPED = "screen_share_stopped"
+    EXTRA_DISPLAY = "extra_display"
 
 
 class ViolationRule(Protocol):
@@ -56,7 +62,34 @@ class CopyPasteRule:
         return f"Copy/paste attempt limit reached ({limit})."
 
 
-RULES: Mapping[ViolationType, ViolationRule] = {rule.type: rule for rule in (FullscreenExitRule(), CopyPasteRule())}
+@dataclass(frozen=True)
+class StrictRule:
+    """A kind that ends the exam the first time it happens."""
+
+    type: ViolationType
+    explanation: str
+
+    def enforced(self, policy: ProctoringPolicy) -> bool:
+        return policy.strict
+
+    def limit(self, policy: ProctoringPolicy) -> int:
+        return 1
+
+    def reason(self, limit: int) -> str:
+        return self.explanation
+
+
+STRICT_RULES = (
+    StrictRule(ViolationType.TAB_SWITCH, "Switched to another tab or window."),
+    StrictRule(ViolationType.SCREENSHOT, "Took a screenshot."),
+    StrictRule(ViolationType.FOCUS_LOST, "Another window or overlay was used over the exam."),
+    StrictRule(ViolationType.SCREEN_SHARE_STOPPED, "Stopped sharing the screen."),
+    StrictRule(ViolationType.EXTRA_DISPLAY, "Connected another display."),
+)
+STRICT_TYPES = tuple(rule.type for rule in STRICT_RULES)
+
+RULES: Mapping[ViolationType, ViolationRule] = {
+    rule.type: rule for rule in (FullscreenExitRule(), CopyPasteRule(), *STRICT_RULES)}
 
 
 @dataclass(frozen=True)
@@ -73,6 +106,10 @@ class Ledger:
 
     def last(self, violation: ViolationType) -> datetime | None:
         return self.last_at.get(violation)
+
+    def strict_counts(self) -> dict[str, int]:
+        """The strict kinds that happened, with how often."""
+        return {kind.value: self.count(kind) for kind in STRICT_TYPES if self.count(kind)}
 
     @classmethod
     def empty(cls, student_id: str) -> "Ledger":

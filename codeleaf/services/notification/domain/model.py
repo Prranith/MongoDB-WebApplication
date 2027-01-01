@@ -44,13 +44,14 @@ class ExamFacts:
     max_fullscreen_exits: int = 0
     block_copy_paste: bool = False
     max_copy_paste: int = 0
+    strict: bool = False
     scheduled_start_at: datetime | None = None
     started_at: datetime | None = None
     ended_at: datetime | None = None
 
     @property
     def proctored(self) -> bool:
-        return self.fullscreen or self.block_copy_paste
+        return self.fullscreen or self.block_copy_paste or self.strict
 
 
 def mask_email(address: str) -> str:

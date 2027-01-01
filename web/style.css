@@ -4857,6 +4857,11 @@ li.CodeMirror-hint-active {
 .exam-proctor-metric strong { color: #e2b866; font: 700 21px 'JetBrains Mono', monospace; }
 .exam-proctor-last-flag { margin-top: 10px; text-align: left; }
 .exam-proctor-last-flag strong { color: #d8ddd6; font: 11px 'JetBrains Mono', monospace; }
+.exam-proctor-shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; color: #969696; font-size: 11px; text-align: left; }
+.exam-proctor-shots:not(:has(a)) { display: block; }
+.exam-proctor-shots a { display: flex; flex-direction: column; gap: 5px; color: #969696; text-decoration: none; }
+.exam-proctor-shots img { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; border: 1px solid #373737; border-radius: 6px; background: #141414; }
+.exam-proctor-shots a:hover img, .exam-proctor-shots a:focus-visible img { border-color: #dcb66a; }
 #exam-warning-modal.exam-proctor-log-modal .modal-titlebar { background: rgba(220,182,106,.08); border-bottom-color: rgba(220,182,106,.28); }
 #exam-warning-modal.exam-proctor-log-modal .modal-titlebar > svg { fill: #dcb66a; color: #dcb66a; }
 .exam-submit-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; text-align: left; }

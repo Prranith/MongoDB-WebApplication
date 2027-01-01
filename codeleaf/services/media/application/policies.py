@@ -34,6 +34,12 @@ class PolicyRegistry:
         if not self._policy(scope.kind).can_view(principal, scope.id):
             raise Forbidden("You cannot view this image")
 
+    def ensure_can_delete(self, principal: Principal, scope: Scope) -> None:
+        policy = self._policy(scope.kind)
+        allowed = getattr(policy, "can_delete", policy.can_upload)
+        if not allowed(principal, scope.id):
+            raise Forbidden("You cannot add or remove images here")
+
     def _policy(self, scope_kind: str) -> MediaAccessPolicy:
         with self._lock:
             policy = self._policies.get(scope_kind)

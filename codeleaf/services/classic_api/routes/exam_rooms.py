@@ -139,6 +139,7 @@ def paper_shape(body: dict[str, Any]) -> dict[str, Any]:
     return {
         "title": meta["title"] or "Quiz", "timed": meta["timed"], "duration": meta["duration"],
         "fullscreenMode": meta["fullscreenMode"], "blockCopyPaste": meta["blockCopyPaste"],
+        "strictProctoring": meta["strictProctoring"],
         "maxFullscreenExits": meta["maxFullscreenExits"], "maxCopyPasteAttempts": meta["maxCopyPasteAttempts"],
         "revealHiddenFailures": meta["revealHiddenFailures"],
         "questions": [classic_question(q, room_id) for q in body.get("questions") or []],
@@ -371,6 +372,7 @@ def _room_routes(router: APIRouter) -> None:
             "reservationToken": str(body.get("roomIdToken") or ""),
             "settings": {"timed": on("timed"), "durationMinutes": max(1, min(duration, 300)),
                          "fullscreenRequired": on("fullscreenMode"), "blockCopyPaste": on("blockCopyPaste"),
+                         "strictProctoring": on("strictProctoring"),
                          "maxFullscreenExits": max(1, min(exits, 20)),
                          "maxCopyPasteAttempts": max(1, min(copies, 50)),
                          "revealHiddenFailures": on("revealHiddenFailures")}}

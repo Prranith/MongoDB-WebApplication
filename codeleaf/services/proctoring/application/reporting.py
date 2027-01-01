@@ -13,6 +13,7 @@ from codeleaf.contracts.exam import ExamDirectory, ProctoringPolicy
 from codeleaf.services.proctoring.application.ports import ViolationTally
 from codeleaf.services.proctoring.domain.model import (
     RULES,
+    STRICT_TYPES,
     Assessment,
     Ledger,
     ReportOutcome,
@@ -35,6 +36,7 @@ class ViolationReporter:
 
     def report(self, principal: Principal, room_id: str, student_id: str, violation: ViolationType) -> ReportOutcome:
         policy = self._authorize(principal, room_id, student_id)
+        self._check_kind(policy, violation)
         # Every report is counted (the browser reports only the kinds the room
         # enforces), and only the reported kind's count can block.
         counted = self._store.count_once(room_id, student_id, violation, now=self._clock.now(),
@@ -43,6 +45,11 @@ class ViolationReporter:
         assessment = assess(ledger, policy, self._rules, reported=violation)
         self._announce_breaches(room_id, student_id, assessment)
         return ReportOutcome(counted=counted, ledger=ledger, assessment=assessment, reported=violation)
+
+    @staticmethod
+    def _check_kind(policy: ProctoringPolicy, violation: ViolationType) -> None:
+        if violation in STRICT_TYPES and not policy.strict:
+            raise Conflict("This exam does not use strict proctoring", code="NOT_ENFORCED")
 
     def _authorize(self, principal: Principal, room_id: str, student_id: str) -> ProctoringPolicy:
         summary = self._exams.summary(room_id)

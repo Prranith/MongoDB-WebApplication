@@ -75,7 +75,8 @@ class MediaItem:
 
     def ref(self) -> MediaRef:
         return MediaRef(id=self.id, url=f"{URL_PREFIX}/{self.id}", mime_type=self.mime_type, name=self.name,
-                        size=self.size, scope_kind=self.scope.kind, scope_id=self.scope.id)
+                        size=self.size, scope_kind=self.scope.kind, scope_id=self.scope.id,
+                        created_at=self.created_at)
 
 
 @dataclass(frozen=True)

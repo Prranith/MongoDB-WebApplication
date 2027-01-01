@@ -59,6 +59,7 @@ class ExamSettingsIn(ApiModel):
     max_fullscreen_exits: int | None = Field(None, ge=1, le=20)
     max_copy_paste_attempts: int | None = Field(None, ge=1, le=50)
     reveal_hidden_failures: bool | None = None
+    strict_proctoring: bool | None = None
 
 
 class ExamPatchIn(ApiModel):

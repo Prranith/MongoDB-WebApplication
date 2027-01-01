@@ -48,7 +48,9 @@ from codeleaf.services.classic_api.routes.exam_shapes import extended_ids, limit
 
 REMOVED_BY_MENTOR = "Removed by Mentor"          # the old UI compares this text exactly
 V1_REMOVED_BY_MENTOR = "removed by mentor"
-VIOLATION_TYPES = {"fullscreen_exit": "fullscreen_exit", "copy_paste_attempt": "copy_paste"}
+VIOLATION_TYPES = {"fullscreen_exit": "fullscreen_exit", "copy_paste_attempt": "copy_paste",
+                   **{kind: kind for kind in ("tab_switch", "screenshot", "focus_lost", "screen_share_stopped",
+                                              "extra_display")}}
 QUESTION_TYPES = {"mongo_query": "query", "sql_query": "sql"}
 VERDICTS = {"accepted": "Accepted", "wrong_answer": "Wrong Answer", "runtime_error": "Runtime Error",
             "time_limit_exceeded": "Time Limit Exceeded", "compilation_error": "Compilation Error",
@@ -164,6 +166,8 @@ def kicked_entry(item: dict[str, Any]) -> dict[str, Any]:
              "copyPasteAttempts": int(violations.get("copyPasteAttempts") or 0)}
     if item.get("finishedAt"):
         entry["finishedAt"] = epoch(item["finishedAt"])
+    if violations.get("strict"):
+        entry["strictViolations"] = violations["strict"]
     if violations.get("lastFlaggedAt"):
         entry["lastFlaggedAt"] = epoch(violations["lastFlaggedAt"])
     return entry
@@ -173,6 +177,7 @@ def leaderboard_row(row: dict[str, Any], started_at: int | None, remaining: Any)
     violations = row.get("violations") or {}
     fullscreen = int(violations.get("fullscreenExits") or 0)
     copy_paste = int(violations.get("copyPasteAttempts") or 0)
+    strict = violations.get("strict") or {}
     timed = remaining is not None and bool(started_at)
     return {
         "studentId": row.get("studentId"), "name": row.get("name", "Unknown"), "rollNo": row.get("rollNo", "-"),
@@ -181,7 +186,8 @@ def leaderboard_row(row: dict[str, Any], started_at: int | None, remaining: Any)
         "lastSubmission": epoch(row.get("lastSubmissionAt")) or 0, "joinedAt": epoch(row.get("joinedAt")) or 0,
         "isBlocked": bool(row.get("removed")),
         "blockReason": kick_reason(row.get("removedReason")) if row.get("removed") else "",
-        "fullscreenExits": fullscreen, "copyPasteAttempts": copy_paste, "flagCount": fullscreen + copy_paste,
+        "fullscreenExits": fullscreen, "copyPasteAttempts": copy_paste, "flagCount": fullscreen + copy_paste + sum(strict.values()),
+        "strictViolations": strict,
         "lastFlaggedAt": epoch(violations.get("lastFlaggedAt")) or 0, "rank": row.get("rank"),
         "startedAt": started_at if timed else 0, "remainingSeconds": remaining if timed else None,
     }

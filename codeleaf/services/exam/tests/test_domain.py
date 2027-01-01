@@ -121,3 +121,9 @@ def test_natural_roll_order() -> None:
     rolls = ["21A10", "21A2", "", "20B1"]
     people = [_person(f"00000000000{i}", roll=r) for i, r in enumerate(rolls)]
     assert [p.roll_no for p in sorted(people, key=RankingPolicy.roll_key)] == ["20B1", "21A2", "21A10", ""]
+
+
+def test_strict_proctoring_turns_on_fullscreen_and_the_paste_block() -> None:
+    settings = ExamSettings.create({"strict_proctoring": True, "fullscreen_required": False})
+    assert settings.strict_proctoring and settings.fullscreen_required and settings.block_copy_paste
+    assert ExamSettings.create().strict_proctoring is False

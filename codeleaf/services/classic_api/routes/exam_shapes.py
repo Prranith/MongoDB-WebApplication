@@ -287,6 +287,7 @@ def classic_meta(view: dict[str, Any]) -> dict[str, Any]:
         "createdAt": str(epoch(view.get("createdAt")) or 0),
         "fullscreenMode": flag(settings.get("fullscreenRequired")),
         "blockCopyPaste": flag(settings.get("blockCopyPaste")),
+        "strictProctoring": flag(settings.get("strictProctoring")),
         "maxFullscreenExits": _number(settings.get("maxFullscreenExits", 5)),
         "maxCopyPasteAttempts": _number(settings.get("maxCopyPasteAttempts", 3)),
         "paperVersion": str(view.get("paperVersion") or ""),   # same value and type as /status
@@ -322,6 +323,8 @@ def classic_participant(view: dict[str, Any]) -> dict[str, Any]:
         violations = view.get("violations") or {}
         out["fullscreenExits"] = int(violations.get("fullscreenExits") or 0)
         out["copyPasteAttempts"] = int(violations.get("copyPasteAttempts") or 0)
+        if violations.get("strict"):
+            out["strictViolations"] = violations["strict"]
         for name in ("lastFlaggedAt", "lastFullscreenExitAt", "lastCopyPasteAt"):  # present once it happened
             if violations.get(name):
                 out[name] = epoch(violations[name])
@@ -337,8 +340,9 @@ def kicked_map(participants: list[dict[str, Any]]) -> dict[str, str]:
 #: classic settings key -> v1 settings key
 _SETTING_KEYS = {"timed": "timed", "duration": "durationMinutes", "fullscreenMode": "fullscreenRequired",
                  "blockCopyPaste": "blockCopyPaste", "maxFullscreenExits": "maxFullscreenExits",
-                 "maxCopyPasteAttempts": "maxCopyPasteAttempts", "revealHiddenFailures": "revealHiddenFailures"}
-_FLAG_SETTINGS = {"timed", "fullscreenMode", "blockCopyPaste", "revealHiddenFailures"}
+                 "maxCopyPasteAttempts": "maxCopyPasteAttempts", "revealHiddenFailures": "revealHiddenFailures",
+                 "strictProctoring": "strictProctoring"}
+_FLAG_SETTINGS = {"timed", "fullscreenMode", "blockCopyPaste", "strictProctoring", "revealHiddenFailures"}
 
 
 def classic_settings_in(settings: dict[str, Any]) -> dict[str, Any]:
@@ -406,7 +410,8 @@ def classic_leaderboard_row(row: dict[str, Any]) -> dict[str, Any]:
             "isBlocked": bool(row.get("removed")), "blockReason": row.get("removedReason") or "",
             "fullscreenExits": int(violations.get("fullscreenExits") or 0),
             "copyPasteAttempts": int(violations.get("copyPasteAttempts") or 0),
-            "lastFlaggedAt": epoch(violations.get("lastFlaggedAt")) or 0}
+            "lastFlaggedAt": epoch(violations.get("lastFlaggedAt")) or 0,
+            **({"strictViolations": violations["strict"]} if violations.get("strict") else {})}
 
 
 #: Separates a v1 job id from the classic shape its result needs (``<id>~<tag>``).

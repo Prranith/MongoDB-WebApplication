@@ -168,7 +168,7 @@ def test_reports_need_a_live_exam(harness: Harness, exams: FakeExamDirectory) ->
 def test_unknown_rooms_students_and_types_are_rejected(harness: Harness) -> None:
     assert report(harness, "copy_paste", room="10987654321").status_code == 404
     assert report(harness, "copy_paste", student="ghost").status_code == 404
-    assert report(harness, "screenshot").status_code == 422
+    assert report(harness, "telepathy").status_code == 422
     assert harness.anonymous().post(f"/api/v1/proctoring/exams/{ROOM}/participants/s1/violations",
                                     json={"type": "copy_paste"}).status_code == 401
 
@@ -240,3 +240,78 @@ def test_service_refuses_to_start_without_an_exam_directory() -> None:
 
     with pytest.raises(ModuleGraphError, match="proctoring requires ExamDirectory"):
         Harness(services=["proctoring"])
+
+
+# Strict proctoring ------------------------------------------------------------
+STRICT = ["tab_switch", "screenshot", "focus_lost", "screen_share_stopped", "extra_display"]
+JPEG = b"\xff\xd8\xff\xe0" + b"\x01" * 100
+
+
+@pytest.fixture
+def strict(exams: FakeExamDirectory) -> Harness:
+    exams.policy = replace(exams.policy, strict=True)
+    return Harness(services=["proctoring", "media"], fakes={ExamDirectory: exams})
+
+
+def upload(harness: Harness, *, account: str = "acct-1", scope: str = f"{ROOM}:s1"):
+    return harness.login_as(account).post("/api/v1/media", data={"scopeKind": "proctoring", "scopeId": scope},
+                                          files={"file": ("tab_switch.jpg", JPEG, "image/jpeg")})
+
+
+def evidence(harness: Harness, *, account: str = MENTOR, student: str = "s1"):
+    return harness.login_as(account).get(f"/api/v1/proctoring/exams/{ROOM}/participants/{student}/evidence")
+
+
+@pytest.mark.parametrize("kind", STRICT)
+def test_one_strict_violation_blocks_at_once(strict: Harness, kind: str) -> None:
+    body = report(strict, kind).json()
+    assert body["blocked"] is True and body["blockedReason"] and body["strict"] == {kind: 1}
+    [event] = strict.events.of_type(ViolationLimitReached)
+    assert event.violation_type == kind and event.reason == body["blockedReason"]
+    [counts] = strict.container.resolve(ProctoringLedger).counts(ROOM, ["s1"]).values()
+    assert counts.strict == {kind: 1} and counts.total == 1
+
+
+def test_strict_kinds_are_refused_when_the_exam_does_not_use_them(harness: Harness) -> None:
+    response = report(harness, "tab_switch")
+    assert response.status_code == 409 and response.json()["error"]["code"] == "NOT_ENFORCED"
+    assert harness.events.of_type(ViolationLimitReached) == []
+
+
+def test_a_reinstated_student_is_blocked_again_by_the_next_strict_violation(strict: Harness) -> None:
+    report(strict, "tab_switch")
+    strict.events.publish(ParticipantReinstated(room_id=ROOM, student_id="s1"))
+    strict.clock.advance(5)
+    assert report(strict, "tab_switch").json()["blocked"] is True
+    assert len(strict.events.of_type(ViolationLimitReached)) == 2
+
+
+def test_only_the_mentor_sees_the_screenshot(strict: Harness, exams: FakeExamDirectory) -> None:
+    report(strict, "tab_switch")
+    exams.participants["s1"] = replace(exams.participants["s1"], kicked=True, finished=True)
+    assert upload(strict).status_code == 201   # the report removed the student before the picture arrived
+
+    [item] = evidence(strict).json()["items"]
+    assert item["name"] == "tab_switch.jpg" and item["createdAt"]
+    assert strict.login_as(MENTOR).get(item["url"]).content == JPEG
+    assert evidence(strict, account="acct-1").status_code == 403
+    for account in ("acct-1", "acct-2"):
+        assert strict.login_as(account).get(item["url"]).status_code == 403
+        assert strict.login_as(account).delete(item["url"]).status_code == 403
+    assert strict.login_as(MENTOR).get(item["url"]).status_code == 200
+
+
+def test_screenshots_need_a_recorded_violation_of_the_students_own(strict: Harness) -> None:
+    assert upload(strict).status_code == 403                                   # nothing happened yet
+    report(strict, "tab_switch")
+    assert upload(strict, account="acct-2").status_code == 403                 # someone else's session
+    assert upload(strict, scope=f"{ROOM}:s2", account="acct-1").status_code == 403
+    assert upload(strict, scope=ROOM).status_code == 403
+    assert [upload(strict).status_code for _ in range(11)] == [201] * 10 + [403]
+
+
+def test_purging_the_exam_deletes_the_screenshots(strict: Harness) -> None:
+    report(strict, "screenshot")
+    url = upload(strict).json()["url"]
+    strict.events.publish(ExamPurged(room_id=ROOM))
+    assert strict.login_as(MENTOR).get(url).status_code == 404
