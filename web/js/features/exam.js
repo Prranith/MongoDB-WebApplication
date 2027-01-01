@@ -409,21 +409,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     mode.className = `exam-generation-log-mode ${modeState.className}`;
   }
 
-  function canonicalExamOutput(value) {
-    if (Array.isArray(value)) return value.map(canonicalExamOutput);
-    if (value && typeof value === 'object') {
-      return Object.keys(value).sort().reduce((result, key) => {
-        result[key] = canonicalExamOutput(value[key]);
-        return result;
-      }, {});
-    }
-    return value;
-  }
-
-  function examOutputsMatch(actual, expected) {
-    return JSON.stringify(canonicalExamOutput(actual)) === JSON.stringify(canonicalExamOutput(expected));
-  }
-
   function renderQuestionHtml(q, roomId) {
     const source = q && q.text ? q.text : '';
     let html = typeof marked !== 'undefined'
@@ -917,14 +902,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   });
 
   // Segmented countdown for the waiting room: [DD] HH : MM : SS
-  function waitCountdownHtml(ms) {
-    const total = Math.max(0, Math.floor(ms / 1000));
-    const parts = [];
+  function waitCountdownText(ms) {
+    const total = Math.max(0, Math.ceil(ms / 1000));
     const days = Math.floor(total / 86400);
-    if (days) parts.push([days, 'days']);
-    parts.push([Math.floor((total % 86400) / 3600), 'hrs'], [Math.floor((total % 3600) / 60), 'min'], [total % 60, 'sec']);
-    return parts.map(([value, unit]) =>
-      `<span class="ewr-seg"><b>${String(value).padStart(2, '0')}</b><i>${unit}</i></span>`).join('<span class="ewr-colon">:</span>');
+    const parts = [Math.floor((total % 86400) / 3600), Math.floor((total % 3600) / 60), total % 60];
+    return (days ? `${days}d ` : '') + parts.map(value => String(value).padStart(2, '0')).join(':');
   }
 
   function showExamToast(message) {
@@ -974,6 +956,15 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     return (h > 0 ? h + ':' : '') + pad(m) + ':' + pad(s);
   }
 
+  // The seconds left are whole numbers, so each poll lands up to a second away from the last: keep the first.
+  const shownDeadlines = new Map();
+  function steadyDeadline(studentId, deadline) {
+    const shown = shownDeadlines.get(studentId);
+    if (shown && Math.abs(shown - deadline) < 2) return shown;
+    shownDeadlines.set(studentId, deadline);
+    return deadline;
+  }
+
   function tickLeaderboardCountdowns() {
     const cells = document.querySelectorAll('#mentor-lb-tbody .exam-lb-countdown[data-deadline]');
     if (!cells.length) return;
@@ -982,12 +973,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const deadline = Number(cell.getAttribute('data-deadline'));
       if (!deadline) return;
       const left = deadline - nowSecs;
-      cell.textContent = fmtTimeLeft(left);
+      setText(cell, fmtTimeLeft(left));
       cell.classList.toggle('is-low', left <= 60);
     });
   }
 
-  setInterval(tickLeaderboardCountdowns, 1000);
+  setInterval(tickLeaderboardCountdowns, 250);
 
   function copyText(text) {
     navigator.clipboard.writeText(text).catch(() => {
@@ -1025,6 +1016,40 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     if (tone === 'error') saveEl.classList.add('is-error');
   }
 
+  // The server's clock. Answers carry its time in whole seconds, so one answer only says that the true time lies
+  // in a range about a second wide. The estimate moves only when an answer rules it out, and then gradually:
+  // following every answer made the countdowns skip, stop and count seconds twice.
+  const serverClock = (() => {
+    const MAX_DRIFT = 0.1;       // a correction makes a shown second at most 10% shorter or longer
+    const JUMP_MS = 1500;        // further off than this (the computer slept): correct at once
+    let target = null, offset = 0, readAt = 0;   // offset: server time minus performance.now()
+    return {
+      sync(serverSeconds, sentAt, receivedAt) {
+        const second = Number(serverSeconds) * 1000;
+        if (!(second > 0)) return;
+        const earliest = second - receivedAt, latest = second + 1000 - sentAt;
+        if (target === null) {
+          target = offset = (earliest + latest) / 2;
+          readAt = performance.now();
+        } else {
+          target = Math.min(latest, Math.max(earliest, target));
+        }
+      },
+      now() {
+        if (target === null) return Date.now();
+        const at = performance.now(), gap = target - offset, step = (at - readAt) * MAX_DRIFT;
+        offset = Math.abs(gap) > JUMP_MS ? target : offset + Math.max(-step, Math.min(step, gap));
+        readAt = at;
+        return at + offset;
+      },
+    };
+  })();
+  // Countdowns are painted several times a second, so each new second shows on time.
+  const COUNTDOWN_MS = 200;
+  function setText(node, text) {
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+
   async function apiCall(url, method = 'GET', body = null, options = {}) {
     try {
       const opts = {
@@ -1033,8 +1058,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         ...options,
       };
       if (body) opts.body = JSON.stringify(body);
+      const sentAt = performance.now();
       const res = await fetch(url, opts);
+      const receivedAt = performance.now();
       let data = await res.json();
+      if (data) serverClock.sync(data.serverTime || (data.meta && data.meta.serverTime), sentAt, receivedAt);
       if (!res.ok && data) data.httpStatus = res.status;
       if (res.status === 401 && data && data.code === 'AUTH_REQUIRED') requireSignInThenReload();
       if (window.RateLimitNotice) window.RateLimitNotice.check(data);
@@ -1089,8 +1117,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     const status = el('student-console-status');
     if (status) {
       status.style.color = '';
-      status.classList.remove('exam-query-verdict', 'is-accepted', 'is-wrong');
+      delete status.dataset.verdict;
     }
+    studentNS._showQueryVerdict(null);   // the last answer's result is not this one's
     state.student.progressBarActive = true;
     state.student.runLog = [];
     renderExamRunLog();
@@ -1102,6 +1131,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       onProgress: run.onProgress,
       finish(outcome, end) {
         if (state.student.runProgress === progress) state.student.progressBarActive = false;
+        if (status && end && end.verdict) status.dataset.verdict = end.verdict;   // green or red
         run.finish(outcome, end);
       }
     };
@@ -1165,7 +1195,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   function customRunEnding(res, q) {
     const label = { accepted: 'Matches the expected output', wrong_answer: "Doesn't match the expected output", runtime_error: 'Runtime error' }[res.verdict]
       || (isExecutionFailure(res.results[0]) ? 'Finished with errors' : 'Finished');
-    return [/^Matches|^Finished$/.test(label) ? 'done' : 'error', { label, engine: examEngine(q) }];
+    return [/^Matches|^Finished$/.test(label) ? 'done' : 'error', {
+      label, engine: examEngine(q), verdict: { accepted: 'accepted', wrong_answer: 'wrong' }[res.verdict]
+    }];
   }
 
   // How a run that did not complete ends the progress line.
@@ -1188,8 +1220,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
   const EARLY_POLL_MS = 10000, START_IS_NEAR_MS = 2 * 60 * 1000;
   function startIsFar() {
     if (!state.student.waitScheduleKey) return false;
-    const serverNow = Date.now() + (Number(state.student.clockOffset) || 0);
-    return Number(state.student.scheduleWatchAt) * 1000 - serverNow > START_IS_NEAR_MS;
+    return Number(state.student.scheduleWatchAt) * 1000 - serverClock.now() > START_IS_NEAR_MS;
   }
   function studentPollDelay(quickest = WAITING_POLL_MS) {
     const count = Number((state.student && state.student.participantCount) || 0);
@@ -1900,13 +1931,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     },
 
     // ── Scheduled start, settings, paper menu, discard ─────────────────────
-    _serverNow() {
-      return Date.now() + (Number(state.mentor.clockOffset) || 0);
-    },
-
     _applyServerSchedule(meta) {
       if (!meta) return;
-      if (meta.serverTime) state.mentor.clockOffset = Number(meta.serverTime) * 1000 - Date.now();
       state.mentor.scheduledStartAt = meta.scheduledStartAt ? Number(meta.scheduledStartAt) : null;
       mentor._setScheduleReady(meta.scheduleReady === '1' || meta.scheduleReady === true);
     },
@@ -1945,7 +1971,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const waiting = m.status === 'waiting' && !m.isPlayback;
       const at = Number(m.scheduledStartAt || 0);
       const ready = !!m.scheduleReady;
-      const now = mentor._serverNow();
+      const now = serverClock.now();
       const chip = el('mentor-schedule-chip');
       if (chip) {
         const show = waiting && !!at;
@@ -2003,7 +2029,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         showExamAlert('Add at least one question before confirming the schedule.', { title: 'No Questions', danger: true });
         return;
       }
-      if (at * 1000 < mentor._serverNow() + 60 * 1000) {
+      if (at * 1000 < serverClock.now() + 60 * 1000) {
         showExamAlert('The start time is less than a minute away or has passed. Open Settings to pick a new time, or choose Start Exam to begin now.', { title: 'Schedule Too Close', danger: true });
         return;
       }
@@ -2170,7 +2196,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         // Only a time the mentor actually changed has to be in the future; an
         // unchanged one must not block saving the other settings.
         const changed = !Number.isFinite(when) || Math.floor(when / 1000) !== Number(m.scheduledStartAt || 0);
-        if (!Number.isFinite(when) || (changed && when < mentor._serverNow() + 60 * 1000)) { fail('Pick a start time at least a minute from now.'); return; }
+        if (!Number.isFinite(when) || (changed && when < serverClock.now() + 60 * 1000)) { fail('Pick a start time at least a minute from now.'); return; }
       }
       const save = el('btn-save-settings');
       save.disabled = true;
@@ -2255,6 +2281,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     _updateStatusUI(status) {
       state.mentor.status = status;
+      if (status !== 'live') el('mentor-timer-row').style.display = 'none';
       setTimeout(() => mentor._renderSchedule(), 0);
       const waitingNow = status === 'waiting' && !state.mentor.isPlayback;
       const hideWhen = (id, hidden) => { const node = el(id); if (node) node.style.display = hidden ? 'none' : ''; };
@@ -2339,10 +2366,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const remaining = mentor._secondsLeft();
         const timerEl = el('mentor-timer-display');
         if (!timerEl) return;
-        timerEl.textContent = formatTime(remaining);
-        timerEl.className = 'exam-timer-display';
-        if (remaining <= 60) timerEl.classList.add('exam-timer-critical');
-        else if (remaining <= 300) timerEl.classList.add('exam-timer-warning');
+        setText(timerEl, formatTime(remaining));
+        timerEl.classList.toggle('exam-timer-critical', remaining <= 60);
+        timerEl.classList.toggle('exam-timer-warning', remaining > 60 && remaining <= 300);
         if (remaining <= 0) {
           clearInterval(state.mentor.timerInterval);
           mentor._timeIsUp();
@@ -2350,13 +2376,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           checkedAt = Date.now();
           mentor._refreshDuration();
         }
-      }, 1000);
+      }, COUNTDOWN_MS);
     },
 
     // Read on every tick: an administrator can add time to a running exam.
     _secondsLeft() {
       const { startedAt, duration } = state.mentor;
-      return (duration * 60) - Math.floor((mentor._serverNow() / 1000) - startedAt);
+      return (duration * 60) - Math.floor((serverClock.now() / 1000) - startedAt);
     },
 
     // False when the server did not answer.
@@ -3818,7 +3844,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         return;
       }
       const at = Number(state.mentor.scheduledStartAt || 0);
-      const pending = at && at * 1000 > mentor._serverNow();
+      const pending = at && at * 1000 > serverClock.now();
       if (pending && !state.mentor.scheduleReady) return mentor.confirmSchedule();
       if (pending) return mentor.startExamNow();
       return mentor._startExamRequest(false);
@@ -3826,7 +3852,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
 
     async startExamNow() {
       const at = Number(state.mentor.scheduledStartAt || 0);
-      if (at && at * 1000 > mentor._serverNow()) {
+      if (at && at * 1000 > serverClock.now()) {
         const ok = await showExamConfirm(`This exam is scheduled for ${fmtWhen(at)}.\n\nStarting now lets every waiting student in immediately and removes the schedule.`, {
           title: 'Start now?', danger: true, confirmText: 'Start now', cancelText: 'Keep the schedule',
         });
@@ -4081,7 +4107,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const secsLeft = (row.remainingSeconds === null || row.remainingSeconds === undefined)
           ? null
           : Number(row.remainingSeconds);
-        const deadline = secsLeft === null ? '' : (Date.now() / 1000 + secsLeft);
+        const deadline = secsLeft === null ? '' : steadyDeadline(row.studentId, Date.now() / 1000 + secsLeft);
         const timeLeftCell = `<td class="exam-lb-time exam-lb-countdown${secsLeft !== null && secsLeft <= 60 ? ' is-low' : ''}" data-deadline="${deadline}">${secsLeft === null ? '—' : fmtTimeLeft(secsLeft)}</td>`;
 
         return `
@@ -4809,6 +4835,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const tick = async () => {
         const res = await apiCall(`/api/exam/room/${roomId}?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(res);
         if (roomIsGone(res)) { studentNS._roomGone(); return; }
+        setText(el('wait-connection'), res.status === 'ok' ? 'Connected' : 'Reconnecting…');
         if (res.status === 'ok') {
           if (isStudentKicked(res.kicked, state.student.studentId)) {
             const reason = res.kicked[state.student.studentId];
@@ -4874,9 +4901,13 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       rules.push('Use Run to check sample cases, and Submit to have your answer graded.');
       const list = el('wait-rules');
       if (list) list.innerHTML = rules.map(rule => `<li>${rule}</li>`).join('');
+      const user = (window.Auth && Auth.user) || {};
+      setText(el('wait-candidate'), state.student.name || user.name || '—');
+      setText(el('wait-roll'), state.student.rollNo || '—');
+      setText(el('wait-email'), user.email || '—');
+      setText(el('wait-duration'), on(meta.timed) ? `${parseInt(meta.duration, 10) || 60} minutes` : 'No time limit');
       const checks = el('wait-checks');
-      if (checks && !checks.dataset.done) {
-        checks.dataset.done = '1';
+      if (checks) {
         const items = [
           ['Browser', !!(window.fetch && window.Promise), 'Supported'],
           ['Connection', navigator.onLine !== false, navigator.onLine === false ? 'Offline' : 'Online'],
@@ -4884,7 +4915,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           ['Screen', window.innerWidth >= 1024, window.innerWidth >= 1024 ? 'Large enough' : 'Use a larger screen'],
         ];
         checks.innerHTML = items.map(([name, ok, text]) =>
-          `<li class="${ok ? 'is-ok' : 'is-warn'}"><span>${name}</span><b>${ok ? '✓' : '!'} ${escapeExamHtml(text)}</b></li>`).join('');
+          `<li class="${ok ? 'is-ok' : 'is-warn'}"><span>${name}</span><b>${escapeExamHtml(text)}</b></li>`).join('');
       }
     },
 
@@ -4900,7 +4931,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const box = el('wait-schedule');
       if (box) box.hidden = true;
       const status = el('wait-status-text');
-      if (status) status.innerHTML = '// Waiting for the mentor to start the exam...<span class="exam-blink">_</span>';
+      setText(status, 'Waiting for the mentor to start the exam');
     },
 
     // Waiting-room state, derived from the server on every poll:
@@ -4912,32 +4943,25 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
     _updateWaitSchedule(roomId, meta) {
       const at = Number(meta.scheduledStartAt || 0);
       const ready = String(meta.scheduleReady) === '1' || meta.scheduleReady === true;
-      if (meta.serverTime) state.student.clockOffset = Number(meta.serverTime) * 1000 - Date.now();
-      const serverNow = () => Date.now() + (Number(state.student.clockOffset) || 0);
       const box = el('wait-schedule');
       const status = el('wait-status-text');
-      const BLINK = '<span class="exam-blink">_</span>';
       const key = (at && ready) ? String(at) : '';
 
       if (!key) {
         // Not started: hide any previous countdown and stop its timers.
         if (state.student.waitScheduleKey) studentNS._clearWaitSchedule();
         if (box) box.hidden = true;
-        if (status) {
-          status.innerHTML = at
-            ? '// The exam has not been started yet. The mentor is still preparing it' + BLINK
-            : '// The exam has not been started yet. Waiting for the mentor' + BLINK;
-        }
+        setText(status, at ? 'The mentor is still preparing the exam' : 'Waiting for the mentor to start the exam');
         return;
       }
 
       const render = () => {
-        const remaining = at * 1000 - serverNow();
-        if (el('wait-schedule-label')) el('wait-schedule-label').textContent = `Starts automatically · ${fmtWhen(at)}`;
+        const remaining = at * 1000 - serverClock.now();
+        setText(el('wait-schedule-label'), `Starts ${fmtWhen(at)}`);
         if (remaining > 0) {
           state.student.waitStartingSince = null;
-          if (el('wait-schedule-countdown')) el('wait-schedule-countdown').innerHTML = waitCountdownHtml(remaining);
-          if (status) status.innerHTML = '// Stay on this page: the exam opens automatically' + BLINK;
+          setText(el('wait-schedule-countdown'), waitCountdownText(remaining));
+          setText(status, 'The exam is scheduled');
           if (box) box.hidden = false;
           return;
         }
@@ -4945,12 +4969,12 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         // has not opened shortly after, fall back to the plain waiting state.
         if (!state.student.waitStartingSince) state.student.waitStartingSince = Date.now();
         if (Date.now() - state.student.waitStartingSince < 90000) {
-          if (el('wait-schedule-countdown')) el('wait-schedule-countdown').textContent = 'Starting…';
-          if (status) status.innerHTML = '// The exam is starting' + BLINK;
+          setText(el('wait-schedule-countdown'), '00:00:00');
+          setText(status, 'The exam is starting…');
           if (box) box.hidden = false;
         } else {
           if (box) box.hidden = true;
-          if (status) status.innerHTML = '// Waiting for the mentor to start the exam...' + BLINK;
+          setText(status, 'Waiting for the mentor to start the exam');
         }
       };
 
@@ -4958,9 +4982,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       studentNS._clearWaitSchedule();
       state.student.waitScheduleKey = key;
       state.student.scheduleWatchAt = at;
-      state.student.waitCountdown = setInterval(render, 1000);
+      state.student.waitCountdown = setInterval(render, COUNTDOWN_MS);
       render();
-      const msUntil = at * 1000 - serverNow();
+      const msUntil = at * 1000 - serverClock.now();
       const MAX_TIMEOUT = 2147000000;
       if (msUntil < MAX_TIMEOUT) {
         // Poll just after the start, with jitter so a class does not arrive at once.
@@ -4999,7 +5023,6 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         state.student.waitRetryTimer = setTimeout(() => studentNS.initWaitingRoom(roomId, (res.meta && res.meta.title) || roomId), 3000);
         return;
       }
-      if (res.meta.serverTime) state.student.clockOffset = Number(res.meta.serverTime) * 1000 - Date.now();
 
       state.student.roomId = roomId;
       state.student.questions = res.questions || [];
@@ -5067,6 +5090,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       // Render question nav
       studentNS._renderQNav();
 
+      studentNS._showWatermark();
       showPanel('exam-student-exam-panel');
       window.CodeLeafRouter?.navigate?.('/exampaper');
 
@@ -5082,7 +5106,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         const statusRes = await apiCall(`/api/exam/room/${roomId}/status?studentId=${encodeURIComponent(state.student.studentId || '')}`); rememberParticipantCount(statusRes);
         if (roomIsGone(statusRes)) { studentNS._roomGone(); return; }
         if (statusRes.status === 'ok') {
-          if (statusRes.serverTime) state.student.clockOffset = Number(statusRes.serverTime) * 1000 - Date.now();
+          studentNS._showWatermark();
           if (isStudentKicked(statusRes.kicked, state.student.studentId)) {
             const reason = statusRes.kicked[state.student.studentId];
             clearInterval(state.student.pollInterval);
@@ -5140,7 +5164,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
           if (previous && previous.type === question.type) {
             for (const key of [
               '_studentDraft', '_studentDrafts', '_studentSelectedOption',
-              '_studentSelectedOptions', '_studentResult'
+              '_studentSelectedOptions', '_studentResult', '_studentVerdict'
             ]) {
               if (previous[key] !== undefined) question[key] = previous[key];
             }
@@ -5186,16 +5210,37 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       timerEl.style.fontSize = '12px';
 
       clearInterval(state.student.timerInterval);
-      state.student.timerInterval = setInterval(() => {
-        const elapsed = Math.floor(((Date.now() + (Number(state.student.clockOffset) || 0)) / 1000) - startedAt);
-        const remaining = (durationMin * 60) - elapsed;
-        timerEl.textContent = formatTime(Math.max(0, remaining));
+      const paint = () => {
+        const remaining = (durationMin * 60) - Math.floor(serverClock.now() / 1000 - startedAt);
+        setText(timerEl, formatTime(Math.max(0, remaining)));
         timerEl.style.color = remaining <= 60 ? 'var(--red)' : remaining <= 300 ? 'var(--yellow)' : 'var(--green2)';
-        if (remaining <= 0) {
-          clearInterval(state.student.timerInterval);
-          studentNS._timeIsUp();
-        }
-      }, 1000);
+        return remaining;
+      };
+      paint();
+      state.student.timerInterval = setInterval(() => {
+        if (paint() > 0) return;
+        clearInterval(state.student.timerInterval);
+        studentNS._timeIsUp();
+      }, COUNTDOWN_MS);
+    },
+
+    // The student's email and roll number, faint across the whole exam screen, so a photo or a screenshot
+    // of the paper shows whose screen it was.
+    _showWatermark() {
+      const mark = el('student-watermark');
+      if (!mark) return;
+      const { rollNo, name } = state.student;
+      const email = String((window.Auth && Auth.user && Auth.user.email) || '');
+      const lines = [email || name, rollNo].filter(Boolean).map(String);
+      const text = lines.join('\n');
+      if (mark.dataset.text === text) return;
+      mark.dataset.text = text;
+      const width = Math.max(300, Math.max(0, ...lines.map(line => line.length)) * 9 + 110), height = 190;
+      const rows = lines.map((line, index) =>
+        `<text x="50%" y="${height / 2 + index * 20}" text-anchor="middle">${escapeExamHtml(line)}</text>`).join('');
+      const tile = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`
+        + `<g fill="#fff" font-family="Segoe UI, Arial, sans-serif" font-size="15" transform="rotate(-22 ${width / 2} ${height / 2})">${rows}</g></svg>`;
+      mark.style.backgroundImage = lines.length ? `url("data:image/svg+xml,${encodeURIComponent(tile)}")` : 'none';
     },
 
     async _timeIsUp() {
@@ -5511,6 +5556,7 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             el('student-submit-query-btn').style.opacity = '0.4';
           }
 
+          studentNS._showQueryVerdict(q._studentVerdict);
           // Automatically fetch expected preview on question select
           studentNS._fetchExpectedPreview(q.id);
         } else {
@@ -5893,7 +5939,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
         });
         const matched = sampled.passed === sampled.total;
         runProgress.finish(matched ? 'done' : 'error', {
-          label: `${sampled.passed} of ${sampled.total} sample ${sampled.total === 1 ? 'case matches' : 'cases match'}`, engine: examEngine(q)
+          label: `${sampled.passed} of ${sampled.total} sample ${sampled.total === 1 ? 'case matches' : 'cases match'}`, engine: examEngine(q),
+          verdict: matched ? 'accepted' : 'wrong'
         });
         if (studentNS.isCurrentQ(q)) {
           studentNS.initConsoleTabs();
@@ -6107,7 +6154,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (res && res.status === 'queued') res = await waitForGrading(res, gradeProgress && gradeProgress.onProgress);
       if (gradeProgress) {
         if (res.status === 'ok') {
-          gradeProgress.finish(res.correct ? 'done' : 'error', { label: res.correct ? 'Accepted' : 'Wrong answer', engine: examEngine(q) });
+          gradeProgress.finish(res.correct ? 'done' : 'error', {
+            label: res.correct ? 'Accepted' : 'Wrong answer', engine: examEngine(q), verdict: res.correct ? 'accepted' : 'wrong'
+          });
         } else failExamProgress(gradeProgress, res, 'The answer was not submitted');
       }
 
@@ -6156,7 +6205,11 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
             if (outputArea) outputArea.innerHTML = `<div style="color:var(--green3);font-weight:bold;font-size:12px">Submitted</div><div style="margin-top:6px;font-size:11px;color:var(--text3)">Score: ${res.score} / ${q.marks}</div>`;
           }
         } else {
-          studentNS._fetchExpectedPreview(q.id);
+          q._studentVerdict = { correct: !!isCorrect, score: res.score, marks: q.marks };
+          if (studentNS.isCurrentQ(q)) {
+            studentNS._showQueryVerdict(q._studentVerdict);
+            studentNS._fetchExpectedPreview(q.id);
+          }
         }
         state.student.status[q.id] = 'submitted';
       } else {
@@ -6440,16 +6493,15 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       }
     },
 
-    _updateQueryVerdict(questionId, results) {
-      const expected = state.student.expectedPreview[questionId];
-      const status = el('student-console-status');
-      if (!status || !Array.isArray(expected)) return;
-      const correct = examOutputsMatch(results, expected);
-      status.textContent = correct ? '— Accepted' : '— Wrong Answer';
-      status.style.color = correct ? 'var(--green3)' : 'var(--red)';
-      status.classList.toggle('exam-query-verdict', true);
-      status.classList.toggle('is-accepted', correct);
-      status.classList.toggle('is-wrong', !correct);
+    // How the submitted query was graded, above its output: green when accepted, red when wrong.
+    _showQueryVerdict(verdict) {
+      const box = el('student-query-verdict');
+      if (!box) return;
+      box.hidden = !verdict;
+      if (!verdict) { box.textContent = ''; return; }
+      box.className = `exam-query-result ${verdict.correct ? 'is-accepted' : 'is-wrong'}`;
+      const score = verdict.score !== undefined ? `<span>Score ${escapeExamHtml(String(verdict.score))} / ${escapeExamHtml(String(verdict.marks))}</span>` : '';
+      box.innerHTML = `<b>${verdict.correct ? '✓ Accepted' : '✗ Wrong answer'}</b>${score}`;
     },
 
     async finishExam() {
@@ -6657,8 +6709,9 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       if (status) {
         status.textContent = '— Ready';
         status.style.color = 'var(--text3)';
-        status.classList.remove('exam-query-verdict', 'is-accepted', 'is-wrong');
+        delete status.dataset.verdict;
       }
+      studentNS._showQueryVerdict(null);
     },
 
     // Result of Run (sample cases, ungraded) or Submit (every case, graded).
@@ -7219,8 +7272,8 @@ async function generateCodingOutputsWithFallback(language, editorialCode, inputs
       const delta = event.clientX - startX;
       const total = grid.getBoundingClientRect().width;
       const left = Math.max(280, Math.min(total - 500, startLeft + delta));
-      const right = Math.max(420, total - left - 3);
-      grid.style.gridTemplateColumns = `${left}px 3px ${right}px`;
+      const right = Math.max(420, total - left - 1);
+      grid.style.gridTemplateColumns = `${left}px 1px ${right}px`;
     };
 
     const onMouseUp = () => {

@@ -18,13 +18,16 @@ from codeleaf.services.admin.application.pulse import by_project
 from codeleaf.services.admin.domain.csv_text import cell, to_csv
 from codeleaf.services.admin.domain.stream import Position, page_of
 from codeleaf.services.admin.infrastructure.cluster_probe import MongoClusterProbe
+from codeleaf.services.admin.infrastructure.event_store import MongoPlatformEventLog
 from codeleaf.services.admin.tests.fakes import T0, Console, console, control_fakes
 
 V1 = "/api/v1/admin"
 
 
 @pytest.fixture
-def world():
+def world(monkeypatch):
+    # The events happen on a fixed day, and mongomock deletes expired rows by the real clock.
+    monkeypatch.setattr(MongoPlatformEventLog, "RETENTION", timedelta(days=36500))
     fakes = control_fakes()
     fakes[IdentityAdmin].auth_events = [
         {"id": f"a{i}", "kind": "login", "userId": f"u{i % 3 + 1}", "success": i % 2 == 0, "ip": "10.0.0.1",

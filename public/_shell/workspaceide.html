@@ -108,13 +108,14 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
 <!-- Style Sheet -->
-<link rel="stylesheet" href="/_b/style.816c4ca04772.css"/>
+<link rel="stylesheet" href="/_b/style.96c02df6b16e.css"/>
 <link rel="stylesheet" href="/_b/ide.cefd41e227d9.css"/>
 <link rel="stylesheet" href="/_b/platform.7bc7aa3433bc.css"/>
 <link rel="stylesheet" href="/_b/progress.5ecc3a603eba.css"/>
 <link rel="stylesheet" href="/_b/assistant.6705cd72a52e.css"/>
 <link rel="stylesheet" href="/_b/auth.47d243bb4321.css"/>
 <link rel="stylesheet" href="/_b/exam-create.2871640961d5.css"/>
+<link rel="stylesheet" href="/_b/exam-wait.12bff54319e1.css"/>
 <link rel="stylesheet" href="/_b/meeting.f8d09c18efaa.css"/>
 <script>window.__CODELEAF_ROUTE = {"name":"workspace","initial":"workspace"};</script></head>
 <body>
@@ -1139,6 +1140,9 @@
         <span class="exam-schedule-dot" aria-hidden="true"></span><span id="mentor-schedule-chip-text"></span>
       </button>
       <span class="exam-status-chip exam-chip-waiting edh-status" id="mentor-status-chip">WAITING</span>
+      <span class="edh-timer" id="mentor-timer-row" style="display:none" title="Time remaining in this exam">
+        <span class="exam-timer-display" id="mentor-timer-display">--:--</span><span class="edh-lbl">left</span>
+      </span>
       <span class="edh-sep" aria-hidden="true"></span>
       <button class="edh-btn" id="btn-exam-settings" type="button" onclick="ExamPortal.mentor.openSettings()" title="Time limit, start time, fullscreen, copy &amp; paste" aria-haspopup="dialog">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
@@ -1235,13 +1239,6 @@
         <div class="exam-sidebar-row">
           <span class="exam-sidebar-key">Status</span>
           <span class="exam-status-chip exam-chip-waiting" id="mentor-sidebar-chip">WAITING</span>
-        </div>
-        <div class="exam-sidebar-row" id="mentor-timer-row" style="display:none">
-          <span class="exam-sidebar-key">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:middle;margin-right:3px"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zm.01 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23L12.5 13V7z"/></svg>
-            Time Remaining
-          </span>
-          <span class="exam-timer-display" id="mentor-timer-display">--:--</span>
         </div>
         <div class="exam-sidebar-row" style="margin-top:8px">
           <span class="exam-sidebar-key">Questions</span>
@@ -1542,49 +1539,42 @@
   </main>
 </div>
 
-<!-- Student: Waiting Room -->
+<!-- Student: Waiting Room (css/exam-wait.css) -->
 <div class="exam-overlay" id="exam-student-wait-panel">
-  <div class="exam-topbar ewr-topbar">
-    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="22" height="22" alt="CodeLeaf"/>
-    <span class="exam-topbar-title" id="wait-room-title">Waiting Room</span>
-    <span class="exam-status-chip exam-chip-waiting" style="margin-left:auto">WAITING</span>
-  </div>
-  <div class="exam-body ewr-body">
-    <div class="ewr-bg" aria-hidden="true"></div>
-    <div class="ewr-grid exam-wait-content">
-      <section class="ewr-hero">
-        <div class="ewr-orb" aria-hidden="true">
-          <span class="ewr-ring"></span><span class="ewr-ring ewr-ring-2"></span>
-          <img src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="44" height="44" alt=""/>
-        </div>
-        <div class="ewr-kicker">You're in the waiting room</div>
-        <h1 class="ewr-title exam-wait-title" id="wait-room-name">Room Title</h1>
-        <div class="ewr-id">Room <span class="exam-room-id-text" id="wait-room-id-display">---</span></div>
-
-        <div class="exam-wait-schedule ewr-countdown" id="wait-schedule" hidden>
-          <span class="exam-wait-schedule-label" id="wait-schedule-label">Starts automatically</span>
-          <span class="exam-wait-schedule-countdown" id="wait-schedule-countdown">--:--:--</span>
-        </div>
-        <div class="exam-wait-status ewr-status" id="wait-status-text">
-          // Waiting for mentor to start the exam...<span class="exam-blink">_</span>
-        </div>
-        <div class="ewr-hint">Keep this tab open. The exam opens here by itself; you don't need to refresh.</div>
+  <header class="ewr-bar">
+    <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="18" height="18" alt="CodeLeaf"/>
+    <span class="ewr-bar-title" id="wait-room-title">Waiting Room</span>
+    <span class="ewr-bar-state">Not started</span>
+  </header>
+  <div class="ewr-panes">
+    <main class="ewr-main">
+      <h1 class="ewr-title" id="wait-room-name">Room Title</h1>
+      <p class="ewr-status" id="wait-status-text" role="status">Waiting for the mentor to start the exam</p>
+      <div class="ewr-countdown" id="wait-schedule" hidden>
+        <span class="ewr-clock" id="wait-schedule-countdown">--:--:--</span>
+        <span class="ewr-when" id="wait-schedule-label">Starts automatically</span>
+      </div>
+      <dl class="ewr-facts">
+        <div><dt>Room</dt><dd class="is-code" id="wait-room-id-display">---</dd></div>
+        <div><dt>Duration</dt><dd id="wait-duration">—</dd></div>
+        <div><dt>Candidate</dt><dd id="wait-candidate">—</dd></div>
+        <div><dt>Roll number</dt><dd class="is-code" id="wait-roll">—</dd></div>
+        <div><dt>Signed in as</dt><dd id="wait-email">—</dd></div>
+      </dl>
+      <p class="ewr-hint">Keep this tab open. The exam opens here by itself; you don't need to refresh.</p>
+    </main>
+    <aside class="ewr-side">
+      <section>
+        <h2>Exam rules</h2>
+        <ul class="ewr-rules" id="wait-rules"><li>Your answers are saved as you work.</li></ul>
       </section>
-
-      <aside class="ewr-side">
-        <div class="ewr-card">
-          <div class="ewr-card-title">Before you begin</div>
-          <ul class="ewr-rules" id="wait-rules">
-            <li>Your answers are saved as you work.</li>
-          </ul>
-        </div>
-        <div class="ewr-card">
-          <div class="ewr-card-title">System check</div>
-          <ul class="ewr-checks" id="wait-checks"></ul>
-        </div>
-      </aside>
-    </div>
+      <section>
+        <h2>System check</h2>
+        <ul class="ewr-checks" id="wait-checks"></ul>
+      </section>
+    </aside>
   </div>
+  <footer class="ide-status"><span id="wait-connection">Connecting…</span></footer>
 </div>
 
 <!-- Student: Enforce Fullscreen Glassmorphic Overlay -->
@@ -1607,6 +1597,7 @@
 
 <!-- Student: Exam Interface -->
 <div class="exam-overlay" id="exam-student-exam-panel">
+  <div class="exam-watermark" id="student-watermark" aria-hidden="true"></div>
   <div class="exam-topbar">
     <img class="exam-brand-logo" src="/assets/branding/codeleaf-email-logo.png?v=60fcc9e0a9" width="22" height="22" alt="CodeLeaf"/>
     <span class="exam-topbar-title" id="student-exam-room-title">Exam</span>
@@ -1755,6 +1746,7 @@ db.collection.find({})</textarea>
             </div>
           </div>
           <div id="student-test-results" class="exam-test-results" hidden aria-live="polite"></div>
+          <div id="student-query-verdict" class="exam-query-result" role="status" hidden></div>
           <div style="display:flex;flex:1;background:var(--border);overflow:hidden" id="student-console-panes-box">
             <!-- Left Side: Custom Input (stdin) or Yours Output -->
             <div style="flex:1;background:var(--bg2);display:flex;flex-direction:column;overflow:hidden;min-width:100px" id="box-pane-left">
@@ -2023,7 +2015,7 @@ db.collection.find({})</textarea>
 
 
 <!-- Exam Portal Logic -->
-<script src="/_b/exam.24f473fa50a7.js"></script>
+<script src="/_b/exam.435f436f8a52.js"></script>
 
 <!-- PeerJS for WebRTC P2P media (meeting feature) -->
 <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
