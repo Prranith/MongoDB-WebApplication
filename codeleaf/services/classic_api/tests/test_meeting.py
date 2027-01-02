@@ -96,7 +96,7 @@ def test_create_with_reservation_and_status(harness: Harness) -> None:
 
     status = client.get(f"/api/meeting/status/{body['roomId']}").json()
     assert sorted(status) == ["activeAt", "createdAt", "endedAt", "endedBy", "hostPeerId", "isHost", "isOpen",
-                              "participantCount", "participants", "roomId", "roomTitle", "status"]
+                              "mediaMode", "participantCount", "participants", "roomId", "roomTitle", "status"]
     assert status["isOpen"] is True and status["participantCount"] == 0 and status["participants"] == []
 
 
@@ -105,7 +105,8 @@ def test_join_peers_events_and_errors(harness: Harness) -> None:
     joined = guest.post("/api/meeting/join", json={"roomId": room, "participantName": "  Gus  ", "peerId": "p-g"})
     body = joined.json()
     assert body == {"status": "ok", "roomId": room, "participantName": "Gus", "participantCount": 2,
-                    "roomTitle": "Standup", "hostPeerId": "p-host", "isHost": False, "isOpen": True}
+                    "roomTitle": "Standup", "hostPeerId": "p-host", "isHost": False, "isOpen": True,
+                    "mediaMode": "mesh"}
 
     peers = host.get("/api/meeting/peers", params={"roomId": room, "peerId": "p-host"}).json()
     assert peers == {"status": "ok", "roomId": room, "peerIds": ["p-g"], "count": 1}

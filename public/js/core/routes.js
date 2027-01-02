@@ -8,7 +8,9 @@
     meeting: '/meeting', 'create-meeting': '/createMeet', 'join-meeting': '/joinmeet'
   };
 
+  let showing = false;      // a page is shown because of the address, so the address stays
   function navigate(name, replace) {
+    if (showing) return;
     const path = PATHS[name] || name || '/';
     if (window.location.pathname !== path) {
       window.history[replace ? 'replaceState' : 'pushState']({ codeleafRoute: path }, '', path);
@@ -18,6 +20,18 @@
   function setPanel(name) {
     if (typeof showView === 'function') showView(name === 'home' ? 'intro' : 'ide');
     if (name !== 'home' && typeof setSidePanel === 'function') setSidePanel(name === 'workspace' ? 'files' : name);
+  }
+
+  // Back and Forward between the editor's pages while a call runs in its small window.
+  function showInPlace(path) {
+    const name = ['home', 'workspace', 'db', 'history', 'guide', 'search'].find((key) => PATHS[key] === path);
+    showing = true;
+    try {
+      if (path.startsWith('/workspaceide/') && typeof openWorkspaceContent === 'function') { openWorkspaceContent(path, { history: false }); return; }
+      if (!name) return;
+      if (document.body.classList.contains('workspace-content-active') && typeof closeWorkspaceContent === 'function') closeWorkspaceContent({ history: false });
+      setPanel(name === 'guide' ? 'snippets' : name);
+    } finally { showing = false; }
   }
 
   // Exam and meeting pages first try to resume the user's room (reload or
@@ -131,5 +145,11 @@
 
   window.CodeLeafRouter = { navigate, bootRoute };
   window.addEventListener('DOMContentLoaded', () => setTimeout(() => { installNavigationHooks(); bootRoute(); }, 0), { once: true });
-  window.addEventListener('popstate', () => window.location.reload());
+  window.addEventListener('popstate', () => {
+    // Loading the page again would end a running call and what it shares.
+    const followed = window.MeetingRoom?.followAddress?.();
+    if (followed === 'behind') showInPlace(window.location.pathname);
+    if (followed) return;
+    window.location.reload();
+  });
 })();

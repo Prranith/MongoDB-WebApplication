@@ -4,6 +4,7 @@ Document shape::
 
     {_id: roomId, title, ownerAccountId, hostPeerId, creatorPeerId, creatorActive,
      createdAt, activeAt, joinSeq, version, expireAt, endedAt (set when an operator closed it),
+     mediaMode: "mesh" | "sfu",
      participants: {peerId: {name, accountId, nameKey, isCreator, joinedAt, joinOrder, lastSeen}},
      accountIds: [...], participantCount,          # denormalised for queries
      events: {chat: [...], reaction: [...], participant: [...]}}
@@ -184,6 +185,7 @@ def _roster_fields(meeting: Meeting) -> dict[str, Any]:
         "participantCount": meeting.participant_count,
         "barredPeers": sorted(meeting.barred_peers),
         "barredAccounts": sorted(meeting.barred_accounts),
+        "mediaMode": str(meeting.media_mode),
     }
 
 
@@ -209,4 +211,5 @@ def _to_meeting(doc: dict[str, Any] | None) -> Meeting | None:
         join_seq=int(doc.get("joinSeq", 0)), version=int(doc.get("version", 0)),
         ended_at=doc.get("endedAt") or None,
         barred_peers=set(doc.get("barredPeers") or ()), barred_accounts=set(doc.get("barredAccounts") or ()),
+        media_mode=doc.get("mediaMode") or "mesh",
     )

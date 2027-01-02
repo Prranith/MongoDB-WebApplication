@@ -11,6 +11,7 @@
 | POST /api/meeting/event             | POST /meetings/{id}/events                                    |
 | GET  /api/meeting/status/{room_id}  | GET /meetings/{id}?peerId=                                    |
 | GET  /api/meeting/peers             | GET /meetings/{id}/peers?peerId=                              |
+| POST /api/meeting/media             | POST /meetings/{id}/media-session                             |
 | POST /api/meeting/cleanup           | none: v1 purges empty rooms itself; answers ``purged: 0``     |
 
 Classic meeting errors are ``{"status": "error", "error": message}``; a missing
@@ -80,6 +81,7 @@ def status_shape(body: dict[str, Any]) -> dict[str, Any]:
             "createdAt": body.get("createdAt", ""), "activeAt": body.get("activeAt", ""),
             "hostPeerId": body.get("hostPeerId", ""), "isHost": bool(body.get("isHost")),
             "endedAt": body.get("endedAt") or "", "endedBy": "",
+            "mediaMode": body.get("mediaMode") or "mesh",
             # Listed by v1 only for callers who are in the meeting: whom to connect to, and as whom to show them.
             "participants": [{"peerId": p["peerId"], "name": p["name"]} for p in body.get("participants", [])]}
 
@@ -224,7 +226,19 @@ def build_router() -> APIRouter:
                     "participantCount": joined["participantCount"],
                     "roomTitle": joined.get("title") or "CodeLeaf Meeting",
                     "hostPeerId": joined.get("hostPeerId", ""), "isHost": bool(joined.get("isHost")),
-                    "isOpen": True})
+                    "isOpen": True, "mediaMode": joined.get("mediaMode") or "mesh"})
+
+    @router.post("/media")
+    async def media(request: Request) -> JSONResponse:
+        body = await _body(request)
+        room_id = room_ids.normalize(_text(body, "roomId"))
+        peer_id = _text(body, "peerId")
+        if not room_id or not peer_id:
+            return _fail("roomId and peerId are required", 400)
+        reply = await V1Gateway(request).call("POST", f"{_path(room_id)}/media-session", json_body={"peerId": peer_id})
+        if not reply.ok:
+            return meeting_error(reply, room_id)
+        return _ok({"url": reply.body["url"], "token": reply.body["token"]})
 
     @router.post("/leave")
     async def leave(request: Request) -> JSONResponse:

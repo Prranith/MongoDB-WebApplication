@@ -95,6 +95,8 @@ button.mt-start-row:hover { background: var(--ide-hover); color: var(--ide-fg); 
 .mt-name { flex: 0 1 auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mt-name .mt-title { padding-left: 10px; border-left: 1px solid var(--ide-line-2); line-height: 20px; }
 .mt-lost { color: var(--ide-warn); white-space: nowrap; }
+.mt-back { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.mt-back .mt-i { width: 15px; height: 15px; }
 
 .mt-tools { flex: none; display: flex; align-items: center; gap: 2px; }
 .mt-tool {
@@ -124,6 +126,10 @@ button.mt-start-row:hover { background: var(--ide-hover); color: var(--ide-fg); 
 .mt-leave button:last-child { padding: 0 6px; border-radius: 0 var(--ide-r) var(--ide-r) 0; }
 .mt-leave:has(> :last-child:not([hidden])) button:first-child { border-radius: var(--ide-r) 0 0 var(--ide-r); }
 .mt-call .mt-leave button:focus-visible { outline-color: #fff; }
+
+/* The cookie notice would cover the controls: it waits until the call is over. */
+body.meeting-active .cookie-consent { display: none; }
+body:has(.cookie-consent) .mt-lobby-body { padding-bottom: 130px; }
 
 /* Stage: stage.js gives every box its place */
 .mt-body { position: relative; flex: 1; display: flex; min-height: 0; }
@@ -269,11 +275,14 @@ button.mt-start-row:hover { background: var(--ide-hover); color: var(--ide-fg); 
 .mt-mini-bar { display: none; }
 .mt-call.is-mini { inset: auto 16px 84px auto; width: 320px; height: 216px; overflow: hidden; border: 1px solid var(--ide-line-2); border-radius: var(--ide-r-lg); box-shadow: var(--ide-shadow); }
 .mt-call.is-mini[style*="left"] { right: auto; bottom: auto; }
-.mt-call.is-mini.is-bar { width: 380px; height: 38px; }
+.mt-call.is-mini.is-bar { width: min(500px, calc(100vw - 20px)); height: 38px; }
+.mt-call.is-mini { z-index: 9010; }      /* above the notices of the editor, which use the same corner */
+.mt-call.is-mini.is-sharing:not(.is-bar) { width: min(430px, calc(100vw - 20px)); }
 .is-mini > .mt-bar, .is-mini .mt-notices, .is-mini.is-bar .mt-body { display: none; }
 .is-mini > .mt-mini-bar { flex: 0 0 36px; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 10px; background: var(--ide-side); cursor: move; touch-action: none; user-select: none; }
 .mt-mini-text { flex: 1; min-width: 0; margin: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ide-fg-strong); }
-.mt-mini-bar .ide-btn { min-height: 24px; padding: 0 9px; }
+.mt-mini-bar .ide-btn { flex: none; min-height: 24px; padding: 0 9px; }
+.is-mini .mt-stage { cursor: pointer; }
 .mt-icon-red { color: var(--ide-danger); }
 .is-mini.is-bar .mt-mini-bar .mt-time { display: none; }
 .is-mini .mt-tile { border-radius: 0; }
@@ -294,6 +303,9 @@ button.mt-start-row:hover { background: var(--ide-hover); color: var(--ide-fg); 
   .mt-split { margin: 0 2px; }
   .mt-panel { flex-basis: 288px; }
   .mt-body:has(.mt-panel:not([hidden])) .mt-notices { right: 300px; }
+}
+@media (min-width: 721px) and (max-width: 1080px) {
+  .mt-call:not(.is-sharing-editor) .mt-lead .mt-back span { display: none; }
 }
 @media (min-width: 721px) and (max-width: 900px) {
   .mt-mid { display: none; }
@@ -331,7 +343,9 @@ button.mt-start-row:hover { background: var(--ide-hover); color: var(--ide-fg); 
   .mt-tile-more { width: 28px; height: 26px; }
   .mt-menu-item { min-height: 38px; }
   .mt-call.is-mini { inset: auto 10px 40px auto; width: 230px; height: 166px; }
-  .mt-call.is-mini.is-bar { width: calc(100vw - 20px); }
+  .mt-call.is-mini.is-sharing:not(.is-bar) { width: min(330px, calc(100vw - 20px)); }
+  .mt-call:not(.is-bar) .mt-mini-bar .mt-back { padding: 0 7px; }
+  .mt-call:not(.is-bar) .mt-mini-bar .mt-back span { display: none; }
   .is-mini > .mt-mini-bar > .mt-mini-text { visibility: hidden; margin: 0; }
   .is-mini.is-bar > .mt-mini-bar > .mt-mini-text { visibility: visible; }
 }

@@ -29,8 +29,10 @@ from codeleaf.services.meeting.domain.errors import (
     MeetingEnded,
     NotHost,
     ParticipantNotFound,
+    PeerNotOwned,
     RemovedFromMeeting,
 )
+from codeleaf.services.meeting.domain.media_mode import MediaModePolicy
 from codeleaf.services.meeting.domain.model import DisplayName, Meeting, Participant
 
 
@@ -53,6 +55,15 @@ class NotRemovedByAdmin:
     def check(self, meeting: Meeting, request: JoinRequest) -> None:
         if meeting.is_barred(request.peer_id, request.account_id):
             raise RemovedFromMeeting()
+
+
+class PeerBelongsToAccount:
+    """The ids are known to everybody in the meeting; joining with somebody else's would take over their place."""
+
+    def check(self, meeting: Meeting, request: JoinRequest) -> None:
+        existing = meeting.participants.get(request.peer_id)
+        if existing is not None and existing.account_id != request.account_id:
+            raise PeerNotOwned()
 
 
 class CreatorNotElsewhere:
@@ -78,7 +89,8 @@ class UniqueDisplayName:
 
 
 def default_join_rules() -> tuple[JoinRule, ...]:
-    return NotRemovedByAdmin(), CreatorNotElsewhere(), OneParticipantPerAccount(), UniqueDisplayName()
+    return (NotRemovedByAdmin(), PeerBelongsToAccount(), CreatorNotElsewhere(), OneParticipantPerAccount(),
+            UniqueDisplayName())
 
 
 class SuccessionPolicy(Protocol):
@@ -101,10 +113,11 @@ class Roster:
     """
 
     def __init__(self, rules: Sequence[JoinRule], succession: SuccessionPolicy, *,
-                 stale_after: timedelta | None = None) -> None:
+                 stale_after: timedelta | None = None, media: MediaModePolicy = MediaModePolicy()) -> None:
         self._rules = tuple(rules)
         self._succession = succession
         self._stale_after = stale_after
+        self._media = media
 
     def join(self, meeting: Meeting, request: JoinRequest) -> bool:
         """Add or refresh ``request.peer_id``. Re-joining with the same peer is a heartbeat."""
@@ -135,6 +148,7 @@ class Roster:
         elif not meeting.host_peer_id:
             meeting.host_peer_id = request.peer_id
         meeting.active_at = request.at
+        self._media.apply(meeting, request.at)
         return True
 
     def leave(self, meeting: Meeting, peer: str, at: datetime) -> bool:
@@ -145,6 +159,7 @@ class Roster:
         if meeting.host_peer_id == peer:
             meeting.host_peer_id = self._succession.successor(meeting)
         meeting.active_at = at
+        self._media.apply(meeting, at)
         return True
 
     def remove(self, meeting: Meeting, *, actor_peer: str, target_peer: str, account_id: str,

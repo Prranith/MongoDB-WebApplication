@@ -85,6 +85,8 @@ class Meeting:
     #: Browsers and accounts an administrator removed; they cannot come back (see ``Roster.expel``).
     barred_peers: set[str] = field(default_factory=set)
     barred_accounts: set[str] = field(default_factory=set)
+    #: How sound and video travel, "mesh" or "sfu" (see ``domain/media_mode.py``).
+    media_mode: str = "mesh"
 
     # Queries --------------------------------------------------------------
     @property

@@ -10,6 +10,7 @@ import pytest
 from codeleaf.common.clock import FrozenClock
 from codeleaf.common.events import RecordingEventBus
 from codeleaf.services.meeting.application.activity import ActivityService
+from codeleaf.services.meeting.application.media import MediaAccess
 from codeleaf.services.meeting.application.mutations import MeetingMutator, Retention
 from codeleaf.services.meeting.application.roster import RosterService
 from codeleaf.services.meeting.domain.activity import default_event_policies
@@ -95,7 +96,7 @@ class _NoAccountMeetings:
 
 def _service(store, clock, roster, attempts: int = 8) -> RosterService:
     mutator = MeetingMutator(store, Retention(clock, 3600), RecordingEventBus(), attempts=attempts)
-    return RosterService(store, _NoAccountMeetings(), mutator, roster, clock)
+    return RosterService(store, _NoAccountMeetings(), mutator, roster, clock, MediaAccess(store, None))
 
 
 def test_concurrent_joins_are_not_lost(roster: Roster) -> None:

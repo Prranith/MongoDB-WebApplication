@@ -11,8 +11,8 @@ MeetingParts.createMedia = function (options) {
 
   const { onChange, onTrack } = options;
   const PREFS_KEY = "codeleaf.meeting.devices";
-  const VIDEO = { width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 }, frameRate: { ideal: 30, max: 30 } };
-  const AUDIO = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  const VIDEO = { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } };
+  const AUDIO = { channelCount: 1, sampleRate: { ideal: 48000 }, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   const NOUN = { mic: "microphone", cam: "camera" };
 
   const prefs = Object.assign({ camId: "", micId: "", speakerId: "", camOn: true, micOn: true }, readPrefs());
@@ -76,6 +76,7 @@ MeetingParts.createMedia = function (options) {
     tracks[kind] = track || null;
     if (track) {
       problems[kind] = null;
+      if ("contentHint" in track) track.contentHint = kind === "cam" ? "motion" : "speech";
       const id = track.getSettings ? track.getSettings().deviceId || "" : "";
       if (id) prefs[kind + "Id"] = id;
       track.onended = () => {
@@ -170,6 +171,8 @@ MeetingParts.createMedia = function (options) {
   async function choose(kind, id) {
     prefs[kind + "Id"] = id;
     savePrefs();
+    // Many phones cannot open two cameras at once.
+    if (kind === "cam" && isOn("cam")) { tracks.cam.onended = null; tracks.cam.stop(); }
     if (kind !== "speaker" && isOn(kind)) await acquire([kind]);
     else if (kind === "mic") setTrack("mic", null);
     onChange();

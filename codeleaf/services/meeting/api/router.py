@@ -9,6 +9,7 @@ POST   /api/v1/meetings/{roomId}/end                     host ends the meeting f
 POST   /api/v1/meetings/{roomId}/events                  record chat / reaction / participant activity
 GET    /api/v1/meetings/{roomId}/events?peerId=&since=   activity after ``since`` (event id or ISO time)
 GET    /api/v1/meetings/{roomId}/peers?peerId=           peer ids to connect to
+POST   /api/v1/meetings/{roomId}/media-session            access to the media server (large meetings)
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from codeleaf.services.meeting.api.schemas import (
     EventOut,
     JoinIn,
     JoinOut,
+    MediaSessionOut,
     MeetingCreatedOut,
     PeerIn,
     PeersOut,
@@ -36,6 +38,7 @@ from codeleaf.services.meeting.api.schemas import (
 )
 from codeleaf.services.meeting.application.activity import ActivityService
 from codeleaf.services.meeting.application.lifecycle import MeetingLifecycle
+from codeleaf.services.meeting.application.media import MediaAccess
 from codeleaf.services.meeting.application.roster import RosterService
 
 EVENT_RULE = "meeting.event"
@@ -49,6 +52,7 @@ class MeetingUseCases:
     lifecycle: MeetingLifecycle
     roster: RosterService
     activity: ActivityService
+    media: MediaAccess
 
 
 def build_router(use_cases: MeetingUseCases, limiter: RateLimitGate) -> APIRouter:
@@ -56,6 +60,7 @@ def build_router(use_cases: MeetingUseCases, limiter: RateLimitGate) -> APIRoute
     router = APIRouter(prefix="/api/v1/meetings", tags=["meetings"])
     _add_lifecycle_routes(router, use_cases.lifecycle, Depends(rate_limited(limiter, CREATE_RULE)))
     _add_roster_routes(router, use_cases.roster)
+    _add_media_routes(router, use_cases.media)
     _add_activity_routes(router, use_cases.activity, Depends(rate_limited(limiter, EVENT_RULE)))
     return router
 
@@ -108,6 +113,15 @@ def _add_roster_routes(router: APIRouter, roster: RosterService) -> None:
               user: Principal = Depends(require_user)) -> PeersOut:
         others = roster.peers(room_id, peer=peer_id, account_id=user.user_id)
         return PeersOut(peer_ids=others, count=len(others))
+
+
+def _add_media_routes(router: APIRouter, media: MediaAccess) -> None:
+    @router.post("/{room_id}/media-session", response_model=MediaSessionOut)
+    def media_session(room_id: str, body: PeerIn, response: Response,
+                      user: Principal = Depends(require_user)) -> MediaSessionOut:
+        session = media.session(room_id, peer=body.peer_id, account_id=user.user_id)
+        response.headers["Cache-Control"] = "no-store"
+        return MediaSessionOut(url=session.url, token=session.token)
 
 
 def _add_activity_routes(router: APIRouter, activity: ActivityService, event_throttle: Any) -> None:

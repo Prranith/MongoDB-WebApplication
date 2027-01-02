@@ -7,6 +7,7 @@ from codeleaf.common.errors import Conflict, ValidationFailed
 from codeleaf.common.logging import get_logger
 from codeleaf.contracts import room_ids
 from codeleaf.contracts.room_ids import Reservation, RoomIdRegistry, RoomKind
+from codeleaf.services.meeting.application.media import MediaAccess
 from codeleaf.services.meeting.application.mutations import MeetingMutator, Retention
 from codeleaf.services.meeting.application.ports import MeetingStore
 from codeleaf.services.meeting.application.rooms import canonical_room_id
@@ -21,13 +22,14 @@ _ALLOCATION_ATTEMPTS = 5
 
 class MeetingLifecycle:
     def __init__(self, meetings: MeetingStore, registry: RoomIdRegistry, mutator: MeetingMutator,
-                 roster: Roster, retention: Retention, clock: Clock) -> None:
+                 roster: Roster, retention: Retention, clock: Clock, media: MediaAccess) -> None:
         self._meetings = meetings
         self._registry = registry
         self._mutator = mutator
         self._roster = roster
         self._retention = retention
         self._clock = clock
+        self._media = media
 
     def reserve(self) -> Reservation:
         """Hold a number for the create screen so the creator can share it early."""
@@ -75,8 +77,9 @@ class MeetingLifecycle:
     def expel(self, room_id: str, *, peer: str, bar_account: bool, actor: str) -> None:
         """Operator removes one participant; an emptied room gets the usual grace period."""
         room_id = canonical_room_id(room_id)
-        self._mutator.apply(room_id, lambda m: self._roster.expel(m, peer, self._clock.now(),
-                                                                  bar_account=bar_account), empty_grace=True)
+        result = self._mutator.apply(room_id, lambda m: self._roster.expel(
+            m, peer, self._clock.now(), bar_account=bar_account), empty_grace=True)
+        self._media.remove(result.meeting, peer)
         log.info("meeting_participant_removed_by_operator", room_id=room_id, actor=actor)
 
     def _redeemed(self, room_id: str | None, token: str | None) -> str | None:

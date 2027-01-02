@@ -2189,7 +2189,7 @@ db.collection.find({})</textarea>
 <div id="meeting-container" class="mt-call" role="region" aria-label="Meeting" hidden>
   <header class="mt-bar">
     <div class="mt-lead">
-      <button class="mt-icon" type="button" data-mt="mini" title="Keep coding: the meeting stays in a small window" aria-label="Move the meeting to a small window"><svg class="mt-i" aria-hidden="true"><use href="#mi-mini"/></svg></button>
+      <button class="ide-btn mt-back" type="button" data-mt="mini" title="Back to the editor: the meeting stays in a small window" aria-label="Back to editor"><svg class="mt-i" aria-hidden="true"><use href="#mi-mini"/></svg><span>Back to editor</span></button>
       <span class="mt-name"><span class="mt-time" role="timer">00:00</span><span class="mt-title"></span></span>
       <span class="mt-lost" id="meeting-signal" role="status" hidden>Reconnecting…</span>
     </div>
@@ -2226,7 +2226,7 @@ db.collection.find({})</textarea>
     <button class="ide-btn ide-btn-danger" id="meeting-mini-stop" type="button" data-mt="stop-share" hidden>Stop sharing</button>
     <button class="mt-icon" type="button" data-mt="mic"><svg class="mt-i" aria-hidden="true"><use href="#mi-mic"/></svg></button>
     <button class="mt-icon" type="button" data-mt="cam"><svg class="mt-i" aria-hidden="true"><use href="#mi-cam"/></svg></button>
-    <button class="mt-icon" type="button" data-mt="restore" title="Back to the meeting" aria-label="Back to the meeting"><svg class="mt-i" aria-hidden="true"><use href="#mi-expand"/></svg></button>
+    <button class="ide-btn ide-btn-primary mt-back" type="button" data-mt="restore" title="Back to the meeting" aria-label="Back to meeting"><svg class="mt-i" aria-hidden="true"><use href="#mi-expand"/></svg><span>Back to meeting</span></button>
     <button class="mt-icon mt-icon-red" type="button" data-mt="leave" title="Leave" aria-label="Leave"><svg class="mt-i" aria-hidden="true"><use href="#mi-leave"/></svg></button>
   </div>
 
@@ -2302,6 +2302,7 @@ db.collection.find({})</textarea>
 
 <script src="js/features/meeting/ui.js"></script>
 <script src="js/features/meeting/media.js"></script>
+<script src="js/features/meeting/relay.js"></script>
 <script src="js/features/meeting/stage.js"></script>
 <script src="js/features/meeting/panels.js"></script>
 <script src="js/features/meeting/lobby.js"></script>

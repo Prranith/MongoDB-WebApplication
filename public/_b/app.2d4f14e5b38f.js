@@ -194,8 +194,8 @@ MeetingParts.createMedia = function (options) {
 
   const { onChange, onTrack } = options;
   const PREFS_KEY = "codeleaf.meeting.devices";
-  const VIDEO = { width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 }, frameRate: { ideal: 30, max: 30 } };
-  const AUDIO = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  const VIDEO = { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } };
+  const AUDIO = { channelCount: 1, sampleRate: { ideal: 48000 }, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   const NOUN = { mic: "microphone", cam: "camera" };
 
   const prefs = Object.assign({ camId: "", micId: "", speakerId: "", camOn: true, micOn: true }, readPrefs());
@@ -259,6 +259,7 @@ MeetingParts.createMedia = function (options) {
     tracks[kind] = track || null;
     if (track) {
       problems[kind] = null;
+      if ("contentHint" in track) track.contentHint = kind === "cam" ? "motion" : "speech";
       const id = track.getSettings ? track.getSettings().deviceId || "" : "";
       if (id) prefs[kind + "Id"] = id;
       track.onended = () => {
@@ -353,6 +354,8 @@ MeetingParts.createMedia = function (options) {
   async function choose(kind, id) {
     prefs[kind + "Id"] = id;
     savePrefs();
+    // Many phones cannot open two cameras at once.
+    if (kind === "cam" && isOn("cam")) { tracks.cam.onended = null; tracks.cam.stop(); }
     if (kind !== "speaker" && isOn(kind)) await acquire([kind]);
     else if (kind === "mic") setTrack("mic", null);
     onChange();
@@ -452,6 +455,287 @@ MeetingParts.createMedia = function (options) {
 };
 
 ;
+/* js/features/meeting/relay.js */
+/*
+ * meeting/relay.js
+ * The connection to the media server that large meetings use. Instead of
+ * sending the video to every other person, this browser sends it once and the
+ * server passes it on, each viewer getting the size their window needs.
+ *
+ * It only moves sound, video, shared content and messages; who is in the
+ * meeting and which way each person is reached is decided in meeting.js. The
+ * LiveKit client is loaded the first time it is needed, so a small meeting
+ * never downloads it.
+ */
+window.MeetingParts = window.MeetingParts || {};
+
+/** An SDP change that tells the other browser to start sending video at so many kbit/s. */
+MeetingParts.quickStart = (rate) => (sdp) => {
+  const setting = `x-google-start-bitrate=${Math.round(rate)}`;
+  return sdp.replace(/a=rtpmap:(\d+) VP8\/90000\r\n/g, (line, type) => {
+    if (sdp.includes(`a=fmtp:${type} `)) return line;      // some browsers describe VP8 themselves
+    return `${line}a=fmtp:${type} ${setting}\r\n`;
+  });
+};
+
+MeetingParts.createRelay = function (options) {
+  "use strict";
+
+  const { openSession, micOn, onPresent, onGone, onTrack, onTrackGone, onMessage, onLink, onClosed } = options;
+  const CLIENT = "/js/vendor/livekit-client-2.26.3.js";
+
+  // Sent next to the full picture; the server picks one per viewer. Layers
+  // nobody looks at are not encoded at all (dynacast).
+  const CAMERA_LAYERS = [[480, 270, 300000, 24], [960, 540, 1000000, 30]];
+  const SHARE_LAYERS = [[1280, 720, 1200000, 15]];
+  // A lost connection is tried again at once, but not for long: direct links are the better wait.
+  const RECONNECT = { nextRetryDelayInMs: ({ retryCount, elapsedMs }) => (elapsedMs > RECONNECT_FOR ? null : retryCount * 400) };
+  const RECONNECT_FOR = 5000;
+  const VOICE_BITRATE = 96000;
+  const SHARED_SOUND_BITRATE = 256000;
+
+  let LK = null;
+  let loading = null;
+  let room = null;
+  let joining = null;
+  let attempt = 0;            // a newer connect or a leave makes older ones void
+
+  // What this person sends. `wanted` is set at once; each kind is then brought
+  // in line on its own, one step after the other.
+  const wanted = { mic: null, cam: null, screen: null, sound: null };
+  const sent = { mic: null, cam: null, screen: null, sound: null };
+  const jobs = { mic: Promise.resolve(), cam: Promise.resolve(), screen: Promise.resolve(), sound: Promise.resolve() };
+  let shareKind = "screen";
+
+  function loadClient() {
+    if (window.LivekitClient) { LK = window.LivekitClient; return Promise.resolve(); }
+    loading = loading || new Promise((resolve, reject) => {
+      const script = Object.assign(document.createElement("script"), { src: CLIENT, async: true });
+      script.onload = () => { LK = window.LivekitClient; LK.setLogLevel("error"); resolve(); };
+      script.onerror = () => { loading = null; script.remove(); reject(new Error("The component for large meetings did not load.")); };
+      document.head.append(script);
+    });
+    return loading;
+  }
+
+  // ─── Connecting ──────────────────────────────────────────────────────────
+  function connect() {
+    if (room) return Promise.resolve();
+    joining = joining || open(++attempt).finally(() => { joining = null; });
+    return joining;
+  }
+
+  async function open(mine) {
+    const [session] = await Promise.all([openSession(), loadClient()]);
+    if (mine !== attempt) return;
+    const next = new LK.Room({
+      adaptiveStream: false,             // the stage says what is shown, see show()
+      dynacast: true,
+      stopLocalTrackOnUnpublish: false,  // the devices belong to media.js
+      disconnectOnPageLeave: false,      // it would stop the devices, even when the person stays; see pagehide in meeting.js
+      reconnectPolicy: RECONNECT,
+    });
+    listen(next);
+    try {
+      await next.connect(session.url, session.token, { autoSubscribe: true, maxRetries: 1, websocketTimeout: 8000, peerConnectionTimeout: 12000 });
+    } catch (err) {
+      next.removeAllListeners();
+      next.disconnect().catch(() => {});
+      throw err;
+    }
+    window.removeEventListener("freeze", next.onPageLeave);      // added whatever disconnectOnPageLeave says
+    if (mine !== attempt) { next.disconnect(false).catch(() => {}); return; }
+    room = next;
+    ["mic", "cam", "screen", "sound"].forEach(sync);
+    next.remoteParticipants.forEach((participant) => {
+      onPresent(participant.identity, true);
+      participant.trackPublications.forEach((publication) => { if (publication.track) arrived(publication, participant); });
+    });
+  }
+
+  function leave() {
+    attempt += 1;
+    clearTimeout(giveUp);
+    shown = new Map();
+    Object.keys(wanted).forEach((kind) => { wanted[kind] = null; sent[kind] = null; });
+    const old = room;
+    room = null;
+    if (!old) return;
+    old.removeAllListeners();
+    old.disconnect(false).catch(() => {});
+  }
+
+  function listen(next) {
+    const { RoomEvent, ConnectionQuality, DisconnectReason } = LK;
+    const on = (event, handler) => next.on(event, (...args) => { if (room === next) handler(...args); });
+    on(RoomEvent.ParticipantConnected, (participant) => onPresent(participant.identity));
+    on(RoomEvent.ParticipantActive, (participant) => onPresent(participant.identity));
+    on(RoomEvent.ParticipantDisconnected, (participant) => onGone(participant.identity));
+    on(RoomEvent.TrackSubscribed, (track, publication, participant) => arrived(publication, participant));
+    on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => onTrackGone(participant.identity, kindOf(publication), track.mediaStreamTrack));
+    on(RoomEvent.DataReceived, (payload, participant) => {
+      // The server names the sender, so nobody can speak for somebody else.
+      if (!participant) return;
+      let data;
+      try { data = JSON.parse(new TextDecoder().decode(payload)); } catch (_) { return; }
+      if (data && typeof data === "object") onMessage(participant.identity, data);
+    });
+    on(RoomEvent.Reconnecting, () => {
+      onLink(false);
+      clearTimeout(giveUp);
+      giveUp = setTimeout(() => { if (room === next) { next.removeAllListeners(); next.disconnect(false).catch(() => {}); lost(""); } }, RECONNECT_FOR + 3000);
+    });
+    on(RoomEvent.Reconnected, () => { clearTimeout(giveUp); onLink(true); });
+    on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+      participant.mtWeak = quality === ConnectionQuality.Poor || quality === ConnectionQuality.Lost;
+    });
+    on(RoomEvent.Disconnected, (reason) => lost({ [DisconnectReason.PARTICIPANT_REMOVED]: "removed", [DisconnectReason.ROOM_DELETED]: "ended" }[reason] || ""));
+  }
+
+  let giveUp = 0;
+  function lost(reason) {
+    clearTimeout(giveUp);
+    attempt += 1;
+    room = null;
+    shown = new Map();
+    Object.keys(sent).forEach((kind) => { sent[kind] = null; });
+    onClosed(reason);
+  }
+
+  function kindOf(publication) {
+    const { Source } = LK.Track;
+    return { [Source.Camera]: "cam", [Source.Microphone]: "mic", [Source.ScreenShare]: "screen", [Source.ScreenShareAudio]: "sound" }[publication.source] || "";
+  }
+
+  function arrived(publication, participant) {
+    const kind = kindOf(publication);
+    if (!kind) return;
+    onTrack(participant.identity, kind, publication.track.mediaStreamTrack, publication.trackName);
+  }
+
+  const participantOf = (id) => room && room.remoteParticipants.get(id);
+
+  // ─── Sending ─────────────────────────────────────────────────────────────
+  function publish(kind, track) {
+    wanted[kind] = track || null;
+    sync(kind);
+  }
+
+  /** `label`: told to the viewers with the track, see onRelayShare in meeting.js. */
+  function share(stream, label) {
+    shareKind = label || "screen";
+    publish("screen", stream ? stream.getVideoTracks()[0] : null);
+    publish("sound", stream ? stream.getAudioTracks()[0] : null);
+  }
+
+  function sync(kind) {
+    jobs[kind] = jobs[kind].then(() => bringInLine(kind)).catch((err) => console.warn("[Meeting] The media server did not take the", kind, err && err.message));
+  }
+
+  async function bringInLine(kind) {
+    const target = room;
+    const track = wanted[kind];
+    const current = sent[kind];
+    if (!target || (current ? current.source === track : !track)) return;
+    // Another microphone goes into the running channel, so the voice is not interrupted.
+    if (current && track && kind === "mic") {
+      await current.publication.track.replaceTrack(track, { userProvidedTrack: true });
+      track.enabled = micOn();
+      if (room === target) sent[kind] = { source: track, publication: current.publication };
+      return;
+    }
+    if (current) {
+      sent[kind] = null;
+      await target.localParticipant.unpublishTrack(current.source, false);
+    }
+    if (!track || track.readyState === "ended" || room !== target) return;
+    const publication = await target.localParticipant.publishTrack(kind === "mic" ? await keepMuted(track) : track, settingsFor(kind, track));
+    if (kind === "mic") track.enabled = micOn();
+    if (room === target) sent[kind] = { source: track, publication };
+  }
+
+  // Muting is `enabled = false` on the track itself. LiveKit switches every track it takes over on, a moment
+  // after it got it, so the microphone is handed over first and published only when it is muted again.
+  async function keepMuted(track) {
+    const own = new LK.LocalAudioTrack(track, undefined, true);
+    track.enabled = micOn();
+    await new Promise((resolve) => setTimeout(resolve));
+    track.enabled = micOn();
+    return own;
+  }
+
+  function settingsFor(kind, track) {
+    const { Source } = LK.Track;
+    const layers = (list, height) => list.filter((layer) => layer[1] < height).map(([w, h, rate, fps]) => new LK.VideoPreset(w, h, rate, fps));
+    if (kind === "mic") return { source: Source.Microphone, audioPreset: { maxBitrate: VOICE_BITRATE, priority: "high" }, dtx: true, red: true };
+    if (kind === "sound") return { source: Source.ScreenShareAudio, audioPreset: { maxBitrate: SHARED_SOUND_BITRATE }, dtx: false, red: false, forceStereo: true };
+    const height = track.getSettings().height || 720;
+    if (kind === "screen") {
+      return {
+        source: Source.ScreenShare, name: shareKind, videoCodec: "vp8", simulcast: true, degradationPreference: "maintain-resolution",
+        screenShareEncoding: { maxBitrate: 6000000, maxFramerate: 30 }, screenShareSimulcastLayers: layers(SHARE_LAYERS, height),
+      };
+    }
+    return {
+      source: Source.Camera, videoCodec: "vp8", simulcast: true, degradationPreference: "maintain-framerate",
+      videoEncoding: { maxBitrate: height >= 1000 ? 4500000 : height >= 700 ? 2500000 : 1200000, maxFramerate: 30 },
+      videoSimulcastLayers: layers(CAMERA_LAYERS, height),
+    };
+  }
+
+  /** Send a message to some people, or to everyone connected here. True when it was handed over. */
+  function send(ids, message) {
+    if (!room || !ids.length) return false;
+    room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(message)), { reliable: true, destinationIdentities: ids })
+      .catch((err) => console.warn("[Meeting] A message was not sent", err && err.message));
+    return true;
+  }
+
+  // ─── Receiving only what is shown ────────────────────────────────────────
+  let shown = new Map();      // person -> width of their picture in real pixels
+
+  /** `sizes`: person -> width of their picture on this screen; people without an entry are not visible. */
+  function show(sizes) {
+    shown = sizes;
+    if (room) room.remoteParticipants.forEach((participant, id) => {
+      const publication = participant.getTrackPublication(LK.Track.Source.Camera);
+      if (publication && publication.track) fit(id, publication);
+    });
+  }
+
+  function fit(id, publication) {
+    // A little under a layer's size is not worth the next larger one.
+    const width = Math.round((shown.get(id) || 0) * 0.9);
+    const step = !width ? 0 : width <= 480 ? 480 : width <= 960 ? 960 : 1920;
+    if (publication.mtStep === step) return;
+    publication.mtStep = step;
+    if (!step) { publication.setEnabled(false); return; }
+    publication.setEnabled(true);
+    publication.setVideoDimensions({ width: step, height: (step * 9) / 16 });
+  }
+
+  return {
+    connect, leave, publish, share, send, show,
+    get connected() { return !!room; },
+    get connecting() { return !!joining; },
+    has: (id) => !!participantOf(id),
+    /** Their connection for sound and video stands; before that they are only announced. */
+    active: (id) => !!(participantOf(id) || {}).isActive,
+    /** Nothing that person sends is still on its way to us. */
+    complete(id) {
+      const participant = participantOf(id);
+      return !!participant && participant.isActive && [...participant.trackPublications.values()].every((publication) => publication.track);
+    },
+    weak: (id) => !!(participantOf(id) || {}).mtWeak,
+    stats(id) {
+      const participant = participantOf(id);
+      const tracks = participant ? [...participant.trackPublications.values()].map((publication) => publication.track).filter(Boolean) : [];
+      return Promise.all(tracks.map((track) => track.getRTCStatsReport().catch(() => null)));
+    },
+  };
+};
+
+;
 /* js/features/meeting/stage.js */
 /*
  * meeting/stage.js
@@ -475,7 +759,7 @@ MeetingParts.fitTiles = function (count, width, height, gap) {
 MeetingParts.createStage = function (options) {
   "use strict";
 
-  const { stage, people, share, onPin, openPersonMenu, onStopShare, routeToSpeaker } = options;
+  const { stage, people, share, onPin, openPersonMenu, onStopShare, onBackToEditor, routeToSpeaker } = options;
   const { el, icon, setIcon, initials } = MeetingParts.ui;
   const { fitTiles } = MeetingParts;
   const GAP = 8;
@@ -594,6 +878,7 @@ MeetingParts.createStage = function (options) {
       video,
       shared.mine
         ? el("div.mt-content-mine", null, icon("share"), el("span", null, `You are sharing ${what}`),
+          shared.kind === "editor" && el("button.ide-btn.ide-btn-primary", { type: "button", onclick: onBackToEditor }, "Back to editor"),
           el("button.ide-btn.ide-btn-danger", { type: "button", onclick: onStopShare }, "Stop sharing"))
         : el("div.mt-plate", null, icon("share"), el("span.mt-plate-name", null, `${shared.name} is sharing`)));
     content._stream = shared.stream;
@@ -727,6 +1012,13 @@ MeetingParts.createStage = function (options) {
     setSpeaking(id, speaking) {
       const tile = tiles.get(id);
       if (tile) tile.node.classList.toggle("is-speaking", speaking);
+    },
+    /** Who is visible right now, with the width of their picture in real pixels. */
+    shown() {
+      const scale = Math.min(2, window.devicePixelRatio || 1);
+      const sizes = new Map();
+      tiles.forEach((tile, id) => { if (tile.node.isConnected && tile.node.clientWidth) sizes.set(id, tile.node.clientWidth * scale); });
+      return sizes;
     },
     /** Play again what the browser held back until the person clicked. */
     resume() { stage.querySelectorAll("video").forEach((video) => { if (video.paused && video.srcObject) video.play().catch(() => {}); }); },
@@ -1266,12 +1558,19 @@ MeetingParts.createLobby = function (options) {
 /* js/features/meeting.js */
 /*
  * meeting.js
- * Video meetings: a WebRTC mesh over PeerJS (every participant is connected to
- * every other one) with a small room API for the roster and the host role.
+ * Video meetings with a small room API for the roster and the host role.
+ *
+ * A small meeting is a WebRTC mesh over PeerJS: every participant is connected
+ * to every other one, the shortest way. A large one goes through a media server
+ * (meeting/relay.js), because in a mesh everyone would send to everyone. The
+ * room API says which of the two applies, and a running meeting moves from one
+ * to the other person by person: the new way is opened first, and the old one
+ * is closed when both sides see and hear each other over the new one. Somebody
+ * who cannot reach the media server simply stays on direct links.
  *
  * This file owns the call: joining, the connections and their recovery, the
  * messages between participants, sharing, host actions and shortcuts. What is
- * drawn lives next to it: meeting/ui.js, media.js, stage.js, panels.js, lobby.js.
+ * drawn lives next to it: meeting/ui.js, media.js, relay.js, stage.js, panels.js, lobby.js.
  */
 
 const MeetingRoom = (() => {
@@ -1298,9 +1597,11 @@ const MeetingRoom = (() => {
     signalLost: false,      // the connection to the signalling server is down
     left: true,             // the room API knows we are not in the room
     network: "",
+    mode: "mesh",           // what the server asks for: "mesh" (direct links) or "sfu" (the media server)
   };
   // Everyone else, by peer ID: { id, name, call, conn, stream, link, micOn,
-  // camOn, handAt, share, audio, meter, ... }
+  // camOn, handAt, share, audio, meter, ... }. `via` is the way their picture
+  // and voice reach us now: "mesh" or "relay".
   let people = {};
   const seen = {};          // peer ID -> when the roster first named it
   const givenUp = {};       // peer ID -> not dialled again before this time
@@ -1308,11 +1609,15 @@ const MeetingRoom = (() => {
   const media = MeetingParts.createMedia({ onChange: onMediaChange, onTrack: onLocalTrack });
   const stage = MeetingParts.createStage({
     stage: $("meeting-stage"), people: roster, share: currentShare,
-    onPin: togglePin, openPersonMenu, onStopShare: stopShare, routeToSpeaker: media.routeToSpeaker,
+    onPin: togglePin, openPersonMenu, onStopShare: stopShare, onBackToEditor: minimizeMeeting, routeToSpeaker: media.routeToSpeaker,
   });
   const panels = MeetingParts.createPanels({
     people: roster, isHost: () => state.isHost, openPersonMenu, sendChat, info: meetingInfo,
     onChange: () => { if (panels.current === "chat") notice.drop("chat"); renderControls(); },
+  });
+  const relay = MeetingParts.createRelay({
+    openSession: openMediaSession, micOn: () => media.micOn, onPresent: onRelayPresent, onGone: onRelayGone, onTrack: onRelayTrack, onTrackGone: onRelayTrackGone,
+    onMessage: (id, data) => onMessage(personFor(id), data), onLink: onRelayLink, onClosed: onRelayClosed,
   });
   const lobby = MeetingParts.createLobby({ media, onCreate: createMeeting, onJoin: joinMeeting });
 
@@ -1346,7 +1651,8 @@ const MeetingRoom = (() => {
     return [
       { id: "self", name: state.name, isSelf: true, stream: selfStream(), micOn: media.micOn, camOn: media.camOn, hand: place("self"), link: "ok", isHost: state.isHost },
       ...others().map((person) => ({
-        id: person.id, name: person.name || "Joining…", isSelf: false, stream: person.stream, micOn: person.micOn, camOn: person.camOn,
+        id: person.id, name: person.name || "Joining…", isSelf: false, stream: person.stream, micOn: person.micOn,
+        camOn: person.camOn && (person.via !== "relay" || !!person.relay.cam),
         hand: place(person.id), link: person.link === "ok" && person.poor ? "poor" : person.link, isHost: person.id === state.hostPeerId,
       })),
     ];
@@ -1363,12 +1669,14 @@ const MeetingRoom = (() => {
       panels.render();
       renderControls();
       offerInvite();
+      showToRelay();
     });
   }
 
   // ─── Devices of this person ────────────────────────────────────────────
   function onLocalTrack(kind, track) {
     Object.values(people).forEach((person) => replaceTrack(person.call, kind === "cam" ? "video" : "audio", track));
+    if (state.inCall) relay.publish(kind, track);
   }
 
   function replaceTrack(call, kind, track) {
@@ -1385,7 +1693,7 @@ const MeetingRoom = (() => {
     const now = `${media.micOn}${media.camOn}`;
     if (now !== announced) {
       announced = now;
-      broadcast({ type: "mic-toggle", micOn: media.micOn });
+      broadcast({ type: "mic-toggle", micOn: media.micOn, silent: sendsNothing() });
       broadcast({ type: "video-toggle", videoOn: media.camOn });
     }
     render();
@@ -1497,11 +1805,12 @@ const MeetingRoom = (() => {
     container.hidden = false;
     document.body.classList.add("meeting-active");
     rememberActiveCall();
-    if (window.CodeLeafRouter) CodeLeafRouter.navigate(`/meeting/${encodeURIComponent(state.roomId)}/${encodeURIComponent(state.peerId)}`);
+    setAddress(callAddress());
     announced = `${media.micOn}${media.camOn}`;
     inviteOffered = false;
     panels.add({ system: true, text: "You joined" });
     startTimers();
+    setMode(data.mediaMode);
     stage.render();
     render();
     ["mic", "cam"].forEach((kind) => {
@@ -1525,6 +1834,19 @@ const MeetingRoom = (() => {
     }
   }
 
+  // The signalling service passes on about three messages a second, so every one that is not needed makes
+  // connecting slower. Sound and video share one path (max-bundle), and TCP addresses are left out: two
+  // browsers cannot reach each other over them, because neither of them listens.
+  function sendFewerCandidates(peer) {
+    const socket = peer.socket;
+    if (!socket || typeof socket.send !== "function") return;
+    const send = socket.send.bind(socket);
+    socket.send = (message) => {
+      const candidate = message && message.type === "CANDIDATE" && message.payload && message.payload.candidate;
+      if (!candidate || !/ tcp /i.test(candidate.candidate || "")) send(message);
+    };
+  }
+
   function signIn(patience) {
     const final = (text) => Object.assign(new Error(text), { final: true });
     return new Promise((resolve, reject) => {
@@ -1532,9 +1854,10 @@ const MeetingRoom = (() => {
       state.peerId = "peer-" + Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, "0")).join("");
       const peer = new Peer(state.peerId, {
         debug: 0,
-        config: { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] },
+        config: { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }], bundlePolicy: "max-bundle" },
       });
       state.peer = peer;
+      sendFewerCandidates(peer);
       const timer = setTimeout(() => reject(new Error("The call service did not answer. Try again in a moment.")), patience);
       peer.on("open", () => { clearTimeout(timer); setSignalLost(false); resolve(); });
       peer.on("call", onIncomingCall);
@@ -1577,13 +1900,14 @@ const MeetingRoom = (() => {
       id, name: "", call: null, conn: null, stream: null, link: "connecting", since: Date.now(),
       micOn: true, camOn: true, handAt: 0, share: null, poor: false,
       quiet: !!givenUp[id],      // someone who could not be reached before is shown once connected
+      via: "mesh", relay: {},    // relay: what the media server delivers from them, { mic, cam, screen, sound }
     });
   }
 
   function dial(person) {
     if (!state.peer || state.peer.disconnected || state.peer.destroyed) return;
     person.dialledAt = Date.now();
-    const call = state.peer.call(person.id, media.outgoing(), { metadata: { kind: "camera", name: state.name } });
+    const call = state.peer.call(person.id, media.outgoing(), { metadata: { kind: "camera", name: state.name }, sdpTransform: voiceQuality });
     if (call) adoptCall(person, call, true);
     if (!person.conn || !person.conn.open) {
       const conn = state.peer.connect(person.id, { reliable: true });
@@ -1599,8 +1923,8 @@ const MeetingRoom = (() => {
     // Two people who dial each other at the same moment keep one call: the
     // one started by the smaller peer ID.
     const mine = person.call;
-    if (mine && person.dialled && person.link !== "ok" && Date.now() - person.dialledAt < 8000 && state.peerId < call.peer) return;
-    call.answer(media.outgoing());
+    if (mine && person.dialled && (person.link !== "ok" || person.via === "relay") && Date.now() - person.dialledAt < 8000 && state.peerId < call.peer) return;
+    call.answer(media.outgoing(), { sdpTransform: voiceQuality });
     adoptCall(person, call, false);
   }
 
@@ -1608,9 +1932,13 @@ const MeetingRoom = (() => {
     const previous = person.call;
     person.call = call;
     person.dialled = dialled;
+    person.callAt = Date.now();
+    person.direct = null;
     if (previous && previous !== call) { try { previous.close(); } catch (_) {} }
     call.on("stream", (stream) => {
       if (person.call !== call) return;
+      person.direct = stream;
+      if (person.via === "relay") { if (!call.peerConnection || isConnected(call.peerConnection)) backToDirect(person); return; }
       person.stream = stream;
       attachSound(person, stream);
       // The stream is announced before the browsers have found a way to each other.
@@ -1622,8 +1950,10 @@ const MeetingRoom = (() => {
     if (connection) {
       connection.addEventListener("iceconnectionstatechange", () => {
         if (person.call !== call) return;
+        if (person.via === "relay") { if (isConnected(connection) && person.direct) backToDirect(person); return; }
         if (connection.iceConnectionState === "disconnected") setLost(person);
         else if (isConnected(connection) && person.stream) setLink(person, "ok");
+        else if (isConnected(connection) && person.direct) useDirect(person);      // the media server went away meanwhile
       });
     }
     render();
@@ -1646,6 +1976,7 @@ const MeetingRoom = (() => {
         person.quiet = false;
         person.reached = true;
         if (person.name) greet(person);
+        if (person.via === "mesh") openShareCall(person);
         tuneSenders();
       }
     }
@@ -1661,6 +1992,8 @@ const MeetingRoom = (() => {
 
   function onCallLost(person) {
     person.call = null;
+    person.direct = null;
+    if (person.via === "relay" && !person.goodbye && state.inCall) return;
     person.stream = null;
     if (person.goodbye || !state.inCall) { forget(person); return; }
     setLost(person);
@@ -1679,6 +2012,7 @@ const MeetingRoom = (() => {
     if (person.audio) { person.audio.srcObject = null; person.audio.remove(); }
     if (person.welcomed && state.inCall) panels.add({ system: true, text: `${person.name} left` });
     panels.renderRecipients();
+    if (state.inCall) tuneSenders();       // the others can have a better picture now
     render();
   }
 
@@ -1690,12 +2024,24 @@ const MeetingRoom = (() => {
     notice.show(`Could not connect to ${person.name || "a participant"}. A firewall or VPN may block the call. Still trying.`, { tone: "error" });
   }
 
+  // After a change of network the picture comes back first; messages and shared content have links of their own.
+  function keepComplete(person, now) {
+    if (!state.peer || state.peer.disconnected || state.peer.destroyed) return;
+    if ((!person.conn || !person.conn.open) && state.peerId < person.id && now - Math.max(person.connAt || 0, person.callAt || 0) > 10000) {
+      person.connAt = now;
+      const conn = state.peer.connect(person.id, { reliable: true });
+      if (conn) adoptConnection(person, conn);
+    }
+    openShareCall(person);
+  }
+
   // Every two seconds: dial people the roster names and we are not connected
   // to, retry lost connections, give up on those that stay away.
   function superviseLinks() {
     const now = Date.now();
     Object.values(people).forEach((person) => {
-      if (person.link === "ok") return;
+      if (person.link === "ok") { if (person.via === "mesh") keepComplete(person, now); return; }
+      if (awaitingRelay(person)) return;
       if (person.link === "failed") { if (now - (person.dialledAt || 0) > 30000) dial(person); return; }
       const waited = now - person.since;
       if (waited > (person.stream || person.welcomed ? GIVE_UP_AFTER : 25000)) {
@@ -1703,46 +2049,339 @@ const MeetingRoom = (() => {
         return;
       }
       // An answered call may still be looking for a way through; it reports its own failure.
-      const stuck = !person.call || now - (person.dialledAt || person.since) > (person.stream ? 20000 : 12000);
-      // Only one side redials at first, so the two attempts do not collide.
-      if (stuck && now - (person.dialledAt || 0) > 4000 && (state.peerId < person.id || waited > 7000)) dial(person);
+      const stuck = !person.call || now - (person.dialledAt || person.since) > (person.stream ? 20000 : 9000);
+      // Only one side redials at first, the one that called before, so the two attempts do not collide.
+      const mine = person.call ? person.dialled : state.peerId < person.id;
+      if (stuck && now - (person.dialledAt || 0) > 4000 && (mine || waited > 14000)) dial(person);
     });
   }
 
   function onRoster(ids, first) {
     const now = Date.now();
-    ids.forEach((id) => {
+    const mine = ids.indexOf(state.peerId);
+    ids.forEach((id, place) => {
       if (!id || id === state.peerId || people[id] || (givenUp[id] || 0) > now) return;
       seen[id] = seen[id] || now;
-      // A newcomer dials everyone; those already here only step in when that did not happen.
-      if (!first && !givenUp[id] && now - seen[id] <= 6000) return;
+      // A newcomer dials everyone who came before (the list is in joining order), so two people who join at the
+      // same moment do not call each other twice. The others only step in when that did not happen.
+      if (!(first && place < mine) && !givenUp[id] && now - seen[id] <= 6000) return;
       const person = personFor(id);
       if (first) person.welcomed = true;       // was here before us: no "joined" message
-      dial(person);
+      if (person.link !== "ok" && !awaitingRelay(person)) dial(person);
     });
     Object.values(people).forEach((person) => { person.listed = ids.includes(person.id); });
-    Object.values(people).forEach((person) => { if (!person.listed && person.link !== "ok" && Date.now() - person.since > 3000) forget(person); });
+    Object.values(people).forEach((person) => { if (!person.listed && person.link !== "ok" && (person.relayLostAt || Date.now() - person.since > 3000)) forget(person); });
   }
 
-  // Everyone sends their video to everyone, so the size sent goes down as the meeting grows.
+  // Over direct links everyone sends their video to everyone, so the picture
+  // sent gets smaller as the meeting grows: [people, bits per second, height].
+  const DIRECT_QUALITY = [[1, 5000000, 1080], [2, 3000000, 1080], [4, 1500000, 720], [6, 900000, 540], [12, 400000, 360], [Infinity, 200000, 270]];
+  const VOICE_BITRATE = 96000;
+  const SHARED_SOUND_BITRATE = 256000;
+
+  const directQuality = (count) => DIRECT_QUALITY.find(([people]) => count <= people);
+
   function tuneSenders() {
-    const count = others().length;
-    const [rate, scale] = count <= 2 ? [2500000, 1] : count <= 4 ? [1200000, 1.5] : count <= 8 ? [600000, 2] : [300000, 3];
-    others().forEach((person) => tuneCall(person.call, rate, scale));
-    if (state.share) Object.values(state.share.calls).forEach((call) => tuneCall(call, count <= 4 ? 4000000 : 2000000, 1, "maintain-resolution"));
+    const direct = others().filter((person) => person.call);
+    const [, rate, height] = directQuality(direct.length);
+    direct.forEach((person) => tuneCall(person.call, rate, height, VOICE_BITRATE));
+    if (state.share) {
+      const calls = Object.values(state.share.calls);
+      calls.forEach((call) => tuneCall(call, calls.length <= 2 ? 6000000 : calls.length <= 4 ? 4000000 : 2000000, 0, SHARED_SOUND_BITRATE, "maintain-resolution"));
+    }
   }
 
-  function tuneCall(call, rate, scale, preference = "maintain-framerate") {
+  // What each side asks the other to send: Opus at a high rate, with a spare
+  // copy of each moment so that a lost packet is not heard. Browsers settle
+  // for about 32 kbit/s when nothing is said.
+  // A browser starts at 300 kbit/s and needs about 20 seconds to trust a good line. Told where to start, the
+  // picture is sharp from the first seconds; on a slow line it still goes down at once.
+  const quickStart = MeetingParts.quickStart;
+  const opus = (settings) => (sdp) => {
+    const found = /a=rtpmap:(\d+) opus\/48000/i.exec(sdp);
+    if (!found) return sdp;
+    return sdp.replace(new RegExp(`a=fmtp:${found[1]} (.*)`), (line, given) => {
+      const values = new Map(given.trim().split(";").map((pair) => pair.trim().split("=")).filter(([key]) => key));
+      Object.entries(settings).forEach(([key, value]) => values.set(key, value));
+      return `a=fmtp:${found[1]} ${[...values].map(([key, value]) => `${key}=${value}`).join(";")}`;
+    });
+  };
+  const voice = opus({ maxaveragebitrate: VOICE_BITRATE, maxplaybackrate: 48000, useinbandfec: 1 });
+  const voiceQuality = (sdp) => quickStart(Math.min(2500, directQuality(others().length)[1] / 2000))(voice(sdp));
+  const sharedSound = opus({ maxaveragebitrate: SHARED_SOUND_BITRATE, maxplaybackrate: 48000, useinbandfec: 1, stereo: 1, "sprop-stereo": 1 });
+  const sharedSoundQuality = (sdp) => quickStart(1500)(sharedSound(sdp));
+
+  /** `height`: the tallest picture to send, 0 for the original size. */
+  function tuneCall(call, rate, height, soundRate, preference = "maintain-framerate") {
     const connection = call && call.peerConnection;
     if (!connection) return;
     connection.getSenders().forEach((sender) => {
-      if (!sender.track || sender.track.kind !== "video") return;
+      if (!sender.track) return;
       const parameters = sender.getParameters();
       if (!parameters.encodings || !parameters.encodings.length) return;
+      if (sender.track.kind === "audio") {
+        parameters.encodings[0].maxBitrate = soundRate;
+        sender.setParameters(parameters).catch(() => {});
+        return;
+      }
+      const original = sender.track.getSettings().height || height;
+      const scale = height ? Math.max(1, original / height) : 1;
       Object.assign(parameters.encodings[0], { maxBitrate: rate, scaleResolutionDownBy: scale, maxFramerate: 30 });
       parameters.degradationPreference = preference;
       sender.setParameters(parameters).catch(() => {});
     });
+  }
+
+  // ─── The media server ──────────────────────────────────────────────────
+  let relayRetryAt = 0;
+  let relayFailures = 0;
+  let directSince = 0;      // since when everybody is reached directly again
+
+  /** The room API says which way this meeting goes now. */
+  function setMode(mode) {
+    const next = mode === "sfu" ? "sfu" : "mesh";
+    if (state.mode !== next) { state.mode = next; state.modeAt = Date.now(); relayRetryAt = 0; relayFailures = 0; directSince = 0; }
+    followMode();
+  }
+
+  async function openMediaSession() {
+    const data = await api("media", { roomId: state.roomId, peerId: state.peerId });
+    if (data.status !== "ok") throw new Error(data.error || "No access to the media server.");
+    return data;
+  }
+
+  function followMode() {
+    if (!state.inCall) return;
+    const now = Date.now();
+    if (state.mode === "sfu") {
+      if (!relay.connected && !relay.connecting && now >= relayRetryAt) joinRelay();
+      if (relay.connected) Object.values(people).forEach((person) => {
+        if (person.via !== "relay") settle(person);
+        else if (person.call) relay.send([person.id], { type: "relay-ready" });
+      });
+      return;
+    }
+    if (!relay.connected) return;
+    // Small again: reach everyone directly, and only then let go of the server.
+    let waiting = false;
+    Object.values(people).forEach((person) => {
+      if (person.via !== "relay") { waiting = waiting || (person.link !== "ok" && person.link !== "failed"); return; }
+      waiting = true;
+      person.returnSince = person.returnSince || now;
+      if (person.direct && person.call && isConnected(person.call.peerConnection)) { backToDirect(person); return; }
+      // One side dials first, so the two attempts do not collide.
+      const mine = state.peerId < person.id || now - person.returnSince > 7000;
+      if (mine && now - (person.dialledAt || 0) > 20000) dial(person);
+    });
+    // Shared content also needs its direct link first. Not for ever: the other side may have stopped it.
+    if (now - state.modeAt < 25000) waiting = waiting || sharesOnRelay();
+    if (waiting) directSince = 0;
+    else if (!directSince) directSince = now;
+    else if (now - directSince > 6000) { directSince = 0; leaveRelay(); }
+  }
+
+  const isShareConnected = (call) => !!call && !!call.peerConnection && isConnected(call.peerConnection);
+  function sharesOnRelay() {
+    return others().some((person) => person.link !== "failed" && ((person.share && person.share.relay) || (state.share && !isShareConnected(state.share.calls[person.id]))));
+  }
+
+  function leaveRelay() {
+    relay.leave();
+    Object.values(people).forEach((person) => {
+      Object.assign(person, { relay: {}, relaySeenAt: 0, relayReady: false, seesRelayShare: false });
+      if (person.share && person.share.relay) endRemoteShare(person);
+    });
+    render();
+  }
+
+  async function joinRelay() {
+    relay.publish("mic", media.track("mic"));
+    relay.publish("cam", media.track("cam"));
+    if (state.share) relay.share(state.share.stream, shareLabel(state.share));
+    try {
+      await relay.connect();
+      relayFailures = 0;
+      if (!relay.connected) return;
+      // Whoever is not there yet is called directly, as in a small meeting, so nobody waits.
+      Object.values(people).forEach((person) => { if (person.link !== "ok" && !relay.has(person.id) && !person.call) dial(person); });
+    } catch (err) {
+      relayFailures += 1;
+      relayRetryAt = Date.now() + Math.min(60000, 4000 * 2 ** relayFailures);
+      console.warn("[Meeting] No media server, staying on direct links:", err && err.message);
+      superviseLinks();
+    }
+  }
+
+  // Someone who will probably arrive through the media server is not called directly as well.
+  function awaitingRelay(person) {
+    if (state.mode !== "sfu") return false;
+    const now = Date.now();
+    if (relay.connecting) return now - person.since < 8000;
+    if (!relay.connected) return false;
+    if (relay.has(person.id)) return now - person.since < 12000;
+    return now - (person.relayLostAt || 0) < 5000;
+  }
+
+  /** Neither a microphone nor a camera: the others need not wait for a picture or a voice. */
+  const sendsNothing = () => !media.track("mic") && !media.track("cam");
+
+  function hello() {
+    return {
+      type: "hello", name: state.name, silent: sendsNothing(), micOn: media.micOn, camOn: media.camOn, handAt: state.handAt, mode: state.mode,
+      spotlight: state.isHost ? stage.view.spotlight === "self" ? state.peerId : stage.view.spotlight : undefined,
+    };
+  }
+
+  /** `already`: they were connected before us. */
+  function onRelayPresent(id, already) {
+    if (already && !people[id]) personFor(id).welcomed = true;       // no "joined" message
+    const person = personFor(id);
+    if (!person.conn || !person.conn.open) relay.send([id], Object.assign({ from: state.name, ask: !person.greeted }, hello()));
+    settle(person);
+    render();
+  }
+
+  function onRelayTrack(id, kind, track, name) {
+    const person = personFor(id);
+    person.relay[kind] = track;
+    if (kind === "cam") showToRelay();
+    if (kind === "screen") { onRelayShare(person, name); return; }
+    if (kind === "sound") {
+      const share = person.share;
+      if (share && share.relay && !share.stream.getTracks().includes(track)) share.stream.addTrack(track);
+      return;
+    }
+    if (person.via === "relay") showRelay(person); else settle(person);
+  }
+
+  function onRelayTrackGone(id, kind, track) {
+    const person = people[id];
+    if (!person || person.relay[kind] !== track) return;
+    person.relay[kind] = null;
+    if (kind === "screen") { if (person.share && person.share.relay) endRemoteShare(person); return; }
+    if (person.via === "relay" && kind !== "sound") showRelay(person);
+  }
+
+  // Resolves when a video really shows pictures, so changing over leaves no black gap.
+  function firstPicture(track) {
+    return new Promise((resolve) => {
+      const video = el("video", { autoplay: true, playsinline: true });
+      const done = () => { clearTimeout(timer); video.srcObject = null; resolve(); };
+      const timer = setTimeout(done, 3000);
+      video.muted = true;
+      video.addEventListener("loadeddata", done, { once: true });
+      video.srcObject = new MediaStream([track]);
+      video.play().catch(() => {});
+    });
+  }
+
+  // Everything this person sends arrives through the media server: change over.
+  async function settle(person) {
+    if (person.via === "relay" || person.settling || state.mode !== "sfu" || !relay.complete(person.id)) return;
+    // They may still be starting to send. Someone without a microphone never sends sound, so this wait ends.
+    const sending = person.relay.mic && (person.relay.cam || !person.camOn);
+    person.relaySeenAt = person.relaySeenAt || Date.now();
+    if (person.stream && !sending && Date.now() - person.relaySeenAt < 4000) return;
+    // A direct link that works is never given up for nothing.
+    if (person.stream && person.link === "ok" && !person.relay.mic && !person.relay.cam && !person.silent) return;
+    person.settling = true;
+    // Pictures come only for people on the screen; the others change over at once.
+    if (person.relay.cam && person.stream && stage.shown().has(person.id)) await firstPicture(person.relay.cam);
+    person.settling = false;
+    if (people[person.id] !== person || state.mode !== "sfu" || !relay.complete(person.id)) return;
+    person.via = "relay";
+    person.relayAt = Date.now();
+    person.returnSince = 0;
+    showRelay(person);
+    setLink(person, "ok");
+    relay.send([person.id], { type: "relay-ready" });
+    closeDirect(person);
+  }
+
+  function showRelay(person) {
+    const { mic, cam } = person.relay;
+    const shows = person.stream && person.stream.getVideoTracks()[0];
+    if (!person.stream || (shows || null) !== (cam || null)) person.stream = new MediaStream(cam ? [cam] : []);
+    if (mic) {
+      const plays = person.audio && person.audio.srcObject && person.audio.srcObject.getAudioTracks()[0];
+      if (plays !== mic) attachSound(person, new MediaStream([mic]));
+    } else if (person.audio) {
+      person.audio.srcObject = null;
+      if (person.meter) { person.meter.stop(); person.meter = null; }
+    }
+    render();
+  }
+
+  // The direct link goes only when both sides have changed over.
+  function closeDirect(person) {
+    if (person.via !== "relay" || !person.relayReady || state.mode !== "sfu") return;
+    const old = [person.call, person.conn].filter(Boolean);
+    person.call = person.conn = person.direct = null;
+    // What is still on its way gets a moment to arrive.
+    setTimeout(() => old.forEach((link) => { try { link.close(); } catch (_) {} }), 1500);
+    tuneSenders();
+  }
+
+  // A direct link to somebody we hear through the media server is up. It takes
+  // over when the meeting is small again, or when they called because they lost the server.
+  async function backToDirect(person) {
+    if (person.returning || (state.mode === "sfu" && person.callAt < person.relayAt)) return;
+    const { call, direct } = person;
+    person.returning = true;
+    const picture = direct.getVideoTracks()[0];
+    if (picture && person.camOn && stage.shown().has(person.id)) await firstPicture(picture);
+    person.returning = false;
+    if (people[person.id] !== person || person.call !== call || person.direct !== direct || person.via !== "relay") return;
+    useDirect(person);
+  }
+
+  function useDirect(person) {
+    Object.assign(person, { via: "mesh", relayReady: false, returnSince: 0, stream: person.direct });
+    attachSound(person, person.direct);
+    setLink(person, "ok");
+    openShareCall(person);
+    tuneSenders();
+  }
+
+  let askWhy = 0;
+  function onRelayGone(id) {
+    const person = people[id];
+    if (!person) return;
+    const shared = person.share && person.share.relay;
+    person.relay = {};
+    person.relayReady = false;
+    person.relaySeenAt = 0;
+    person.seesRelayShare = false;
+    if (shared) endRemoteShare(person);
+    if (person.via !== "relay") return;
+    if (person.direct && person.call && isConnected(person.call.peerConnection)) { useDirect(person); return; }
+    person.via = "mesh";
+    person.stream = null;
+    person.relayLostAt = person.since = Date.now();
+    setLost(person);
+    clearTimeout(askWhy);       // did they leave, or only lose the server?
+    askWhy = setTimeout(pollStatus, 700);
+  }
+
+  function onRelayLink(up) {
+    Object.values(people).forEach((person) => { if (person.via === "relay") setLink(person, up ? "ok" : "reconnecting"); });
+  }
+
+  // The server is gone for us: try again at once, and call everyone directly if that fails.
+  function onRelayClosed(reason) {
+    if (reason === "removed") { finish("removed"); return; }
+    if (reason === "ended") { if (!state.ending) finish("ended", (people[state.hostPeerId] || {}).name); return; }
+    Object.keys(people).forEach(onRelayGone);
+    relayRetryAt = 0;
+    followMode();
+  }
+
+  let hiddenSince = 0;
+  document.addEventListener("visibilitychange", () => { hiddenSince = document.hidden ? Date.now() : 0; showToRelay(); });
+  /** Ask the media server only for pictures that are on this screen, in the size they have there. */
+  function showToRelay() {
+    if (!relay.connected) return;
+    relay.show(hiddenSince && Date.now() - hiddenSince > 10000 ? new Map() : stage.shown());
   }
 
   // ─── Sound ─────────────────────────────────────────────────────────────
@@ -1802,22 +2441,23 @@ const MeetingRoom = (() => {
     let worstLoss = 0;
     await Promise.all(others().map(async (person) => {
       const connection = person.call && person.call.peerConnection;
-      if (!connection || person.link !== "ok") return;
-      const report = await connection.getStats().catch(() => null);
-      if (!report) return;
+      const relayed = person.via === "relay";
+      if ((!connection && !relayed) || person.link !== "ok") return;
+      const reports = (relayed ? await relay.stats(person.id) : [await connection.getStats().catch(() => null)]).filter(Boolean);
+      if (!reports.length) return;
       let lost = 0;
       let received = 0;
       let trip = 0;
-      report.forEach((entry) => {
+      reports.forEach((report) => report.forEach((entry) => {
         if (entry.type === "inbound-rtp") { lost += entry.packetsLost || 0; received += entry.packetsReceived || 0; }
         if (entry.type === "candidate-pair" && entry.nominated && entry.currentRoundTripTime) trip = entry.currentRoundTripTime;
-      });
+      }));
       const before = person.packets || { lost, received };
       person.packets = { lost, received };
       const newlyLost = Math.max(0, lost - before.lost);
       const total = newlyLost + Math.max(0, received - before.received);
       const loss = total > 20 ? newlyLost / total : 0;
-      const bad = loss > 0.08 || trip > 0.5;
+      const bad = loss > 0.08 || trip > 0.5 || (relayed && relay.weak(person.id));
       const poor = bad && person.wasBad;       // two bad readings in a row
       person.wasBad = bad;
       worstTrip = Math.max(worstTrip, trip);
@@ -1825,7 +2465,7 @@ const MeetingRoom = (() => {
       if (poor !== person.poor) { person.poor = poor; render(); }
     }));
     state.network = others().some((person) => person.link === "ok")
-      ? `${worstLoss > 0.08 || worstTrip > 0.5 ? "Poor" : worstLoss > 0.02 || worstTrip > 0.25 ? "Fair" : "Good"} (${Math.round(worstTrip * 1000)} ms, ${(worstLoss * 100).toFixed(worstLoss ? 1 : 0)}% lost)`
+      ? `${worstLoss > 0.08 || worstTrip > 0.5 ? "Poor" : worstLoss > 0.02 || worstTrip > 0.25 ? "Fair" : "Good"} (${Math.round(worstTrip * 1000)} ms, ${(worstLoss * 100).toFixed(worstLoss ? 1 : 0)}% lost), ${others().some((person) => person.via === "relay") ? "through the media server" : "direct"}`
       : "";
     panels.renderInfo();
   }
@@ -1834,10 +2474,7 @@ const MeetingRoom = (() => {
   function adoptConnection(person, conn) {
     const ready = () => {
       person.conn = conn;
-      send(person, {
-        type: "hello", name: state.name, micOn: media.micOn, camOn: media.camOn, handAt: state.handAt,
-        spotlight: state.isHost ? stage.view.spotlight === "self" ? state.peerId : stage.view.spotlight : undefined,
-      });
+      send(person, hello());
       if (state.share) {
         send(person, { type: "screen-toggle", sharing: true, name: state.name });
         openShareCall(person);
@@ -1851,10 +2488,19 @@ const MeetingRoom = (() => {
   }
 
   function send(person, message) {
-    if (!person.conn || !person.conn.open) return false;
+    if (!person.conn || !person.conn.open) return relay.has(person.id) && relay.send([person.id], Object.assign({ from: state.name }, message));
     try { person.conn.send(Object.assign({ from: state.name }, message)); return true; } catch (_) { return false; }
   }
-  const broadcast = (message) => Object.values(people).forEach((person) => send(person, message));
+
+  /** To everyone; the media server takes one message for all it reaches. */
+  function broadcast(message) {
+    const relayed = [];
+    Object.values(people).forEach((person) => {
+      if (person.conn && person.conn.open) send(person, message);
+      else if (relay.has(person.id)) relayed.push(person.id);
+    });
+    if (relayed.length) relay.send(relayed, Object.assign({ from: state.name }, message));
+  }
 
   function onMessage(person, data) {
     const fromHost = person.id === state.hostPeerId;
@@ -1863,7 +2509,12 @@ const MeetingRoom = (() => {
         person.name = plain(data.name, 60) || person.name || "Participant";
         if (data.micOn !== undefined) person.micOn = !!data.micOn;
         if (data.camOn !== undefined) person.camOn = !!data.camOn;
+        person.silent = data.silent === true;
         person.handAt = Number(data.handAt) || 0;
+        person.greeted = true;
+        if (data.ask === true && relay.has(person.id)) relay.send([person.id], Object.assign({ from: state.name }, hello()));
+        // They already know that the meeting moved to the media server.
+        if (data.mode === "sfu" && state.mode !== "sfu") pollStatus();
         if (fromHost && typeof data.spotlight === "string") applySpotlight(data.spotlight);
         if (person.link === "ok") greet(person);
         panels.renderRecipients();
@@ -1880,7 +2531,7 @@ const MeetingRoom = (() => {
         }
         return;
       }
-      case "mic-toggle": person.micOn = !!data.micOn; break;
+      case "mic-toggle": person.micOn = !!data.micOn; person.silent = data.silent === true; break;
       case "video-toggle": person.camOn = !!data.videoOn; break;
       case "hand": {
         const up = !!data.handUp;
@@ -1893,8 +2544,13 @@ const MeetingRoom = (() => {
         if (REACTIONS.some(([emoji]) => emoji === data.emoji)) stage.react(data.emoji, person.name || "Someone");
         return;
       case "screen-toggle":
-        if (!data.sharing && person.share) endRemoteShare(person);
+        if (data.sharing) break;
+        person.endedShare = Number(data.order) || 0;
+        if (person.share && person.share.order <= (person.endedShare || Infinity)) endRemoteShare(person);
         break;
+      // They see and hear us through the media server.
+      case "relay-ready": person.relayReady = true; closeDirect(person); return;
+      case "relay-share": person.seesRelayShare = true; closeShareCall(person); return;
       case "bye": person.goodbye = true; forget(person); return;
       // Requests and orders count only when they come from the host.
       case "ask-mute":
@@ -1928,20 +2584,21 @@ const MeetingRoom = (() => {
   }
 
   async function pollStatus(first) {
-    if (!state.inCall) return;
+    if (!state.inCall || state.ending) return;
     statusAskedAt = Date.now();
     const room = state.roomId;
     let data;
     try {
       data = await api(`status/${encodeURIComponent(room)}?peerId=${encodeURIComponent(state.peerId)}`);
     } catch (_) { return; }
-    if (!state.inCall || state.roomId !== room) return;
+    if (!state.inCall || state.ending || state.roomId !== room) return;
     if (data.code === "REMOVED_FROM_MEETING") { finish("removed"); return; }
     if (data.code === "MEETING_NOT_FOUND" || (data.status === "ok" && data.isOpen === false)) { finish("ended", data.endedBy); return; }
     if (data.status !== "ok") return;
     if (data.createdAt) state.createdAt = Date.parse(data.createdAt) || 0;
     if (data.roomTitle) state.title = data.roomTitle;
     if (data.hostPeerId) setHost(data.hostPeerId, !!data.isHost);
+    setMode(data.mediaMode);
     const members = data.participants || await namelessRoster();
     if (!state.inCall || state.roomId !== room) return;
     if (members.some((member) => member.peerId === state.peerId)) {
@@ -1954,7 +2611,7 @@ const MeetingRoom = (() => {
   // A server from before the status answer listed the participants.
   async function namelessRoster() {
     const data = await api(`peers?roomId=${encodeURIComponent(state.roomId)}&peerId=${encodeURIComponent(state.peerId)}`).catch(() => ({}));
-    return data.status === "ok" ? [state.peerId, ...data.peerIds].map((peerId) => ({ peerId })) : [];
+    return data.status === "ok" ? [...data.peerIds, state.peerId].map((peerId) => ({ peerId })) : [];
   }
 
   function setHost(hostPeerId, isHost) {
@@ -1974,7 +2631,7 @@ const MeetingRoom = (() => {
     rememberActiveCall();
     try {
       const data = await joinRoom();
-      if (state.inCall && data.status === "ok") setHost(data.hostPeerId || state.hostPeerId, !!data.isHost);
+      if (state.inCall && data.status === "ok") { setHost(data.hostPeerId || state.hostPeerId, !!data.isHost); setMode(data.mediaMode); }
     } catch (_) {}
   }
 
@@ -1982,7 +2639,7 @@ const MeetingRoom = (() => {
   function startTimers() {
     stopTimers();
     timers = [
-      setInterval(pollWhenNeeded, 4000), setInterval(heartbeat, PRESENCE_MS), setInterval(superviseLinks, 2000),
+      setInterval(pollWhenNeeded, 4000), setInterval(heartbeat, PRESENCE_MS), setInterval(superviseLinks, 2000), setInterval(followMode, 2000), setInterval(showToRelay, 1000),
       setInterval(watchVoices, 120), setInterval(measureLinks, 3000), setInterval(showTime, 1000),
     ];
     showTime();
@@ -2003,7 +2660,7 @@ const MeetingRoom = (() => {
   const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 
   function currentShare() {
-    const remote = others().filter((person) => person.share && person.share.stream).sort((a, b) => b.share.at - a.share.at)[0];
+    const remote = others().filter((person) => person.share && person.share.stream).sort((a, b) => b.share.order - a.share.order)[0];
     if (remote) return { id: remote.id, name: remote.name, kind: remote.share.kind, stream: remote.share.stream, mine: false };
     if (state.share) return { id: "self", name: state.name, kind: state.share.kind, stream: state.share.stream, surface: state.share.surface, mine: true };
     return null;
@@ -2013,11 +2670,16 @@ const MeetingRoom = (() => {
     if (!state.inCall || !canShare) return;
     if (state.share) stopShare();
     const editor = kind === "editor";
+    // This tab also plays the voices of the others. They must not go back to them, so the editor is shared
+    // with sound only where the browser can leave out what the page itself plays.
+    const withoutOwnSound = navigator.mediaDevices.getSupportedConstraints && !!navigator.mediaDevices.getSupportedConstraints().restrictOwnAudio;
+    const sound = withSound && (withoutOwnSound || !editor);
     let stream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia(Object.assign({
         video: { frameRate: { ideal: 30, max: 30 }, width: { max: 2560 }, height: { max: 1440 } },
-        audio: withSound,
+        // Shared sound is music or a film, not a voice: none of the speech filters, and both channels.
+        audio: sound && { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 },
       }, editor ? { preferCurrentTab: true, selfBrowserSurface: "include" } : { surfaceSwitching: "include", systemAudio: "include" }));
     } catch (err) {
       if (!err || err.name === "NotAllowedError" || err.name === "AbortError") {
@@ -2030,27 +2692,39 @@ const MeetingRoom = (() => {
     const track = stream.getVideoTracks()[0];
     if ("contentHint" in track) track.contentHint = "detail";     // keep text sharp
     track.addEventListener("ended", () => { if (state.share && state.share.stream === stream) stopShare(); });
-    state.share = { kind, stream, surface: (track.getSettings().displaySurface || ""), calls: {} };
+    // Later than every share seen so far, so all browsers agree which one is the newest.
+    const order = Math.max(Date.now() + (state.clockOffset || 0), ...others().map((person) => (person.share ? person.share.order + 1 : 0)));
+    state.share = { kind, stream, order, surface: (track.getSettings().displaySurface || ""), calls: {} };
     broadcast({ type: "screen-toggle", sharing: true, name: state.name });
+    relay.share(stream, shareLabel(state.share));
     Object.values(people).forEach(openShareCall);
     panels.add({ system: true, text: "You started sharing" });
-    if (editor) {
-      if (typeof window.showView === "function") window.showView("ide");
-      minimizeMeeting();
-    }
+    if (editor) minimizeMeeting();
     render();
   }
 
+  /** What the media server tells the viewers about a share: "editor|1735800000000". */
+  const shareLabel = (share) => `${share.kind}|${share.order}`;
+
   function openShareCall(person) {
     if (!state.share || state.share.calls[person.id] || !state.peer || state.peer.destroyed) return;
+    if (state.mode === "sfu" && (person.via === "relay" || person.seesRelayShare)) return;       // they get it from the media server
     const share = state.share;
-    const call = state.peer.call(person.id, share.stream, { metadata: { kind: "screen", content: share.kind, name: state.name } });
+    const call = state.peer.call(person.id, share.stream, { metadata: { kind: "screen", content: share.kind, order: share.order, name: state.name }, sdpTransform: sharedSoundQuality });
     if (!call) return;
     share.calls[person.id] = call;
-    const drop = () => { if (share.calls[person.id] === call) delete share.calls[person.id]; };
+    const drop = () => { if (share.calls[person.id] === call) { delete share.calls[person.id]; tuneSenders(); } };
     call.on("close", drop);
     call.on("error", drop);
     setTimeout(tuneSenders, 1500);
+  }
+
+  function closeShareCall(person) {
+    const call = state.share && state.share.calls[person.id];
+    if (!call) return;
+    delete state.share.calls[person.id];
+    try { call.close(); } catch (_) {}
+    tuneSenders();
   }
 
   function stopShare() {
@@ -2059,7 +2733,8 @@ const MeetingRoom = (() => {
     state.share = null;
     share.stream.getTracks().forEach((track) => track.stop());
     Object.values(share.calls).forEach((call) => { try { call.close(); } catch (_) {} });
-    broadcast({ type: "screen-toggle", sharing: false });
+    relay.share(null);
+    broadcast({ type: "screen-toggle", sharing: false, order: share.order });
     panels.add({ system: true, text: "You stopped sharing" });
     container.classList.remove("is-bar");
     if (share.kind === "editor") restoreMeeting();
@@ -2068,23 +2743,72 @@ const MeetingRoom = (() => {
 
   function onIncomingShare(call) {
     const person = personFor(call.peer);
+    const running = person.share && person.share.relay && person.share;
     if (person.share && person.share.call) { const old = person.share.call; person.share = null; try { old.close(); } catch (_) {} }
-    const share = { call, kind: (call.metadata && call.metadata.content) || "screen", stream: null, at: Date.now() };
-    person.share = share;
-    call.answer(new MediaStream());
+    const { content, order } = call.metadata || {};
+    // The news that it stopped can be faster than the call itself.
+    if (Number(order) && Number(order) <= (person.endedShare || 0)) { call.answer(); call.close(); return; }
+    const share = { call, kind: content || "screen", stream: null, order: Number(order) || Date.now() };
+    if (!running) person.share = share;
+    call.answer(new MediaStream(), { sdpTransform: sharedSoundQuality });
     call.on("stream", (stream) => {
-      if (person.share !== share || share.stream) return;
+      if (share.stream) return;
       share.stream = stream;
-      // One presentation at a time, as in any meeting: the newest wins.
-      if (state.share) {
-        stopShare();
-        notice.show(`${person.name || "Someone"} started sharing, so your sharing stopped.`);
-      }
-      panels.add({ system: true, text: `${person.name || "Someone"} started sharing` });
-      render();
+      if (running) takeOver(person, running, share);
+      else if (person.share === share) showShare(person);
     });
-    call.on("close", () => { if (person.share === share) endRemoteShare(person); });
-    call.on("error", () => { if (person.share === share) endRemoteShare(person); });
+    const lost = () => {
+      if (person.share !== share) return;
+      const { screen } = person.relay;
+      if (!screen || screen.readyState === "ended") { endRemoteShare(person); return; }
+      person.share = null;      // it still arrives through the media server
+      onRelayShare(person, shareLabel(share), true);
+    };
+    call.on("close", lost);
+    call.on("error", lost);
+  }
+
+  // The same content, until now through the media server, changes the way when the direct one shows a picture.
+  async function takeOver(person, running, share) {
+    const connection = share.call.peerConnection;
+    if (connection && !isConnected(connection)) {
+      await new Promise((resolve) => connection.addEventListener("iceconnectionstatechange", () => { if (isConnected(connection)) resolve(); }));
+    }
+    await firstPicture(share.stream.getVideoTracks()[0]);
+    if (people[person.id] !== person || (person.share && person.share !== running) || !share.call.open) return;
+    person.share = share;
+    render();
+  }
+
+  // Shared content from the media server: new, or what a direct call already shows.
+  async function onRelayShare(person, label, again) {
+    const [kind, order] = String(label || "").split("|");
+    // Going back to direct links: what already came that way stays.
+    const isDirect = () => state.mode !== "sfu" && person.share && person.share.call;
+    if (isDirect()) return;
+    const { screen } = person.relay;
+    const before = person.share && person.share.stream ? person.share : null;
+    if (before && before.call) await firstPicture(screen);
+    if (people[person.id] !== person || person.relay.screen !== screen || isDirect()) return;
+    const old = person.share;
+    person.share = { relay: true, kind: kind === "editor" ? "editor" : "screen", stream: new MediaStream([screen, person.relay.sound].filter(Boolean)), order: Number(order) || Date.now() };
+    if (old && old.call) {
+      try { old.call.close(); } catch (_) {}
+      send(person, { type: "relay-share" });
+    }
+    if (before || again) render(); else showShare(person);
+  }
+
+  function showShare(person) {
+    // One presentation at a time, as in any meeting: the newest wins.
+    const mine = state.share;
+    if (mine && (person.share.order < mine.order || (person.share.order === mine.order && person.id < state.peerId))) { render(); return; }      // they stop theirs
+    if (mine) {
+      stopShare();
+      notice.show(`${person.name || "Someone"} started sharing, so your sharing stopped.`);
+    }
+    panels.add({ system: true, text: `${person.name || "Someone"} started sharing` });
+    render();
   }
 
   function endRemoteShare(person) {
@@ -2222,10 +2946,13 @@ const MeetingRoom = (() => {
     $("meeting-leave-more").hidden = !state.isHost;
     const sharingEditor = !!(state.share && state.share.kind === "editor");
     container.classList.toggle("is-bar", stage.view.mini && sharingEditor);
+    container.classList.toggle("is-sharing-editor", sharingEditor);
+    container.classList.toggle("is-sharing", !!state.share);
+    keepInWindow();
     $("meeting-mini-stop").hidden = !state.share;
     $("meeting-mini-text").textContent = sharingEditor ? "Sharing your editor" : state.title;
     const joinButton = $("btn-join-meeting");
-    if (joinButton) joinButton.classList.toggle("active", state.inCall);
+    if (joinButton) { joinButton.classList.add("active"); joinButton.dataset.tip = "Back to the meeting"; }
   }
 
   function openViewMenu(anchor) {
@@ -2292,7 +3019,7 @@ const MeetingRoom = (() => {
       compact && "-",
       { label: "Copy invite link", icon: "link", run: copyInvite },
       { label: "Copy room ID", icon: "copy", run: () => copyWithNotice(formatRoom(state.roomId), "Room ID copied.") },
-      { label: "Keep coding", detail: "The meeting stays in a small window", icon: "mini", run: minimizeMeeting },
+      { label: "Back to editor", detail: "The meeting stays in a small window", icon: "mini", run: minimizeMeeting },
       !narrow && { label: "Keyboard shortcuts", keys: "?", icon: "keyboard", run: showShortcuts },
     ]);
   }
@@ -2325,8 +3052,31 @@ const MeetingRoom = (() => {
   }
 
   // ─── Small window and full screen ──────────────────────────────────────
+  // The page address follows what is on the screen, so a reload comes back to the same place.
+  const callAddress = () => `/meeting/${encodeURIComponent(state.roomId)}/${encodeURIComponent(state.peerId)}`;
+  const isMeetingAddress = () => /^\/(meeting|createMeet|joinmeet|j)(\/|$)/.test(location.pathname);
+  function setAddress(address, replace) { if (window.CodeLeafRouter) CodeLeafRouter.navigate(address, replace); }
+
+  // Behind the meeting may be the start page or a guide; coding needs the editor.
+  function showEditor() {
+    if (document.body.classList.contains("workspace-content-active") && typeof window.closeWorkspaceContent === "function") window.closeWorkspaceContent({ restore: false });
+    if (typeof window.showView === "function") window.showView("ide");
+    if (isMeetingAddress()) setAddress("workspace", true);
+  }
+
+  /** Back and Forward during a call go between it and the editor. False when there is no call, "behind" when
+      only the page behind the small window has to follow. */
+  function followAddress() {
+    if (!state.inCall) return false;
+    if (isMeetingAddress()) restoreMeeting();
+    else if (stage.view.mini) return "behind";
+    else minimizeMeeting();
+    return true;
+  }
+
   function minimizeMeeting() {
     if (!state.inCall || stage.view.mini) return;
+    showEditor();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     closeMenu();
     panels.close();
@@ -2342,6 +3092,7 @@ const MeetingRoom = (() => {
     stage.view.mini = false;
     container.classList.remove("is-mini", "is-bar");
     container.style.left = container.style.top = "";
+    if (state.inCall) setAddress(callAddress(), true);
     render();
     if (state.inCall) $("meeting-mic").focus({ preventScroll: true });
   }
@@ -2366,6 +3117,7 @@ const MeetingRoom = (() => {
   });
   miniBar.addEventListener("dblclick", (event) => { if (!event.target.closest("button")) restoreMeeting(); });
   addEventListener("resize", keepInWindow);
+  $("meeting-stage").addEventListener("click", (event) => { if (stage.view.mini && !event.target.closest("button")) restoreMeeting(); });
 
   function toggleFullscreen() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -2385,6 +3137,7 @@ const MeetingRoom = (() => {
     if (!state.inCall) return;
     broadcast({ type: "bye" });
     notifyLeave();
+    relay.leave();
   });
 
   async function endMeeting(forEveryone) {
@@ -2394,8 +3147,9 @@ const MeetingRoom = (() => {
     const count = others().length;
     if (count && !await dialog({ title: "End the meeting for everyone?", body: `${count === 1 ? "The other person leaves" : `All ${count} other people leave`} and the room ID stops working.`, action: "End meeting", danger: true })) return;
     let result;
+    state.ending = true;       // the media server may say so before the answer is here
     try { result = await api("end", { roomId: state.roomId, peerId: state.peerId }); } catch (_) { result = {}; }
-    if (result.status !== "ok") { notice.show(result.error || "The meeting could not be ended. Try again.", { tone: "error" }); return; }
+    if (result.status !== "ok") { state.ending = false; notice.show(result.error || "The meeting could not be ended. Try again.", { tone: "error" }); return; }
     broadcast({ type: "meeting-ended", endedBy: state.name });
     state.left = true;
     // Give the last message a moment to leave before the connections close.
@@ -2411,6 +3165,7 @@ const MeetingRoom = (() => {
     forgetActiveCall();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     const { roomId, title } = state;
+    leftWhileCoding = stage.view.mini;
     endConnections(true);
     const texts = {
       left: ["You left the meeting", ""],
@@ -2427,10 +3182,11 @@ const MeetingRoom = (() => {
     (rejoin.hidden ? $("meeting-exit-return") : rejoin).focus();
   }
 
+  let leftWhileCoding = false;
   function closeExit() { $("meeting-exit-screen").hidden = true; }
   $("meeting-exit-return").addEventListener("click", () => {
     closeExit();
-    if (typeof window.showView === "function") window.showView("intro");
+    if (typeof window.showView === "function") window.showView(leftWhileCoding ? "ide" : "intro");
   });
 
   /** Everything that belongs to a call goes; used before a new one as well. */
@@ -2443,6 +3199,7 @@ const MeetingRoom = (() => {
     if (state.share) { state.share.stream.getTracks().forEach((track) => track.stop()); state.share = null; }
     const peer = state.peer;
     state.peer = null;
+    if (gracefully) setTimeout(() => { if (!state.inCall && !state.joining) relay.leave(); }, 250); else relay.leave();
     Object.values(people).forEach((person) => {
       if (person.meter) person.meter.stop();
       if (person.audio) { person.audio.srcObject = null; person.audio.remove(); }
@@ -2451,7 +3208,7 @@ const MeetingRoom = (() => {
     [seen, givenUp].forEach((map) => Object.keys(map).forEach((id) => delete map[id]));
     // A last message ("bye") needs a moment before its channel closes.
     if (peer) setTimeout(() => { try { peer.destroy(); } catch (_) {} }, gracefully ? 250 : 0);
-    Object.assign(state, { isHost: false, hostPeerId: "", handAt: 0, signalLost: false, createdAt: 0, network: "" });
+    Object.assign(state, { isHost: false, hostPeerId: "", handAt: 0, signalLost: false, createdAt: 0, network: "", mode: "mesh", ending: false });
     lastSpoke = {};
     candidate = { id: "", since: 0 };
     if (!wasInCall) return;
@@ -2464,7 +3221,7 @@ const MeetingRoom = (() => {
     container.hidden = true;
     document.body.classList.remove("meeting-active");
     const joinButton = $("btn-join-meeting");
-    if (joinButton) joinButton.classList.remove("active");
+    if (joinButton) { joinButton.classList.remove("active"); joinButton.dataset.tip = "Join Video Call"; }
   }
 
   // ─── Coming back after a reload ────────────────────────────────────────
@@ -2522,7 +3279,7 @@ const MeetingRoom = (() => {
     if (state.joining) return;
     lobby.close();
     created = null;
-    if (/^\/(meeting|createMeet|joinmeet|j)(\/|$)/.test(location.pathname) && window.CodeLeafRouter) CodeLeafRouter.navigate("home", true);
+    if (isMeetingAddress() && window.CodeLeafRouter) CodeLeafRouter.navigate("home", true);
   }
 
   function goBack() { if (lobby.screen === "choice") closeMeeting(); else showChoiceScreen(); }
@@ -2634,7 +3391,7 @@ const MeetingRoom = (() => {
   // to the ways in; the buttons in the shell use this object without it.
   const publicApi = {
     toggleMeeting, closeMeeting, showChoiceScreen, showCreateScreen, showJoinScreen, openInvite, tryResume,
-    generateRoomId: lobby.generateRoomId, minimizeMeeting, restoreMeeting,
+    generateRoomId: lobby.generateRoomId, minimizeMeeting, restoreMeeting, followAddress,
   };
   window.MeetingRoom = Object.assign({}, publicApi);
   return publicApi;
@@ -2652,7 +3409,9 @@ const MeetingRoom = (() => {
     meeting: '/meeting', 'create-meeting': '/createMeet', 'join-meeting': '/joinmeet'
   };
 
+  let showing = false;      // a page is shown because of the address, so the address stays
   function navigate(name, replace) {
+    if (showing) return;
     const path = PATHS[name] || name || '/';
     if (window.location.pathname !== path) {
       window.history[replace ? 'replaceState' : 'pushState']({ codeleafRoute: path }, '', path);
@@ -2662,6 +3421,18 @@ const MeetingRoom = (() => {
   function setPanel(name) {
     if (typeof showView === 'function') showView(name === 'home' ? 'intro' : 'ide');
     if (name !== 'home' && typeof setSidePanel === 'function') setSidePanel(name === 'workspace' ? 'files' : name);
+  }
+
+  // Back and Forward between the editor's pages while a call runs in its small window.
+  function showInPlace(path) {
+    const name = ['home', 'workspace', 'db', 'history', 'guide', 'search'].find((key) => PATHS[key] === path);
+    showing = true;
+    try {
+      if (path.startsWith('/workspaceide/') && typeof openWorkspaceContent === 'function') { openWorkspaceContent(path, { history: false }); return; }
+      if (!name) return;
+      if (document.body.classList.contains('workspace-content-active') && typeof closeWorkspaceContent === 'function') closeWorkspaceContent({ history: false });
+      setPanel(name === 'guide' ? 'snippets' : name);
+    } finally { showing = false; }
   }
 
   // Exam and meeting pages first try to resume the user's room (reload or
@@ -2775,7 +3546,13 @@ const MeetingRoom = (() => {
 
   window.CodeLeafRouter = { navigate, bootRoute };
   window.addEventListener('DOMContentLoaded', () => setTimeout(() => { installNavigationHooks(); bootRoute(); }, 0), { once: true });
-  window.addEventListener('popstate', () => window.location.reload());
+  window.addEventListener('popstate', () => {
+    // Loading the page again would end a running call and what it shares.
+    const followed = window.MeetingRoom?.followAddress?.();
+    if (followed === 'behind') showInPlace(window.location.pathname);
+    if (followed) return;
+    window.location.reload();
+  });
 })();
 
 ;

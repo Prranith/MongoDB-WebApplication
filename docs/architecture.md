@@ -216,7 +216,7 @@ web/
                       auth, exam-create, assistant, meeting, progress, platform
   js/                 Classic scripts: core/, ui/, utils/, features/ (exam.js, auth.js, ...)
     features/assistant/   Parts of ai_assistant.js: diff, in-editor review, diff view, Markdown, request, chats
-    features/meeting/     Parts of meeting.js: ui, media, stage, panels, lobby
+    features/meeting/     Parts of meeting.js: ui, media, relay, stage, panels, lobby
   admin.html, admin.js, admin.css   Operations console at /admin
   admin/              Parts of the console: core, ui, parts, shell and views-*.js
   site-pages/         Content pages (/about, /faq, /guides/...)
@@ -367,3 +367,16 @@ every cluster. A new cluster must accept connections from anywhere
 (`0.0.0.0/0` in Atlas Network Access), because Vercel functions have no
 fixed IP.
 
+## Meetings: direct links and the media server
+
+Up to six people are connected browser to browser. From `MEETING_SFU_FROM`
+(default 7) people the room API answers `mediaMode: "sfu"`, and the running call
+moves to a LiveKit server, where everyone sends once; at `MEETING_MESH_AT`
+(default 4) or fewer it moves back. A new path is opened before the old one is
+closed. If the media server is down or not configured, direct links are used.
+
+The media server needs long-lived UDP connections, so it cannot run on Vercel.
+LiveKit Cloud and a self-hosted LiveKit work the same way; set on the project
+that serves meetings (`codeleaf-collab`): `LIVEKIT_URL` (`wss://…`),
+`LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`. Without all three, every meeting
+stays on direct links.

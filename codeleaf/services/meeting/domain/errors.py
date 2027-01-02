@@ -84,6 +84,13 @@ class MeetingEnded(Conflict):
         super().__init__("Meeting ended by the host")
 
 
+class MediaServerNotInUse(Conflict):
+    code = "MEDIA_SERVER_NOT_IN_USE"
+
+    def __init__(self) -> None:
+        super().__init__("This meeting uses direct connections")
+
+
 class MeetingBusy(Conflict):
     code = "MEETING_BUSY"
 

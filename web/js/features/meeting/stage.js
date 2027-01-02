@@ -20,7 +20,7 @@ MeetingParts.fitTiles = function (count, width, height, gap) {
 MeetingParts.createStage = function (options) {
   "use strict";
 
-  const { stage, people, share, onPin, openPersonMenu, onStopShare, routeToSpeaker } = options;
+  const { stage, people, share, onPin, openPersonMenu, onStopShare, onBackToEditor, routeToSpeaker } = options;
   const { el, icon, setIcon, initials } = MeetingParts.ui;
   const { fitTiles } = MeetingParts;
   const GAP = 8;
@@ -139,6 +139,7 @@ MeetingParts.createStage = function (options) {
       video,
       shared.mine
         ? el("div.mt-content-mine", null, icon("share"), el("span", null, `You are sharing ${what}`),
+          shared.kind === "editor" && el("button.ide-btn.ide-btn-primary", { type: "button", onclick: onBackToEditor }, "Back to editor"),
           el("button.ide-btn.ide-btn-danger", { type: "button", onclick: onStopShare }, "Stop sharing"))
         : el("div.mt-plate", null, icon("share"), el("span.mt-plate-name", null, `${shared.name} is sharing`)));
     content._stream = shared.stream;
@@ -272,6 +273,13 @@ MeetingParts.createStage = function (options) {
     setSpeaking(id, speaking) {
       const tile = tiles.get(id);
       if (tile) tile.node.classList.toggle("is-speaking", speaking);
+    },
+    /** Who is visible right now, with the width of their picture in real pixels. */
+    shown() {
+      const scale = Math.min(2, window.devicePixelRatio || 1);
+      const sizes = new Map();
+      tiles.forEach((tile, id) => { if (tile.node.isConnected && tile.node.clientWidth) sizes.set(id, tile.node.clientWidth * scale); });
+      return sizes;
     },
     /** Play again what the browser held back until the person clicked. */
     resume() { stage.querySelectorAll("video").forEach((video) => { if (video.paused && video.srcObject) video.play().catch(() => {}); }); },

@@ -69,13 +69,20 @@ class JoinOut(ApiModel):
     host_peer_id: str
     is_host: bool
     is_creator: bool
+    #: How to connect to the others: "mesh" (directly) or "sfu" (POST .../media-session).
+    media_mode: str = "mesh"
 
     @classmethod
     def of(cls, view: MeetingView) -> JoinOut:
         m = view.meeting
         return cls(room_id=m.room_id, title=m.title, participant_count=m.participant_count,
                    host_peer_id=m.host_peer_id, is_host=view.is_host,
-                   is_creator=bool(view.viewer and view.viewer.is_creator))
+                   is_creator=bool(view.viewer and view.viewer.is_creator), media_mode=m.media_mode)
+
+
+class MediaSessionOut(ApiModel):
+    url: str
+    token: str
 
 
 class ParticipantOut(ApiModel):
@@ -101,6 +108,7 @@ class StatusOut(ApiModel):
     #: False once an operator closed the room (it is kept, read-only, until it expires).
     is_open: bool = True
     ended_at: str = ""
+    media_mode: str = "mesh"
 
     @classmethod
     def of(cls, view: MeetingView) -> StatusOut:
@@ -112,7 +120,7 @@ class StatusOut(ApiModel):
                    created_at=iso(m.created_at) or "", active_at=iso(m.active_at) or "",
                    participants=[ParticipantOut(peer_id=p.peer_id, name=p.name, is_creator=p.is_creator,
                                                 is_host=m.is_host(p.peer_id)) for p in members],
-                   is_open=m.is_open, ended_at=iso(m.ended_at) or "" if m.ended_at else "")
+                   is_open=m.is_open, ended_at=iso(m.ended_at) or "" if m.ended_at else "", media_mode=m.media_mode)
 
 
 class EventOut(ApiModel):
